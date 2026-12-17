@@ -7,7 +7,8 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use playact2::{
     Blackboard, BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Hook, Key, NodeContext,
-    NodeError, NodeId, Observer, ObserverEvent, Status, Tree, TreeSnapshot, ValueView,
+    NodeError, NodeId, NodeState, NodeStateChange, Observer, ObserverEvent, Status, Tree,
+    TreeSnapshot, ValueView,
 };
 use tokio::sync::broadcast;
 
@@ -574,9 +575,31 @@ impl Monitor {
         for command in commands {
             let before = self.inner.event_counter.load(Ordering::Relaxed);
             let (request_id, key, result) = if let PendingCommand::Halt { .. } = &command {
+                let before_states: Vec<(u32, NodeState)> = tree
+                    .tree_snapshot()
+                    .nodes
+                    .into_iter()
+                    .map(|node| (node.id.raw(), node.state))
+                    .collect();
                 let (request_id, key, result) = execute_halt_on_tree(tree, &command);
                 if result.is_ok() && self.inner.event_counter.load(Ordering::Relaxed) == before {
                     self.inner.sync_tree_states(tree);
+                    let after = tree.tree_snapshot();
+                    let tick_seq = tree.tick_seq();
+                    for (id, old) in before_states {
+                        if let Some(node) = after.nodes.iter().find(|node| node.id.raw() == id)
+                            && node.state != old
+                        {
+                            self.inner.handle_event(ObserverEvent::NodeStateChanged(
+                                NodeStateChange {
+                                    node: NodeId::new(id),
+                                    old,
+                                    new: node.state,
+                                    tick_seq,
+                                },
+                            ));
+                        }
+                    }
                 }
                 (request_id, key, result)
             } else {
@@ -799,10 +822,17 @@ impl MonitorInner {
         {
             let mut control = self.control.lock().unwrap();
             loop {
-                // Halt 必须等 tick 完成后的宿主边界再应用，不能在节点 hook 内中止当前 tick。
-                if let Some(PendingCommand::Halt { .. }) = control.pending_commands.front() {
-                    // 保留在队列头部，等待 resume/step/shutdown。
-                } else if let Some(command) = control.pending_commands.pop_front() {
+                // Halt 必须等 tick 完成后的宿主边界再应用，不能在节点 hook 内中止当前 tick；
+                // 其余命令可在 Halt 之前排队，仍应立即应用。
+                if let Some(index) = control
+                    .pending_commands
+                    .iter()
+                    .position(|command| !matches!(command, PendingCommand::Halt { .. }))
+                {
+                    let command = control
+                        .pending_commands
+                        .remove(index)
+                        .expect("pending command index must be valid");
                     drop(control);
                     self.apply_command_in_context(ctx, command);
                     control = self.control.lock().unwrap();
