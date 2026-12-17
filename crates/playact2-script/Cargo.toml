@@ -10,3 +10,4 @@ description = "Script expression engine and Script nodes for playact2"
 
 [dependencies]
 playact2 = { path = "../playact2" }
+serde_json = { workspace = true }

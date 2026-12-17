@@ -16,6 +16,7 @@ mod eval;
 mod factory_ext;
 mod nodes;
 mod parser;
+mod substitution;
 mod test_node;
 mod value;
 

@@ -66,12 +66,47 @@ factory.register_ports_builder(TestNode::MANIFEST, move |_| {
 })?;
 ```
 
+## JSON 替换规则（`TestNodeConfigs` + `SubstitutionRules`）
+
+`ScriptFactoryExt::load_test_node_substitutions(json)` 解析 BT.CPP 兼容 JSON，并在 `Factory` 上注册节点替换规则；
+`load_test_node_substitutions_with_enums(json, enums)` 额外让替换生成的 `TestNode` 共享给定 `ScriptEnums`。
+
+```json
+{
+  "TestNodeConfigs": {
+    "SuccessMock": {
+      "return_status": "SUCCESS",
+      "post_script": "observed := 42",
+      "async_delay": 5
+    },
+    "ConditionalMock": {
+      "return_status_script": "(mock_should_fail == true) ? FAILURE : SUCCESS",
+      "failure_script": "branch := 'failure'"
+    }
+  },
+  "SubstitutionRules": {
+    "mock_ok": "SuccessMock",
+    "mock_script": "ConditionalMock",
+    "action_to_replace": "AlwaysSuccess"
+  }
+}
+```
+
+- `TestNodeConfigs` 可省略/为空；每个配置必须提供 `return_status`（`SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`）
+  或非空 `return_status_script`；`async_delay` 必须是非负整数且不超过 `u32::MAX`；脚本在加载时校验语法。
+- `SubstitutionRules` 必填，键为 filter，值为目标名：目标在当前 `TestNodeConfigs` 中时替换为对应配置的 `TestNode`，
+  否则视为已注册节点类型名（替换时按目标 manifest 过滤原端口，未注册目标在实例化时报错）。
+- filter 匹配节点实例名、注册名（ID）或带 `*`/`?` 通配符的完整路径（按规则添加顺序取第一条）。
+- 替换节点须与原节点同 `NodeKind`，或为 `Action`/`Condition` 叶节点（此时不构建原节点子节点）；
+  `SubTreeRef` 仅支持替换为 `Action`/`Condition`（`TestNode` 可替换子树包装节点，跳过子树展开）；不兼容类型在实例化时报错。
+- 所有注册与替换规则由核心 `Factory::add_node_substitution` / `add_node_type_substitution` /
+  `clear_node_substitutions` 提供；脚本 crate 只是 JSON 规则的前端。
+
 ## 与上游差异
 
 - 上游 `TestNodeConfig` 支持任意 C++ `complete_func` 闭包与后台 `TimerQueue`；本实现以脚本 + 注入 `Clock`
   的同步延迟代替（确定性测试友好，无后台线程/唤醒信号），闭包可读性由脚本或自定义节点替代。
-- 上游通过工厂 `TestNodeConfigs` JSON 替换规则创建测试节点；本实现通过 `TestNode::new(config)` /
-  `register_ports_builder` 注册自定义构建函数（未实现配置文件替换规则）。
+- 替换规则通过核心 `Factory` 规则实现并可在脚本 crate 加载 BT.CPP JSON；上游 `complete_func` 与额外 `other_attributes` 不移植。
 - 上游 `TestNode` 为内部测试节点，不默认注册；本实现同样不加入 `register_builtins`，需要时显式 `register_ports::<TestNode>()`。
 
 ## 测试
@@ -79,3 +114,8 @@ factory.register_ports_builder(TestNode::MANIFEST, move |_| {
 `crates/playact2-script/tests/test_node.rs`（5 个）：manifest/注册/默认状态、成功/失败/后置脚本条件执行、
 `return_status_script` 枚举/状态名/数值/别名覆盖与完成脚本枚举隔离、脚本解析与非法返回状态错误、
 基于 `Clock` 的异步延迟多次激活与 `halt` 重置。
+`crates/playact2-script/tests/test_node_substitution.rs`（4 个）：JSON 配置替换（返回状态、完成脚本、条件脚本、
+异步延迟、字符串节点类型替换）、无 `TestNodeConfigs` 的字符串规则、非法 JSON/配置/延迟/脚本/深层嵌套校验、
+共享枚举与 `SubTreeRef` 替换、黑板同名状态键读取。
+`crates/playact2/tests/node_substitution.rs`（4 个）：核心替换规则按实例名/注册名/通配路径匹配、节点类型替换端口过滤与目标缺失、
+不兼容类型拒绝、`SubTreeRef` 替换与清除规则恢复。

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::api::{
-    Error, Factory, LoaderError, NodeDef, NodeDefKind, NodeModelKind, PortValueDef,
+    Error, Factory, LoaderError, NodeDef, NodeDefKind, NodeKind, NodeModelKind, PortValueDef,
     PostconditionKind, PreconditionKind, TreeDefinition, is_condition_attribute,
 };
 use crate::runtime::builder::{NodeBuilder, TreeBuilder};
@@ -17,8 +17,10 @@ impl Factory {
     /// - `SubTreeRef` 按 `tree_id` 在已注册的子树定义（[`Factory::register_tree_definition`]）中查找，
     ///   展开为 `SubTree` 包装节点 + 子树根；检测递归引用；端口重映射默认拒绝，启用
     ///   [`Factory::set_runtime_subtree_remapping`] 后支持。
+    /// - 匹配到 [`Factory::add_node_substitution`] / [`Factory::add_node_type_substitution`] 规则的节点
+    ///   会被替换（见对应方法文档）。
     pub fn build_definition(&self, def: &NodeDef) -> Result<NodeBuilder, Error> {
-        self.build_definition_inner(def, &mut Vec::new(), &HashMap::new())
+        self.build_definition_inner(def, &mut Vec::new(), &HashMap::new(), "")
     }
 
     fn build_definition_inner(
@@ -26,64 +28,99 @@ impl Factory {
         def: &NodeDef,
         stack: &mut Vec<String>,
         remap: &HashMap<String, String>,
+        path_prefix: &str,
     ) -> Result<NodeBuilder, Error> {
         match &def.kind {
             NodeDefKind::Node { registration_name } => {
-                let mut regular_ports = Vec::with_capacity(def.ports.len());
-                let mut preconditions = Vec::new();
-                let mut postconditions = Vec::new();
-                for port in &def.ports {
-                    if let Some(kind) = PreconditionKind::from_attribute_name(&port.port) {
-                        preconditions.push((kind, port.value.clone()));
-                    } else if let Some(kind) = PostconditionKind::from_attribute_name(&port.port) {
-                        postconditions.push((kind, port.value.clone()));
-                    } else {
-                        regular_ports.push(PortValueDef {
-                            port: port.port.clone(),
-                            value: substitute_port(&port.value, remap),
-                        });
-                    }
-                }
-
-                let node_instance = self.build_with_ports(registration_name, &regular_ports)?;
+                let (regular_ports, preconditions, postconditions) = split_ports(&def.ports, remap);
                 let name = def
                     .instance_name
                     .clone()
                     .unwrap_or_else(|| registration_name.clone());
-                let mut builder = NodeBuilder::from_boxed(node_instance, name);
+                let node_path = join_path(path_prefix, &name);
 
-                if !preconditions.is_empty() || !postconditions.is_empty() {
-                    let compiler = self.condition_compiler.as_ref().ok_or_else(|| {
-                        LoaderError::new(format!(
-                            "node '{registration_name}' defines script condition attributes but \
-                             no condition compiler is configured; use \
-                             Factory::set_condition_compiler"
+                if let Some(substitution) = self.find_substitution(
+                    registration_name,
+                    def.instance_name.as_deref(),
+                    &node_path,
+                ) {
+                    let original_kind = self
+                        .manifest(registration_name)
+                        .map(|manifest| manifest.kind)
+                        .ok_or_else(|| {
+                            LoaderError::new(format!("unknown node '{registration_name}'"))
+                        })?;
+                    let replacement =
+                        self.build_substituted_node(substitution, def, &regular_ports, &node_path)?;
+                    let replacement_kind = replacement.kind();
+                    if replacement_kind != original_kind
+                        && !matches!(replacement_kind, NodeKind::Action | NodeKind::Condition)
+                    {
+                        return Err(LoaderError::new(format!(
+                            "substitution of node '{name}' of kind {original_kind:?} with \
+                             {replacement_kind:?} is not allowed: a substitution may keep the \
+                             same kind or replace the node with an Action/Condition leaf"
                         ))
-                    })?;
-                    for kind in PreconditionKind::ALL {
-                        for (actual, script) in &preconditions {
-                            if *actual == kind {
-                                builder = builder
-                                    .with_guard(compiler.compile_precondition(kind, script)?);
-                            }
+                        .into());
+                    }
+                    let mut builder = NodeBuilder::from_boxed(replacement, name);
+                    if !matches!(replacement_kind, NodeKind::Action | NodeKind::Condition) {
+                        for child in &def.children {
+                            builder = builder.child(
+                                self.build_definition_inner(child, stack, remap, &node_path)?,
+                            );
                         }
                     }
-                    for kind in PostconditionKind::ALL {
-                        for (actual, script) in &postconditions {
-                            if *actual == kind {
-                                builder = builder
-                                    .with_hook(compiler.compile_postcondition(kind, script)?);
-                            }
-                        }
-                    }
+                    return self.apply_definition_conditions(
+                        registration_name,
+                        &preconditions,
+                        &postconditions,
+                        builder,
+                    );
                 }
 
+                let node_instance = self.build_with_ports(registration_name, &regular_ports)?;
+                let mut builder = NodeBuilder::from_boxed(node_instance, name);
+                builder = self.apply_definition_conditions(
+                    registration_name,
+                    &preconditions,
+                    &postconditions,
+                    builder,
+                )?;
                 for child in &def.children {
-                    builder = builder.child(self.build_definition_inner(child, stack, remap)?);
+                    builder = builder
+                        .child(self.build_definition_inner(child, stack, remap, &node_path)?);
                 }
                 Ok(builder)
             }
             NodeDefKind::SubTreeRef { tree_id } => {
+                let wrapper_name = def.instance_name.clone().unwrap_or_else(|| tree_id.clone());
+                let node_path = join_path(path_prefix, &wrapper_name);
+                if let Some(substitution) =
+                    self.find_substitution("SubTree", Some(&wrapper_name), &node_path)
+                {
+                    let (regular_ports, preconditions, postconditions) =
+                        split_ports(&def.ports, remap);
+                    let replacement =
+                        self.build_substituted_node(substitution, def, &regular_ports, &node_path)?;
+                    let replacement_kind = replacement.kind();
+                    if !matches!(replacement_kind, NodeKind::Action | NodeKind::Condition) {
+                        return Err(LoaderError::new(format!(
+                            "substitution of SubTree '{wrapper_name}' with {replacement_kind:?} \
+                             is not allowed: only Action/Condition leaf replacements are supported \
+                             for SubTreeRef"
+                        ))
+                        .into());
+                    }
+                    let builder = NodeBuilder::from_boxed(replacement, wrapper_name);
+                    return self.apply_definition_conditions(
+                        "SubTree",
+                        &preconditions,
+                        &postconditions,
+                        builder,
+                    );
+                }
+
                 if stack.iter().any(|id| id == tree_id) {
                     let mut chain = stack.clone();
                     chain.push(tree_id.clone());
@@ -141,7 +178,8 @@ impl Factory {
                     }
                 }
                 stack.push(tree_id.clone());
-                let child_builder = self.build_definition_inner(&subtree.root, stack, &inner_remap);
+                let child_builder =
+                    self.build_definition_inner(&subtree.root, stack, &inner_remap, &node_path);
                 stack.pop();
                 let child_builder = child_builder?;
 
@@ -159,23 +197,88 @@ impl Factory {
                     kind: NodeDefKind::Node {
                         registration_name: "SubTree".to_string(),
                     },
-                    instance_name: Some(
-                        def.instance_name.clone().unwrap_or_else(|| tree_id.clone()),
-                    ),
+                    instance_name: Some(wrapper_name),
                     ports: wrapper_ports,
                     children: Vec::new(),
                 };
                 let wrapper_builder =
-                    self.build_definition_inner(&wrapper_def, stack, &HashMap::new())?;
+                    self.build_definition_inner(&wrapper_def, stack, &HashMap::new(), path_prefix)?;
                 Ok(wrapper_builder.child(child_builder))
             }
         }
+    }
+
+    fn apply_definition_conditions(
+        &self,
+        registration_name: &str,
+        preconditions: &[(PreconditionKind, String)],
+        postconditions: &[(PostconditionKind, String)],
+        mut builder: NodeBuilder,
+    ) -> Result<NodeBuilder, Error> {
+        if preconditions.is_empty() && postconditions.is_empty() {
+            return Ok(builder);
+        }
+        let compiler = self.condition_compiler.as_ref().ok_or_else(|| {
+            LoaderError::new(format!(
+                "node '{registration_name}' defines script condition attributes but \
+                 no condition compiler is configured; use \
+                 Factory::set_condition_compiler"
+            ))
+        })?;
+        for kind in PreconditionKind::ALL {
+            for (actual, script) in preconditions {
+                if *actual == kind {
+                    builder = builder.with_guard(compiler.compile_precondition(kind, script)?);
+                }
+            }
+        }
+        for kind in PostconditionKind::ALL {
+            for (actual, script) in postconditions {
+                if *actual == kind {
+                    builder = builder.with_hook(compiler.compile_postcondition(kind, script)?);
+                }
+            }
+        }
+        Ok(builder)
     }
 
     /// 把 `TreeDefinition` 实例化为可运行的 `Tree`（使用默认 Clock/Executor/无 Observer）。
     pub fn instantiate_tree(&self, def: &TreeDefinition) -> Result<Tree, Error> {
         let root = self.build_definition(&def.root)?;
         TreeBuilder::new().build(root)
+    }
+}
+
+type SplitPorts = (
+    Vec<PortValueDef>,
+    Vec<(PreconditionKind, String)>,
+    Vec<(PostconditionKind, String)>,
+);
+
+fn split_ports(ports: &[PortValueDef], remap: &HashMap<String, String>) -> SplitPorts {
+    let mut regular_ports = Vec::with_capacity(ports.len());
+    let mut preconditions = Vec::new();
+    let mut postconditions = Vec::new();
+    for port in ports {
+        if let Some(kind) = PreconditionKind::from_attribute_name(&port.port) {
+            preconditions.push((kind, port.value.clone()));
+        } else if let Some(kind) = PostconditionKind::from_attribute_name(&port.port) {
+            postconditions.push((kind, port.value.clone()));
+        } else {
+            regular_ports.push(PortValueDef {
+                port: port.port.clone(),
+                value: substitute_port(&port.value, remap),
+            });
+        }
+    }
+    (regular_ports, preconditions, postconditions)
+}
+
+fn join_path(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        name.to_string()
+    } else {
+        format!("{prefix}/{name}")
     }
 }
 

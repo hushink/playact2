@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use playact2::{Factory, FromPortValues, Node, NodeManifest, NodeManifestInfo, RegistryError};
+use playact2::{
+    Factory, FromPortValues, LoaderError, Node, NodeManifest, NodeManifestInfo, RegistryError,
+};
 
 use crate::{
     PreconditionNode, ScriptConditionCompiler, ScriptConditionCompilerWithEnums,
@@ -22,6 +24,17 @@ pub trait ScriptFactoryExt {
 
     /// 设置前后置条件脚本编译器；提供 `enums` 时使用带枚举表的编译器。
     fn set_script_condition_compiler(&mut self, enums: Option<Arc<ScriptEnums>>);
+
+    /// 从 BT.CPP 兼容 JSON（`TestNodeConfigs` + `SubstitutionRules`）加载节点替换规则：
+    /// 目标名在 `TestNodeConfigs` 中时替换为对应配置的 `TestNode`，否则替换为已注册节点类型。
+    fn load_test_node_substitutions(&mut self, json: &str) -> Result<(), LoaderError>;
+
+    /// 同 [`ScriptFactoryExt::load_test_node_substitutions`]，并让替换生成的 `TestNode` 共享枚举表。
+    fn load_test_node_substitutions_with_enums(
+        &mut self,
+        json: &str,
+        enums: Arc<ScriptEnums>,
+    ) -> Result<(), LoaderError>;
 }
 
 fn register_with_enums<N, F>(
@@ -79,5 +92,17 @@ impl ScriptFactoryExt for Factory {
             }
             None => self.set_condition_compiler(Arc::new(ScriptConditionCompiler)),
         }
+    }
+
+    fn load_test_node_substitutions(&mut self, json: &str) -> Result<(), LoaderError> {
+        crate::substitution::install_test_node_substitutions(self, json, None)
+    }
+
+    fn load_test_node_substitutions_with_enums(
+        &mut self,
+        json: &str,
+        enums: Arc<ScriptEnums>,
+    ) -> Result<(), LoaderError> {
+        crate::substitution::install_test_node_substitutions(self, json, Some(enums))
     }
 }

@@ -8,7 +8,7 @@ use crate::api::config::FromPortValues;
 use crate::api::error::{Error, LoaderError, RegistryError};
 use crate::api::guard::ConditionCompiler;
 use crate::api::loader::{
-    NodeModel, NodeModelKind, PortModel, PortModelDirection, PortValueDef, TreeDefinition,
+    NodeDef, NodeModel, NodeModelKind, PortModel, PortModelDirection, PortValueDef, TreeDefinition,
 };
 use crate::api::manifest::{NodeKind, NodeManifest, NodeManifestInfo};
 use crate::api::node::Node;
@@ -16,6 +16,17 @@ use crate::api::port::PortDirection;
 
 type BuildFn = Arc<dyn Fn() -> Result<Box<dyn Node>, Error> + Send + Sync>;
 type PortsBuildFn = Arc<dyn Fn(&[PortValueDef]) -> Result<Box<dyn Node>, Error> + Send + Sync>;
+type NodeSubstitutionFn = Arc<dyn Fn(&NodeDef, &str) -> Result<Box<dyn Node>, Error> + Send + Sync>;
+
+pub(crate) enum SubstitutionAction {
+    Builder(NodeSubstitutionFn),
+    NodeType(String),
+}
+
+pub(crate) struct NodeSubstitution {
+    pub(crate) filter: String,
+    pub(crate) action: SubstitutionAction,
+}
 
 /// 注册选项。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -65,6 +76,7 @@ pub struct Factory {
     pub(crate) tree_definitions: HashMap<String, TreeDefinition>,
     pub(crate) runtime_subtree_remapping: bool,
     pub(crate) strict_subtree_ports: bool,
+    substitutions: Vec<NodeSubstitution>,
 }
 
 impl fmt::Debug for Factory {
@@ -78,6 +90,7 @@ impl fmt::Debug for Factory {
             )
             .field("runtime_subtree_remapping", &self.runtime_subtree_remapping)
             .field("strict_subtree_ports", &self.strict_subtree_ports)
+            .field("substitutions", &self.substitutions.len())
             .finish()
     }
 }
@@ -123,6 +136,75 @@ impl Factory {
     /// 实例化返回 `LoaderError`；有 `default` 的端口在启用运行期重映射时按默认值参与重映射。
     pub fn set_strict_subtree_ports(&mut self, enabled: bool) {
         self.strict_subtree_ports = enabled;
+    }
+
+    /// 添加节点替换规则（按规则添加顺序匹配第一条）：`filter` 匹配节点实例名、注册名（ID）或
+    /// 带 `*`/`?` 通配符的完整路径。
+    ///
+    /// 命中时使用 `build(原 NodeDef, 完整路径)` 构造替换节点；替换节点必须与原节点同 `NodeKind`，
+    /// 或为 `Action`/`Condition` 叶节点（此时不构建原节点的子节点）。
+    pub fn add_node_substitution<F>(&mut self, filter: impl Into<String>, build: F)
+    where
+        F: Fn(&NodeDef, &str) -> Result<Box<dyn Node>, Error> + Send + Sync + 'static,
+    {
+        self.substitutions.push(NodeSubstitution {
+            filter: filter.into(),
+            action: SubstitutionAction::Builder(Arc::new(build)),
+        });
+    }
+
+    /// 添加节点类型替换规则：命中后以另一已注册节点类型构建（原端口按目标 manifest 过滤）。
+    pub fn add_node_type_substitution(
+        &mut self,
+        filter: impl Into<String>,
+        node_type: impl Into<String>,
+    ) {
+        self.substitutions.push(NodeSubstitution {
+            filter: filter.into(),
+            action: SubstitutionAction::NodeType(node_type.into()),
+        });
+    }
+
+    /// 清除所有节点替换规则。
+    pub fn clear_node_substitutions(&mut self) {
+        self.substitutions.clear();
+    }
+
+    pub(crate) fn find_substitution(
+        &self,
+        registration_name: &str,
+        instance_name: Option<&str>,
+        path: &str,
+    ) -> Option<&NodeSubstitution> {
+        self.substitutions.iter().find(|substitution| {
+            substitution.filter == registration_name
+                || instance_name.is_some_and(|name| substitution.filter == name)
+                || substitution.filter == path
+                || Self::wildcard_match(&substitution.filter, path)
+        })
+    }
+
+    pub(crate) fn build_substituted_node(
+        &self,
+        substitution: &NodeSubstitution,
+        def: &NodeDef,
+        regular_ports: &[PortValueDef],
+        path: &str,
+    ) -> Result<Box<dyn Node>, Error> {
+        match &substitution.action {
+            SubstitutionAction::Builder(build) => build(def, path),
+            SubstitutionAction::NodeType(target) => {
+                let manifest = self.manifest(target).ok_or_else(|| {
+                    LoaderError::new(format!("substituted node ID '{target}' not found"))
+                })?;
+                let ports: Vec<PortValueDef> = regular_ports
+                    .iter()
+                    .filter(|port| manifest.port(&port.port).is_some())
+                    .cloned()
+                    .collect();
+                self.build_with_ports(target, &ports)
+            }
+        }
     }
 
     /// 注册 `T`：名称与端口元数据来自 `T::MANIFEST`，实例由 `T::default()` 创建。
@@ -239,6 +321,32 @@ impl Factory {
             Arc::new(move || ports_build(&[]))
         };
         self.insert(manifest, build, ports_build, options)
+    }
+
+    fn wildcard_match(pattern: &str, text: &str) -> bool {
+        let pattern: Vec<char> = pattern.chars().collect();
+        let text: Vec<char> = text.chars().collect();
+        let (mut pi, mut ti) = (0usize, 0usize);
+        let mut star: Option<(usize, usize)> = None;
+        while ti < text.len() {
+            if pi < pattern.len() && (pattern[pi] == '?' || pattern[pi] == text[ti]) {
+                pi += 1;
+                ti += 1;
+            } else if pi < pattern.len() && pattern[pi] == '*' {
+                star = Some((pi, ti));
+                pi += 1;
+            } else if let Some((star_pi, star_ti)) = star {
+                pi = star_pi + 1;
+                ti = star_ti + 1;
+                star = Some((star_pi, star_ti + 1));
+            } else {
+                return false;
+            }
+        }
+        while pi < pattern.len() && pattern[pi] == '*' {
+            pi += 1;
+        }
+        pi == pattern.len()
     }
 
     fn insert(
