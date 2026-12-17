@@ -175,7 +175,8 @@ tree.tick_once()?;
 ## 使用文档与示例
 
 - 📖 [使用指南](docs/usage.md)：安装与 crate 选择、自定义节点、运行时与审计、**组合节点**、
-  **装饰节点与 Loop**、**子树**、XML/配置、脚本、监控、日志、游戏战斗案例与常见问题（含丰富代码片段）。
+  **装饰节点与 Loop**、**子树**、XML/配置、脚本、监控、日志、**游戏战斗案例**、
+  **决策与执行分离（长时/延迟任务、取消与抢占）**与常见问题（含丰富代码片段）。
 - 🔍 [与上游 v4.11.2 官方示例交叉验证](docs/design/upstream-examples-cross-validation.md)：10 个上游示例的
   行为对照、opt-in XML 选项与差异说明。
 - 可运行示例（全部通过 `cargo check --workspace --examples` 编译检查）：
@@ -184,6 +185,7 @@ tree.tick_once()?;
 |---|---|---|
 | `playact2::quick_start` | `cargo run -p playact2 --example quick_start` | 派生自定义节点、黑板输入输出、`seq()` |
 | `playact2::battle_commander` | `cargo run -p playact2 --example battle_commander` | **游戏战斗指挥案例**：`ReactiveFallback` 优先级 AI、强类型端口节点、回合制战斗模拟与日志 |
+| `playact2::decision_execution_split` | `cargo run -p playact2 --example decision_execution_split` | **决策/执行分离案例**：`AsyncNodeAdapter` + `ThreadExecutor` 长时任务、延迟任务、告警抢占与协作式取消 |
 | `playact2::composite_nodes` | `cargo run -p playact2 --example composite_nodes` | **组合节点示例**：Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | `playact2::decorator_nodes` | `cargo run -p playact2 --example decorator_nodes` | **装饰节点示例**：Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | `playact2::simple_nodes` | `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针 |

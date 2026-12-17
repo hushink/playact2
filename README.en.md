@@ -230,7 +230,8 @@ tree.tick_once()?;
 
 - 📖 [Usage guide (Chinese, rich code examples)](docs/usage.md): custom nodes, runtime/audit,
   composites, decorators & loops, subtrees, XML/config, scripts, monitoring, logging, battle commander
-  walkthrough and FAQ.
+  walkthrough, decision/execution separation (long-running/delayed tasks, cancellation & preemption)
+  and FAQ.
 - 🔍 [Cross-validation against upstream v4.11.2 official examples](docs/design/upstream-examples-cross-validation.md):
   10 upstream examples compared, opt-in XML options and documented differences.
 - Runnable examples (all compile-checked via `cargo check --workspace --examples`):
@@ -239,6 +240,7 @@ tree.tick_once()?;
 |---|---|---|
 | `playact2::quick_start` | `cargo run -p playact2 --example quick_start` | derive macro node, blackboard ports, `seq()` |
 | `playact2::battle_commander` | `cargo run -p playact2 --example battle_commander` | **game battle commander**: `ReactiveFallback` priority AI, typed port nodes, turn-based simulation and battle log |
+| `playact2::decision_execution_split` | `cargo run -p playact2 --example decision_execution_split` | **decision/execution separation**: `AsyncNodeAdapter` + `ThreadExecutor` long-running/delayed tasks, emergency preemption and cooperative cancellation |
 | `playact2::composite_nodes` | `cargo run -p playact2 --example composite_nodes` | **composites**: Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | `playact2::decorator_nodes` | `cargo run -p playact2 --example decorator_nodes` | **decorators**: Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | `playact2::simple_nodes` | `cargo run -p playact2 --example simple_nodes` | closure nodes, `SimplePorts`, `{key}` pointers |

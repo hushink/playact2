@@ -6,7 +6,7 @@
 
 - 设计与协议细节见 [`docs/design/`](design/)
 - 与上游 v4.11.2 官方示例的交叉验证见 [`docs/design/upstream-examples-cross-validation.md`](design/upstream-examples-cross-validation.md)
-- 示例运行命令见文末[示例清单](#16-示例清单)
+- 示例运行命令见文末[示例清单](#17-示例清单)
 - English README: [`README.en.md`](../README.en.md)
 
 ## 目录
@@ -26,8 +26,9 @@
 13. [监控协议（WebSocket + JSON）](#13-监控协议websocket--json)
 14. [日志、审计、统计与回放](#14-日志审计统计与回放)
 15. [游戏战斗指挥使用案例](#15-游戏战斗指挥使用案例)
-16. [示例清单](#16-示例清单)
-17. [常见问题与当前边界](#17-常见问题与当前边界)
+16. [决策与执行分离（长时/延迟任务）](#16-决策与执行分离长时延迟任务)
+17. [示例清单](#17-示例清单)
+18. [常见问题与当前边界](#18-常见问题与当前边界)
 
 ## 1. 安装与 crate 选择
 
@@ -1178,7 +1179,208 @@ struct CastFireball {
 - 条件/动作节点与宿主模拟循环分离，便于替换为真实游戏引擎回调；
 - 通过黑板记录完整战斗日志。
 
-## 16. 示例清单
+## 16. 决策与执行分离（长时/延迟任务）
+
+完整可运行源码：[`crates/playact2/examples/decision_execution_split.rs`](../crates/playact2/examples/decision_execution_split.rs)
+
+当任务可能运行较久、需要延迟启动或可被更高优先级事件抢占时，推荐把系统拆成三层：
+
+```text
+┌─────────────────────────────┐
+│ 决策层：行为树（快速、非阻塞） │  ReactiveFallback + 条件节点，只决定“下一步做什么”
+└──────────────┬──────────────┘
+               │ AsyncCommand（AsyncNodeAdapter）
+┌──────────────▼──────────────┐
+│ 桥接层：start / poll / cancel │  提交任务、轮询进度、把结果写回黑板
+└──────────────┬──────────────┘
+               │ ctx.executor().spawn(...)
+┌──────────────▼──────────────┐
+│ 执行层：Executor/后台线程      │  执行长时/延迟工作，支持 CancelToken 协作式取消
+└─────────────────────────────┘
+```
+
+示例模拟仓储机器人补给任务：低电量充电（长时）→ 搬运货物（长时，中途被紧急告警抢占取消）→
+延迟 40ms 后送达货物。
+
+### 16.1 决策层：ReactiveFallback + 纯条件节点
+
+```rust
+let decision_tree = reactive_fallback()
+    .named("mission_decision")
+    .child(
+        seq()
+            .named("emergency")
+            .child(node(FlagIs::new("emergency", true)))
+            .child(command(CommandKind::EmergencyAbort, Duration::from_millis(50), &log)),
+    )
+    .child(
+        seq()
+            .named("charge")
+            .child(node(FlagIs::new("charge_ready", false)))
+            .child(command(CommandKind::ChargeBattery, Duration::from_millis(100), &log)),
+    )
+    .child(
+        seq()
+            .named("collect")
+            .child(node(FlagIs::new("charge_ready", true)))
+            .child(node(FlagIs::new("cargo_ready", false)))
+            .child(command(CommandKind::CollectCargo, Duration::from_millis(160), &log)),
+    )
+    .child(
+        seq()
+            .named("deliver")
+            .child(node(FlagIs::new("charge_ready", true)))
+            .child(node(FlagIs::new("cargo_ready", true)))
+            .child(node(FlagIs::new("delivered", false)))
+            // 延迟执行：先等待 40ms 再启动后台任务
+            .child(delay(40).child(command(
+                CommandKind::DeliverCargo,
+                Duration::from_millis(100),
+                &log,
+            ))),
+    )
+    .child(
+        seq()
+            .named("mission_complete")
+            .child(node(FlagIs::new("delivered", true)))
+            .child(always_success()),
+    );
+```
+
+条件节点只读黑板并立即返回 `Success`/`Failure`；树 tick 不执行任何阻塞式 `sleep` 或业务计算。
+
+### 16.2 桥接层：AsyncActionNode 提交/轮询/取消
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobOutcome {
+    Done,
+    Cancelled,
+}
+
+struct CancellableAsyncCommand {
+    kind: CommandKind,
+    duration: Duration,
+    running_task: Option<Box<dyn Task>>,
+    progress: Arc<AtomicI32>,
+    outcome: Arc<Mutex<Option<JobOutcome>>>,
+    log: EventLog,
+}
+
+impl AsyncActionNode for CancellableAsyncCommand {
+    fn start(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        let progress = Arc::new(AtomicI32::new(0));
+        let outcome = Arc::new(Mutex::new(None));
+        let (p, o) = (Arc::clone(&progress), Arc::clone(&outcome));
+        let duration = self.duration;
+
+        // 交给注入的 Executor（默认 ThreadExecutor / 可替换为线程池或 tokio 适配器）
+        let task = ctx.executor().spawn(Box::new(move |cancel: CancelToken| {
+            let started = Instant::now();
+            loop {
+                if cancel.is_cancelled() {
+                    *o.lock().unwrap() = Some(JobOutcome::Cancelled);
+                    return;
+                }
+                let elapsed = started.elapsed();
+                if elapsed >= duration {
+                    p.store(100, Ordering::SeqCst);
+                    *o.lock().unwrap() = Some(JobOutcome::Done);
+                    return;
+                }
+                let pct = (elapsed.as_micros() * 100 / duration.as_micros().max(1)) as i32;
+                p.store(pct.clamp(0, 100), Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }))?;
+
+        self.running_task = Some(task);
+        self.progress = progress;
+        self.outcome = outcome;
+        ctx.blackboard_mut()
+            .set(&Key::<String>::new("active_job"), self.kind.name().to_string())?;
+        ctx.blackboard_mut().set(&Key::<i32>::new("job_progress"), 0)?;
+        Ok(())
+    }
+
+    fn poll(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let active = ctx
+            .blackboard()
+            .get(&Key::<String>::new("active_job"))?
+            .unwrap_or_default();
+        if active == self.kind.name() {
+            let pct = self.progress.load(Ordering::SeqCst);
+            ctx.blackboard_mut().set(&Key::<i32>::new("job_progress"), pct)?;
+        }
+        match *self.outcome.lock().unwrap() {
+            Some(JobOutcome::Done) => {
+                self.running_task = None;
+                self.apply_success(ctx)?; // 写回业务结果，如 battery=100 / delivered=true
+                Ok(Status::Success)
+            }
+            Some(JobOutcome::Cancelled) => {
+                self.running_task = None;
+                Ok(Status::Failure)
+            }
+            None => Ok(Status::Running),
+        }
+    }
+
+    fn cancel(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        if let Some(task) = self.running_task.take() {
+            task.cancel(); // 触发后台任务的 CancelToken
+        }
+        self.clear_active_if_owned(ctx);
+        Ok(())
+    }
+}
+```
+
+使用 `AsyncNodeAdapter` 包装后作为普通节点加入树：
+
+```rust
+let mut tree = TreeBuilder::new()
+    .with_executor(Box::new(ThreadExecutor::new()))
+    .build(decision_tree)?;
+
+loop {
+    let state = tree.tick_once()?;
+    if state == Running {
+        std::thread::sleep(Duration::from_millis(10)); // 宿主轮询间隔
+    }
+}
+```
+
+### 16.3 抢占、取消与延迟要点
+
+- **抢占**：`ReactiveFallback` 每个 tick 从高优先级分支重新求值；告警分支成功或运行时，
+  会 halt 低优先级分支，正在 `Running` 的 `AsyncNodeAdapter` 收到 `halt` → 调用 `cancel` →
+  `Task::cancel()` 触发 `CancelToken`；恢复后低优先级任务可重新提交。
+- **长时任务**：后台闭包每 10ms 检查一次取消令牌并更新 `progress`，树 tick 只读取进度，不阻塞。
+- **延迟任务**：`delay(ms)` 装饰器在决策层等待一段时间后再首次 tick 子节点（基于注入 `Clock`，
+  测试可用 `ManualClock` 精确推进）；延迟结束后再提交执行器。
+- **结果回写**：`poll()` 读到完成结果后通过黑板写入业务状态，下一 tick 决策层据此选择后续分支。
+- **可测试性**：用 `ManualExecutor` 可手动推进后台任务（`run_next`/`run_all`），用 `ManualClock`
+  精确控制 `delay`；无需真实等待。
+
+运行示例可看到：
+
+```text
+[host tick  18] state=Running job=  collect_cargo progress=  0% ...
+  [executor] dispatch collect_cargo (~160ms)
+  [bridge] collect_cargo started
+[host tick  19] state=Running job=  collect_cargo progress=  4% ...
+  >>> 外部告警：emergency=true（在 collect_cargo 执行中触发）
+[host tick  20] state=Running job=emergency_abort progress=  0% ...
+  [executor] dispatch emergency_abort (~50ms)
+  [bridge] collect_cargo cancel requested
+...
+[host tick  51] state=Success job= - ... delivered=true
+  [executor] completed deliver_cargo
+🏆 任务完成：货物已送达，决策层停止调度。
+```
+
+## 17. 示例清单
 
 全部示例均可独立编译运行（`cargo run -p <crate> --example <name>`）：
 
@@ -1186,6 +1388,7 @@ struct CastFireball {
 |---|---|---|
 | [`quick_start`](../crates/playact2/examples/quick_start.rs) | `playact2` · `cargo run -p playact2 --example quick_start` | `#[derive(BTNode)]`、黑板输入输出、`seq()` |
 | [`battle_commander`](../crates/playact2/examples/battle_commander.rs) | `playact2` · `cargo run -p playact2 --example battle_commander` | 游戏战斗指挥：优先级决策、强类型端口节点、回合制模拟与日志 |
+| [`decision_execution_split`](../crates/playact2/examples/decision_execution_split.rs) | `playact2` · `cargo run -p playact2 --example decision_execution_split` | 决策/执行分离：`AsyncNodeAdapter` + `ThreadExecutor` 长时任务、延迟任务、告警抢占与协作式取消 |
 | [`composite_nodes`](../crates/playact2/examples/composite_nodes.rs) | `playact2` · `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | [`decorator_nodes`](../crates/playact2/examples/decorator_nodes.rs) | `playact2` · `cargo run -p playact2 --example decorator_nodes` | Inverter/Force*/Repeat/Retry/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | [`simple_nodes`](../crates/playact2/examples/simple_nodes.rs) | `playact2` · `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针、`Factory` 实例化 |
@@ -1209,7 +1412,7 @@ cargo check --workspace --examples
 cargo test -p playact2-xml --test upstream_examples
 ```
 
-## 17. 常见问题与当前边界
+## 18. 常见问题与当前边界
 
 - **为什么读取 `SetBlackboard` 写入的值报类型不匹配？** `SetBlackboard` 保存字符串值；请用
   `Key<String>` 读取，或在脚本/自定义节点中做类型转换。
