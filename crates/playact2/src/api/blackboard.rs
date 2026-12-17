@@ -268,6 +268,13 @@ impl Blackboard {
         Ok(true)
     }
 
+    /// 按名称排序返回全部黑板键名。
+    pub fn keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.entries.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
     /// 条目数量。
     pub fn len(&self) -> usize {
         self.entries.len()
