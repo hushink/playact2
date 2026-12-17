@@ -5,7 +5,7 @@ use std::fmt;
 use crate::api::{
     Blackboard, BlackboardChange, BlackboardError, BlackboardSnapshot, BuildError, Clock, Error,
     Executor, Guard, GuardId, Hook, HookId, Key, NodeId, NodeSnapshot, NodeState, Observer,
-    ObserverEvent, ObserverId, TreeSnapshot,
+    ObserverEvent, ObserverId, TreeSnapshot, WakeUpSignal,
 };
 use crate::runtime::engine::{Slot, emit, execute_tick, halt_node};
 
@@ -22,6 +22,7 @@ pub struct Tree {
     pub(crate) clock: Box<dyn Clock>,
     pub(crate) executor: Box<dyn Executor>,
     pub(crate) tick_seq: u64,
+    pub(crate) wake_up: WakeUpSignal,
 }
 
 impl Tree {
@@ -139,6 +140,21 @@ impl Tree {
         for node in self.tree_snapshot().nodes {
             visitor(&node);
         }
+    }
+
+    /// 阻塞等待 `timeout` 或唤醒信号；返回 `true` 表示被信号中断（未到超时），`false` 表示超时。
+    pub fn sleep(&self, timeout: std::time::Duration) -> bool {
+        self.wake_up.wait_timeout(timeout)
+    }
+
+    /// 发出树级唤醒信号（中断 `Tree::sleep`）。
+    pub fn emit_wake_up_signal(&self) {
+        self.wake_up.emit();
+    }
+
+    /// 获取可跨线程使用的唤醒信号句柄。
+    pub fn wake_up_signal(&self) -> WakeUpSignal {
+        self.wake_up.clone()
     }
 
     /// 写入黑板并发出 `BlackboardChanged(Written)` 观察者事件（类型不匹配时不写入也不发事件）。

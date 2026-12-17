@@ -31,6 +31,7 @@ pub use port::{InOut, Input, Output, PortDirection, PortValue};
 pub use registry::{Factory, NodeRegistration, RegisterOptions, SimplePorts};
 pub use status::{NodeState, Status, TickOutcome};
 pub use value::ValueView;
+pub use wakeup::WakeUpSignal;
 
 mod blackboard;
 mod clock;
@@ -47,3 +48,4 @@ mod port;
 mod registry;
 mod status;
 mod value;
+mod wakeup;

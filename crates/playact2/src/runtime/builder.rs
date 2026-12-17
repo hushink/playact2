@@ -129,6 +129,7 @@ impl TreeBuilder {
                 .executor
                 .unwrap_or_else(|| Box::new(ThreadExecutor::new())),
             tick_seq: 0,
+            wake_up: crate::api::WakeUpSignal::new(),
         })
     }
 }
