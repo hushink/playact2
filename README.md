@@ -12,6 +12,7 @@
 - **运行时**：arena + `NodeId` 存储；`Tree::tick_once` / `tick_until_complete` / `halt`；可注入 `Clock`、`Executor`、`Observer`；结构化快照。
 - **过程宏**：`#[derive(BTNode)]` 声明端口、生成 `NodeManifest`、`Default` 与 `FromPortValues`。
 - **v1 核心节点（16 个）**：`Sequence`、`Fallback`、`ReactiveSequence`、`ReactiveFallback`、`Parallel`、`IfThenElse`、`WhileDoElse`、`Inverter`、`ForceSuccess`、`ForceFailure`、`RetryUntilSuccessful`、`Repeat`、`SubTree`、`AlwaysSuccess`、`AlwaysFailure`、`Sleep`（附组合器函数 `seq()`、`fallback()`、`repeat(n)` 等）。
+- **高级节点（5 个）**：`Timeout`、`Delay`、`RunOnce`、`KeepRunningUntilFailure`、`TryCatch`（全部支持 manifest/注册/XML 实例化）。
 - **BT.CPP v4 兼容 XML**：`XmlLoader` 读取（`BTCPP_format="4"`、`<include>`、`<SubTree>` 端口重映射展开、`<TreeNodesModel>` 忽略）与 `XmlWriter` 写出（子树边界提取/去重/改名、转义）。
 - **自有监控协议**（不兼容 Groot2）：
   - v1：只读观测——WebSocket + JSON + `schemars` JSON Schema；树/黑板快照、状态事件流；默认 loopback、非 loopback 强制 token。
@@ -133,6 +134,7 @@ let tree = TreeBuilder::new()
 - [自有监控协议（v1 只读 + v2 交互）](docs/design/monitoring-protocol.md)
 - [BT.CPP v4 兼容 XML 加载器与写出器](docs/design/xml-loader.md)
 - [可选日志器与统计观察者](docs/design/logger.md)
+- [高级内置节点](docs/design/advanced-nodes.md)
 
 ## 与上游的主要差异（有意改进）
 
@@ -147,7 +149,7 @@ let tree = TreeBuilder::new()
 cargo test --workspace
 ```
 
-当前共 **204 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置节点、XML 加载与写出、监控协议 v1/v2、日志与统计。
+当前共 **227 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级节点、XML 加载与写出、监控协议 v1/v2、日志与统计。
 
 ## 许可与归属
 

@@ -1,6 +1,8 @@
 //! 装饰器节点：Inverter、ForceSuccess、ForceFailure、Repeat、RetryUntilSuccessful、SubTree
 //! （语义对照 BehaviorTree.CPP 4.11.2）。
 
+use std::time::{Duration, Instant};
+
 use crate::api::{Node, NodeContext, NodeError, NodeKind, Status, TickOutcome};
 
 #[derive(Debug, Default)]
@@ -239,6 +241,216 @@ impl Node for SubTree {
     }
 
     fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        ctx.halt_child(0)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Decorator
+    }
+}
+
+/// 只执行一次子节点；完成后默认跳过，或按配置重复返回首次完成的状态。
+#[derive(Debug)]
+pub struct RunOnce {
+    then_skip: bool,
+    already_ticked: bool,
+    returned_status: Option<Status>,
+}
+
+impl Default for RunOnce {
+    fn default() -> Self {
+        Self::new(true)
+    }
+}
+
+impl RunOnce {
+    pub fn new(then_skip: bool) -> Self {
+        Self {
+            then_skip,
+            already_ticked: false,
+            returned_status: None,
+        }
+    }
+}
+
+impl Node for RunOnce {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        if self.already_ticked {
+            return Ok(if self.then_skip {
+                Status::Skipped
+            } else {
+                self.returned_status.unwrap_or(Status::Skipped)
+            });
+        }
+        match ctx.tick_child(0)? {
+            TickOutcome::Running => Ok(Status::Running),
+            TickOutcome::Success => {
+                self.already_ticked = true;
+                self.returned_status = Some(Status::Success);
+                ctx.halt_child(0)?;
+                Ok(Status::Success)
+            }
+            TickOutcome::Failure => {
+                self.already_ticked = true;
+                self.returned_status = Some(Status::Failure);
+                ctx.halt_child(0)?;
+                Ok(Status::Failure)
+            }
+            TickOutcome::Skipped => Ok(Status::Skipped),
+        }
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        ctx.halt_child(0)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Decorator
+    }
+}
+
+/// 持续 tick 子节点：子节点 Success 时复位并返回 Running，Failure 时返回 Failure。
+#[derive(Debug, Default)]
+pub struct KeepRunningUntilFailure;
+
+impl KeepRunningUntilFailure {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Node for KeepRunningUntilFailure {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        match ctx.tick_child(0)? {
+            TickOutcome::Failure => {
+                ctx.halt_child(0)?;
+                Ok(Status::Failure)
+            }
+            TickOutcome::Success => {
+                ctx.halt_child(0)?;
+                Ok(Status::Running)
+            }
+            TickOutcome::Running => Ok(Status::Running),
+            TickOutcome::Skipped => Ok(Status::Skipped),
+        }
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        ctx.halt_child(0)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Decorator
+    }
+}
+
+/// 超时装饰器：基于注入的 `Clock` 在 tick 边界检查超时并 halt 子节点（同步模型中不能抢占正在执行的 tick）。
+#[derive(Debug)]
+pub struct Timeout {
+    msec: u64,
+    started_at: Option<Instant>,
+}
+
+impl Timeout {
+    pub fn new(msec: u64) -> Self {
+        Self {
+            msec,
+            started_at: None,
+        }
+    }
+}
+
+impl Node for Timeout {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let now = ctx.clock().now();
+        let start = *self.started_at.get_or_insert(now);
+        if self.msec > 0 && now.duration_since(start) >= Duration::from_millis(self.msec) {
+            self.started_at = None;
+            ctx.halt_child(0)?;
+            return Ok(Status::Failure);
+        }
+        match ctx.tick_child(0)? {
+            TickOutcome::Running => {
+                let now = ctx.clock().now();
+                if self.msec > 0 && now.duration_since(start) >= Duration::from_millis(self.msec) {
+                    self.started_at = None;
+                    ctx.halt_child(0)?;
+                    Ok(Status::Failure)
+                } else {
+                    Ok(Status::Running)
+                }
+            }
+            TickOutcome::Success => {
+                self.started_at = None;
+                ctx.halt_child(0)?;
+                Ok(Status::Success)
+            }
+            TickOutcome::Failure => {
+                self.started_at = None;
+                ctx.halt_child(0)?;
+                Ok(Status::Failure)
+            }
+            TickOutcome::Skipped => {
+                self.started_at = None;
+                Ok(Status::Skipped)
+            }
+        }
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.started_at = None;
+        ctx.halt_child(0)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Decorator
+    }
+}
+
+/// 延迟装饰器：等待 `msec` 后才首次 tick 子节点（基于注入的 `Clock`）。
+#[derive(Debug)]
+pub struct Delay {
+    msec: u64,
+    started_at: Option<Instant>,
+}
+
+impl Delay {
+    pub fn new(msec: u64) -> Self {
+        Self {
+            msec,
+            started_at: None,
+        }
+    }
+}
+
+impl Node for Delay {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let now = ctx.clock().now();
+        let start = *self.started_at.get_or_insert(now);
+        if self.msec > 0 && now.duration_since(start) < Duration::from_millis(self.msec) {
+            return Ok(Status::Running);
+        }
+        match ctx.tick_child(0)? {
+            TickOutcome::Running => Ok(Status::Running),
+            TickOutcome::Success => {
+                self.started_at = None;
+                ctx.halt_child(0)?;
+                Ok(Status::Success)
+            }
+            TickOutcome::Failure => {
+                self.started_at = None;
+                ctx.halt_child(0)?;
+                Ok(Status::Failure)
+            }
+            TickOutcome::Skipped => {
+                self.started_at = None;
+                Ok(Status::Skipped)
+            }
+        }
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.started_at = None;
         ctx.halt_child(0)
     }
 

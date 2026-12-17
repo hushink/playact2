@@ -7,9 +7,13 @@ mod manifests;
 
 pub use actions::{AlwaysFailure, AlwaysSuccess, Sleep};
 pub use controls::{
-    Fallback, IfThenElse, Parallel, ReactiveFallback, ReactiveSequence, Sequence, WhileDoElse,
+    Fallback, IfThenElse, Parallel, ReactiveFallback, ReactiveSequence, Sequence, TryCatch,
+    WhileDoElse,
 };
-pub use decorators::{ForceFailure, ForceSuccess, Inverter, Repeat, RetryUntilSuccessful, SubTree};
+pub use decorators::{
+    Delay, ForceFailure, ForceSuccess, Inverter, KeepRunningUntilFailure, Repeat,
+    RetryUntilSuccessful, RunOnce, SubTree, Timeout,
+};
 
 use crate::api::{BuildError, NodeContext, NodeError};
 use crate::runtime::{NodeBuilder, node};
@@ -101,4 +105,24 @@ pub fn always_failure() -> NodeBuilder {
 
 pub fn sleep(msec: u64) -> NodeBuilder {
     node(Sleep::new(msec)).named("Sleep")
+}
+
+pub fn timeout(msec: u64) -> NodeBuilder {
+    node(Timeout::new(msec)).named("Timeout")
+}
+
+pub fn delay(msec: u64) -> NodeBuilder {
+    node(Delay::new(msec)).named("Delay")
+}
+
+pub fn run_once(then_skip: bool) -> NodeBuilder {
+    node(RunOnce::new(then_skip)).named("RunOnce")
+}
+
+pub fn keep_running_until_failure() -> NodeBuilder {
+    node(KeepRunningUntilFailure::new()).named("KeepRunningUntilFailure")
+}
+
+pub fn try_catch(catch_on_halt: bool) -> NodeBuilder {
+    node(TryCatch::new(catch_on_halt)).named("TryCatch")
 }

@@ -456,3 +456,111 @@ impl Node for WhileDoElse {
         children_constraint("WhileDoElse", child_count, &[2, 3])
     }
 }
+
+/// 前 N-1 个子节点按 Sequence 执行，任一失败时停止并执行最后一个 catch 子节点；
+/// 无论 catch 结果如何，整体返回 Failure。
+#[derive(Debug, Default)]
+pub struct TryCatch {
+    catch_on_halt: bool,
+    current_child_idx: usize,
+    skipped_count: usize,
+    in_catch: bool,
+}
+
+impl TryCatch {
+    pub fn new(catch_on_halt: bool) -> Self {
+        Self {
+            catch_on_halt,
+            current_child_idx: 0,
+            skipped_count: 0,
+            in_catch: false,
+        }
+    }
+}
+
+impl Node for TryCatch {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let children_count = ctx.child_count();
+        let try_count = children_count - 1;
+
+        if self.in_catch {
+            let catch_child = ctx.tick_child(children_count - 1)?;
+            if catch_child == TickOutcome::Running {
+                return Ok(Status::Running);
+            }
+            reset_children(ctx)?;
+            self.current_child_idx = 0;
+            self.skipped_count = 0;
+            self.in_catch = false;
+            return Ok(Status::Failure);
+        }
+
+        while self.current_child_idx < try_count {
+            match ctx.tick_child(self.current_child_idx)? {
+                TickOutcome::Running => return Ok(Status::Running),
+                TickOutcome::Failure => {
+                    reset_children(ctx)?;
+                    self.current_child_idx = 0;
+                    self.skipped_count = 0;
+                    self.in_catch = true;
+                    let catch_child = ctx.tick_child(children_count - 1)?;
+                    if catch_child == TickOutcome::Running {
+                        return Ok(Status::Running);
+                    }
+                    reset_children(ctx)?;
+                    self.current_child_idx = 0;
+                    self.skipped_count = 0;
+                    self.in_catch = false;
+                    return Ok(Status::Failure);
+                }
+                TickOutcome::Success => self.current_child_idx += 1,
+                TickOutcome::Skipped => {
+                    self.current_child_idx += 1;
+                    self.skipped_count += 1;
+                }
+            }
+        }
+
+        let all_skipped = self.skipped_count == try_count;
+        reset_children(ctx)?;
+        self.current_child_idx = 0;
+        self.skipped_count = 0;
+        Ok(if all_skipped {
+            Status::Skipped
+        } else {
+            Status::Success
+        })
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        let children_count = ctx.child_count();
+        if self.catch_on_halt && !self.in_catch && children_count >= 2 {
+            let try_count = children_count - 1;
+            for index in 0..try_count {
+                ctx.halt_child(index)?;
+            }
+            let catch_status = ctx.tick_child(children_count - 1)?;
+            if catch_status == TickOutcome::Running {
+                ctx.halt_child(children_count - 1)?;
+            }
+        }
+        self.current_child_idx = 0;
+        self.skipped_count = 0;
+        self.in_catch = false;
+        reset_children(ctx)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Control
+    }
+
+    fn validate_children(&self, child_count: usize) -> Result<(), BuildError> {
+        if child_count >= 2 {
+            Ok(())
+        } else {
+            Err(BuildError::new(format!(
+                "TryCatch node must have at least 2 children, got {child_count}"
+            )))
+        }
+    }
+}

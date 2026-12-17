@@ -6,9 +6,9 @@ use crate::api::{
     validate_ports,
 };
 use crate::builtin::{
-    AlwaysFailure, AlwaysSuccess, Fallback, ForceFailure, ForceSuccess, IfThenElse, Inverter,
-    Parallel, ReactiveFallback, ReactiveSequence, Repeat, RetryUntilSuccessful, Sequence, Sleep,
-    SubTree, WhileDoElse,
+    AlwaysFailure, AlwaysSuccess, Delay, Fallback, ForceFailure, ForceSuccess, IfThenElse,
+    Inverter, KeepRunningUntilFailure, Parallel, ReactiveFallback, ReactiveSequence, Repeat,
+    RetryUntilSuccessful, RunOnce, Sequence, Sleep, SubTree, Timeout, TryCatch, WhileDoElse,
 };
 
 fn portless_from_ports<T>(_: &[PortValueDef]) -> Result<T, Error>
@@ -211,7 +211,8 @@ impl FromPortValues for Sleep {
 }
 
 impl Factory {
-    /// 注册全部 v1 核心内置节点（重名默认报错，符合注册表契约）。
+    /// 注册全部核心内置节点（v1 节点集 + 高级节点：Timeout/Delay/RunOnce/
+    /// KeepRunningUntilFailure/TryCatch；重名默认报错）。
     pub fn register_builtins(&mut self) -> Result<(), RegistryError> {
         self.register_ports::<Sequence>()?;
         self.register_ports::<Fallback>()?;
@@ -229,6 +230,105 @@ impl Factory {
         self.register_ports::<AlwaysSuccess>()?;
         self.register_ports::<AlwaysFailure>()?;
         self.register_ports::<Sleep>()?;
+        self.register_ports::<Timeout>()?;
+        self.register_ports::<Delay>()?;
+        self.register_ports::<RunOnce>()?;
+        self.register_ports::<KeepRunningUntilFailure>()?;
+        self.register_ports::<TryCatch>()?;
         Ok(())
+    }
+}
+
+portless_node!(
+    KeepRunningUntilFailure,
+    "KeepRunningUntilFailure",
+    NodeKind::Decorator,
+    "Keeps ticking the child until it returns Failure"
+);
+
+impl NodeManifest for RunOnce {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "RunOnce",
+        NodeKind::Decorator,
+        &[PortManifest::convertible::<bool>("then_skip", PortDirection::Input)
+            .default_value("true")
+            .description(
+                "If true, skip after the first execution, otherwise return the same status returned once by the child.",
+            )],
+    )
+    .description("Executes the child only once");
+}
+
+impl FromPortValues for RunOnce {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        validate_ports(Self::MANIFEST, ports)?;
+        let then_skip =
+            optional_port_value::<bool>(Self::MANIFEST, ports, "then_skip")?.unwrap_or(true);
+        Ok(Self::new(then_skip))
+    }
+}
+
+impl NodeManifest for Timeout {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "Timeout",
+        NodeKind::Decorator,
+        &[
+            PortManifest::convertible::<u64>("msec", PortDirection::Input).description(
+                "After a certain amount of time, halt() the child if it is still running.",
+            ),
+        ],
+    )
+    .description("Halts the child and returns Failure after a timeout");
+}
+
+impl FromPortValues for Timeout {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        validate_ports(Self::MANIFEST, ports)?;
+        let msec = required_port_value::<u64>(Self::MANIFEST, ports, "msec")?;
+        Ok(Self::new(msec))
+    }
+}
+
+impl NodeManifest for Delay {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "Delay",
+        NodeKind::Decorator,
+        &[
+            PortManifest::convertible::<u64>("delay_msec", PortDirection::Input)
+                .description("Tick the child after a few milliseconds"),
+        ],
+    )
+    .description("Delays ticking the child for the given duration");
+}
+
+impl FromPortValues for Delay {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        validate_ports(Self::MANIFEST, ports)?;
+        let msec = required_port_value::<u64>(Self::MANIFEST, ports, "delay_msec")?;
+        Ok(Self::new(msec))
+    }
+}
+
+impl NodeManifest for TryCatch {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "TryCatch",
+        NodeKind::Control,
+        &[
+            PortManifest::convertible::<bool>("catch_on_halt", PortDirection::Input)
+                .default_value("false")
+                .description(
+                    "If true, execute the catch child when the node is halted during the try-block",
+                ),
+        ],
+    )
+    .description("Runs children as a Sequence, invoking the last child as catch on failure");
+}
+
+impl FromPortValues for TryCatch {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        validate_ports(Self::MANIFEST, ports)?;
+        let catch_on_halt =
+            optional_port_value::<bool>(Self::MANIFEST, ports, "catch_on_halt")?.unwrap_or(false);
+        Ok(Self::new(catch_on_halt))
     }
 }
