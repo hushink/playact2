@@ -91,13 +91,14 @@ fn eval_expr(expr: &Expr, env: &mut dyn ScriptEnv) -> Result<ScriptValue, Script
                     env.set(name, &value)?;
                     Ok(value)
                 }
-                AssignOp::Add | AssignOp::Sub | AssignOp::Mul | AssignOp::Div => {
+                AssignOp::Add | AssignOp::Sub | AssignOp::Mul | AssignOp::Div | AssignOp::Rem => {
                     let current = require_existing(env, name)?;
                     let new_value = match op {
                         AssignOp::Add => add_values(&current, &value)?,
                         AssignOp::Sub => sub_values(&current, &value)?,
                         AssignOp::Mul => mul_values(&current, &value)?,
                         AssignOp::Div => div_values(&current, &value)?,
+                        AssignOp::Rem => rem_values(&current, &value)?,
                         _ => unreachable!(),
                     };
                     env.set(name, &new_value)?;

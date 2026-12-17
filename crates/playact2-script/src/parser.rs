@@ -76,6 +76,7 @@ pub(crate) enum AssignOp {
     Sub,
     Mul,
     Div,
+    Rem,
 }
 
 fn check_depth(depth: usize) -> Result<(), ScriptError> {
@@ -122,6 +123,7 @@ enum Token {
     MinusEq,
     StarEq,
     SlashEq,
+    PercentEq,
     DotDot,
     Eof,
 }
@@ -158,17 +160,47 @@ impl<'a> Lexer<'a> {
         self.bytes.get(self.pos + offset).copied()
     }
 
-    fn skip_whitespace(&mut self) {
-        while self
-            .peek_byte()
-            .is_some_and(|byte| byte.is_ascii_whitespace())
-        {
-            self.pos += 1;
+    fn skip_trivia(&mut self) -> Result<(), ScriptError> {
+        loop {
+            while self
+                .peek_byte()
+                .is_some_and(|byte| byte.is_ascii_whitespace())
+            {
+                self.pos += 1;
+            }
+            if self.peek_byte() == Some(b'/') && self.byte_at(1) == Some(b'/') {
+                self.pos += 2;
+                while let Some(byte) = self.peek_byte() {
+                    self.pos += 1;
+                    if byte == b'\n' {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if self.peek_byte() == Some(b'/') && self.byte_at(1) == Some(b'*') {
+                let start = self.pos;
+                self.pos += 2;
+                loop {
+                    let Some(byte) = self.peek_byte() else {
+                        return Err(ScriptError::parse(format!(
+                            "unterminated block comment starting at byte {start}"
+                        )));
+                    };
+                    if byte == b'*' && self.byte_at(1) == Some(b'/') {
+                        self.pos += 2;
+                        break;
+                    }
+                    self.pos += 1;
+                }
+                continue;
+            }
+            return Ok(());
         }
     }
 
     fn next_token(&mut self) -> Result<Token, ScriptError> {
-        self.skip_whitespace();
+        self.skip_trivia()?;
         let Some(byte) = self.peek_byte() else {
             return Ok(Token::Eof);
         };
@@ -177,7 +209,6 @@ impl<'a> Lexer<'a> {
             b')' => self.single(Token::RParen),
             b';' => self.single(Token::Semi),
             b'?' => self.single(Token::Question),
-            b'%' => self.single(Token::Percent),
             b'^' => self.single(Token::Caret),
             b'\'' | b'"' => self.lex_string(byte),
             b'0'..=b'9' => self.lex_number(),
@@ -207,6 +238,7 @@ impl<'a> Lexer<'a> {
                 | (b'-', Some(b'='))
                 | (b'*', Some(b'='))
                 | (b'/', Some(b'='))
+                | (b'%', Some(b'='))
                 | (b'.', Some(b'.'))
         );
         if two {
@@ -222,6 +254,7 @@ impl<'a> Lexer<'a> {
                 (b'-', _) => Token::MinusEq,
                 (b'*', _) => Token::StarEq,
                 (b'/', _) => Token::SlashEq,
+                (b'%', _) => Token::PercentEq,
                 (b'.', _) => Token::DotDot,
                 _ => unreachable!(),
             };
@@ -241,6 +274,7 @@ impl<'a> Lexer<'a> {
             b'-' => Token::Minus,
             b'*' => Token::Star,
             b'/' => Token::Slash,
+            b'%' => Token::Percent,
             other => {
                 return Err(ScriptError::parse(format!(
                     "unexpected character '{}' at byte {}",
@@ -458,6 +492,7 @@ impl Parser {
             Token::MinusEq => AssignOp::Sub,
             Token::StarEq => AssignOp::Mul,
             Token::SlashEq => AssignOp::Div,
+            Token::PercentEq => AssignOp::Rem,
             _ => return None,
         };
         let name = name.clone();
