@@ -7,8 +7,9 @@ use crate::api::{
 };
 use crate::builtin::{
     AlwaysFailure, AlwaysSuccess, Delay, Fallback, ForceFailure, ForceSuccess, IfThenElse,
-    Inverter, KeepRunningUntilFailure, Parallel, ReactiveFallback, ReactiveSequence, Repeat,
-    RetryUntilSuccessful, RunOnce, Sequence, Sleep, SubTree, Timeout, TryCatch, WhileDoElse,
+    Inverter, KeepRunningUntilFailure, Parallel, ParallelAll, ReactiveFallback, ReactiveSequence,
+    Repeat, RetryUntilSuccessful, RunOnce, Sequence, SequenceWithMemory, Sleep, SubTree, Switch2,
+    Switch3, Switch4, Switch5, Switch6, Timeout, TryCatch, WhileDoElse,
 };
 
 fn portless_from_ports<T>(_: &[PortValueDef]) -> Result<T, Error>
@@ -235,6 +236,13 @@ impl Factory {
         self.register_ports::<RunOnce>()?;
         self.register_ports::<KeepRunningUntilFailure>()?;
         self.register_ports::<TryCatch>()?;
+        self.register_ports::<ParallelAll>()?;
+        self.register_ports::<SequenceWithMemory>()?;
+        self.register_ports::<Switch2>()?;
+        self.register_ports::<Switch3>()?;
+        self.register_ports::<Switch4>()?;
+        self.register_ports::<Switch5>()?;
+        self.register_ports::<Switch6>()?;
         Ok(())
     }
 }
@@ -332,3 +340,75 @@ impl FromPortValues for TryCatch {
         Ok(Self::new(catch_on_halt))
     }
 }
+
+impl NodeManifest for ParallelAll {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "ParallelAll",
+        NodeKind::Control,
+        &[
+            PortManifest::convertible::<i32>("max_failures", PortDirection::Input)
+                .default_value("1")
+                .description(
+                    "If the number of children returning FAILURE exceeds this value, \
+                     ParallelAll returns FAILURE",
+                ),
+        ],
+    )
+    .description("Executes all children and waits for them to complete");
+}
+
+impl FromPortValues for ParallelAll {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        validate_ports(Self::MANIFEST, ports)?;
+        let max_failures =
+            optional_port_value::<i32>(Self::MANIFEST, ports, "max_failures")?.unwrap_or(1);
+        Ok(Self::new(max_failures))
+    }
+}
+
+portless_node!(
+    SequenceWithMemory,
+    "SequenceWithMemory",
+    NodeKind::Control,
+    "Executes children sequentially while remembering the last running child"
+);
+
+const fn optional_string_port(name: &'static str, description: &'static str) -> PortManifest {
+    PortManifest::convertible::<String>(name, PortDirection::Input)
+        .required(false)
+        .description(description)
+}
+
+macro_rules! switch_manifest {
+    ($ty:ident, [$($case_port:literal),+ $(,)?]) => {
+        impl NodeManifest for $ty {
+            const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+                stringify!($ty),
+                NodeKind::Control,
+                &[
+                    optional_string_port(
+                        "variable",
+                        "Variable that will be compared to the case values",
+                    ),
+                    $(optional_string_port($case_port, "Value of the case")),+
+                ],
+            )
+            .description("Executes the child matching the variable, or the last child as default");
+        }
+
+        impl FromPortValues for $ty {
+            fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+                Self::from_ports(ports, Self::MANIFEST)
+            }
+        }
+    };
+}
+
+switch_manifest!(Switch2, ["case_1", "case_2"]);
+switch_manifest!(Switch3, ["case_1", "case_2", "case_3"]);
+switch_manifest!(Switch4, ["case_1", "case_2", "case_3", "case_4"]);
+switch_manifest!(Switch5, ["case_1", "case_2", "case_3", "case_4", "case_5"]);
+switch_manifest!(
+    Switch6,
+    ["case_1", "case_2", "case_3", "case_4", "case_5", "case_6"]
+);

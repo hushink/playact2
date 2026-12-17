@@ -1,9 +1,14 @@
 //! 控制流节点：Sequence、Fallback、ReactiveSequence、ReactiveFallback、Parallel、
 //! IfThenElse、WhileDoElse（语义对照 BehaviorTree.CPP 4.11.2）。
 
+use std::array;
 use std::collections::HashSet;
 
-use crate::api::{BuildError, Node, NodeContext, NodeError, NodeKind, Status, TickOutcome};
+use crate::api::{
+    BuildError, Error, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo,
+    PortValueDef, Status, TickOutcome, parse_port_literal, port_value, resolve_port_pointer,
+    validate_ports,
+};
 use crate::builtin::{children_constraint, reset_children};
 
 #[derive(Debug, Default)]
@@ -564,3 +569,313 @@ impl Node for TryCatch {
         }
     }
 }
+
+/// 等待全部子节点完成；失败数达到阈值时返回 `Failure`，否则 `Success`。
+#[derive(Debug)]
+pub struct ParallelAll {
+    max_failures: i32,
+    completed: HashSet<usize>,
+    failure_count: usize,
+}
+
+impl Default for ParallelAll {
+    fn default() -> Self {
+        Self::new(1)
+    }
+}
+
+impl ParallelAll {
+    /// `max_failures` 采用上游 Python 风格负索引语义（-1 等价于全部子节点都失败）。
+    pub fn new(max_failures: i32) -> Self {
+        Self {
+            max_failures,
+            completed: HashSet::new(),
+            failure_count: 0,
+        }
+    }
+
+    fn failure_threshold(&self, children_count: usize) -> usize {
+        if self.max_failures < 0 {
+            (children_count as i32 + self.max_failures + 1).max(0) as usize
+        } else {
+            self.max_failures as usize
+        }
+    }
+
+    fn clear(&mut self) {
+        self.completed.clear();
+        self.failure_count = 0;
+    }
+}
+
+impl Node for ParallelAll {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let children_count = ctx.child_count();
+        let threshold = self.failure_threshold(children_count);
+        if children_count < threshold {
+            return Err(NodeError::new(
+                "Number of children is less than threshold. Can never fail.",
+            ));
+        }
+
+        let mut skipped_count = 0usize;
+        for index in 0..children_count {
+            if self.completed.contains(&index) {
+                continue;
+            }
+            match ctx.tick_child(index)? {
+                TickOutcome::Success => {
+                    self.completed.insert(index);
+                }
+                TickOutcome::Failure => {
+                    self.completed.insert(index);
+                    self.failure_count += 1;
+                }
+                TickOutcome::Skipped => skipped_count += 1,
+                TickOutcome::Running => {}
+            }
+        }
+
+        if skipped_count == children_count {
+            self.clear();
+            return Ok(Status::Skipped);
+        }
+        if skipped_count + self.completed.len() >= children_count {
+            let status = if self.failure_count >= threshold {
+                Status::Failure
+            } else {
+                Status::Success
+            };
+            self.clear();
+            reset_children(ctx)?;
+            return Ok(status);
+        }
+        Ok(Status::Running)
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.clear();
+        reset_children(ctx)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Control
+    }
+}
+
+/// 带记忆的顺序节点：失败后保留当前子节点索引，下次 tick 从失败处继续。
+#[derive(Debug, Default)]
+pub struct SequenceWithMemory {
+    current_child_idx: usize,
+    skipped_count: usize,
+    active: bool,
+}
+
+impl SequenceWithMemory {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Node for SequenceWithMemory {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let children_count = ctx.child_count();
+        if !self.active {
+            self.skipped_count = 0;
+        }
+
+        while self.current_child_idx < children_count {
+            match ctx.tick_child(self.current_child_idx)? {
+                TickOutcome::Running => {
+                    self.active = true;
+                    return Ok(Status::Running);
+                }
+                TickOutcome::Failure => {
+                    for index in self.current_child_idx..children_count {
+                        ctx.halt_child(index)?;
+                    }
+                    self.active = false;
+                    return Ok(Status::Failure);
+                }
+                TickOutcome::Success => self.current_child_idx += 1,
+                TickOutcome::Skipped => {
+                    self.current_child_idx += 1;
+                    self.skipped_count += 1;
+                }
+            }
+        }
+
+        let all_skipped = self.skipped_count == children_count;
+        reset_children(ctx)?;
+        self.current_child_idx = 0;
+        self.skipped_count = 0;
+        self.active = false;
+        Ok(if all_skipped {
+            Status::Skipped
+        } else {
+            Status::Success
+        })
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.active = false;
+        reset_children(ctx)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Control
+    }
+}
+
+#[derive(Debug)]
+struct SwitchBase<const N: usize> {
+    variable: Input<String>,
+    cases: [Input<String>; N],
+    running_child: Option<usize>,
+}
+
+impl<const N: usize> Default for SwitchBase<N> {
+    fn default() -> Self {
+        Self {
+            variable: Input::new(Key::new("variable")).optional(),
+            cases: array::from_fn(|index| {
+                Input::new(Key::new(format!("case_{}", index + 1))).optional()
+            }),
+            running_child: None,
+        }
+    }
+}
+
+fn configure_string_input(
+    input: &mut Input<String>,
+    manifest: NodeManifestInfo,
+    ports: &[PortValueDef],
+    port_name: &str,
+) -> Result<(), Error> {
+    let Some(raw) = port_value(ports, port_name) else {
+        return Ok(());
+    };
+    if let Some(key_name) = resolve_port_pointer(raw, port_name) {
+        input.set_key(Key::new(key_name.to_string()));
+    } else {
+        let port = manifest
+            .port(port_name)
+            .expect("manifest must declare switch port");
+        input.set_default(parse_port_literal::<String>(port, raw)?);
+    }
+    Ok(())
+}
+
+/// 上游字符串相等规则：先精确比较，再按整数比较，最后按实数近似比较（f32 epsilon）。
+fn strings_equal(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    if let (Ok(a), Ok(b)) = (left.parse::<i64>(), right.parse::<i64>()) {
+        return a == b;
+    }
+    if let (Ok(a), Ok(b)) = (left.parse::<f64>(), right.parse::<f64>()) {
+        return (a - b).abs() <= f32::EPSILON as f64;
+    }
+    false
+}
+
+impl<const N: usize> SwitchBase<N> {
+    fn from_ports(ports: &[PortValueDef], manifest: NodeManifestInfo) -> Result<Self, Error> {
+        validate_ports(manifest, ports)?;
+        let mut node = Self::default();
+        configure_string_input(&mut node.variable, manifest, ports, "variable")?;
+        for (index, case_input) in node.cases.iter_mut().enumerate() {
+            let port_name = format!("case_{}", index + 1);
+            configure_string_input(case_input, manifest, ports, &port_name)?;
+        }
+        Ok(node)
+    }
+
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let mut match_index = N;
+        if let Some(variable) = self.variable.get_optional(ctx)? {
+            for (index, case) in self.cases.iter().enumerate() {
+                if let Some(case_value) = case.get_optional(ctx)?
+                    && strings_equal(&variable, &case_value)
+                {
+                    match_index = index;
+                    break;
+                }
+            }
+        }
+
+        if let Some(running) = self.running_child
+            && running != match_index
+        {
+            ctx.halt_child(running)?;
+        }
+
+        match ctx.tick_child(match_index)? {
+            TickOutcome::Running => {
+                self.running_child = Some(match_index);
+                Ok(Status::Running)
+            }
+            outcome => {
+                self.running_child = None;
+                reset_children(ctx)?;
+                Ok(Status::from(outcome))
+            }
+        }
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.running_child = None;
+        reset_children(ctx)
+    }
+}
+
+macro_rules! switch_node {
+    ($name:ident, $cases:expr) => {
+        #[derive(Debug, Default)]
+        pub struct $name(SwitchBase<$cases>);
+
+        impl $name {
+            pub(crate) fn from_ports(
+                ports: &[PortValueDef],
+                manifest: NodeManifestInfo,
+            ) -> Result<Self, Error> {
+                SwitchBase::<$cases>::from_ports(ports, manifest).map(Self)
+            }
+        }
+
+        impl Node for $name {
+            fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+                self.0.tick(ctx)
+            }
+
+            fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+                self.0.halt(ctx)
+            }
+
+            fn kind(&self) -> NodeKind {
+                NodeKind::Control
+            }
+
+            fn validate_children(&self, child_count: usize) -> Result<(), BuildError> {
+                let expected = $cases + 1;
+                if child_count == expected {
+                    Ok(())
+                } else {
+                    Err(BuildError::new(format!(
+                        "{} node must have {} children ({} cases + default), got {child_count}",
+                        stringify!($name),
+                        expected,
+                        $cases
+                    )))
+                }
+            }
+        }
+    };
+}
+
+switch_node!(Switch2, 2);
+switch_node!(Switch3, 3);
+switch_node!(Switch4, 4);
+switch_node!(Switch5, 5);
+switch_node!(Switch6, 6);

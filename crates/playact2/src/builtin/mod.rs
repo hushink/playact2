@@ -7,8 +7,8 @@ mod manifests;
 
 pub use actions::{AlwaysFailure, AlwaysSuccess, Sleep};
 pub use controls::{
-    Fallback, IfThenElse, Parallel, ReactiveFallback, ReactiveSequence, Sequence, TryCatch,
-    WhileDoElse,
+    Fallback, IfThenElse, Parallel, ParallelAll, ReactiveFallback, ReactiveSequence, Sequence,
+    SequenceWithMemory, Switch2, Switch3, Switch4, Switch5, Switch6, TryCatch, WhileDoElse,
 };
 pub use decorators::{
     Delay, ForceFailure, ForceSuccess, Inverter, KeepRunningUntilFailure, Repeat,
@@ -125,4 +125,12 @@ pub fn keep_running_until_failure() -> NodeBuilder {
 
 pub fn try_catch(catch_on_halt: bool) -> NodeBuilder {
     node(TryCatch::new(catch_on_halt)).named("TryCatch")
+}
+
+pub fn parallel_all(max_failures: i32) -> NodeBuilder {
+    node(ParallelAll::new(max_failures)).named("ParallelAll")
+}
+
+pub fn sequence_with_memory() -> NodeBuilder {
+    node(SequenceWithMemory::new()).named("SequenceWithMemory")
 }
