@@ -94,7 +94,7 @@ impl IncludeResolver for MyResolver {
 
 ## 3. 写出规则（`XmlWriter`）
 
-- 生成 `<root BTCPP_format="4" main_tree_to_execute="<def.id>">`，包含主树 `<BehaviorTree ID="<def.id>">`。
+- 生成 `<root BTCPP_format="4" main_tree_to_execute="<def.id>">`，包含主树 `<BehaviorTree ID="<def.id>">`；`XmlWriter::with_default_namespace(uri)` 可在 `<root>` 上写出 `xmlns="<uri>"`（元素自身仍按 local name 输出，`write_node_models` 同样适用）。
 - 普通节点写为 `<RegistrationName name="实例名" port="value" ...>`（`name` 仅在 `instance_name` 存在时写出；无子节点用自闭合标签）。
 - 展开后的 `SubTree` 边界节点（`registration_name == "SubTree"`，端口 `ID`，恰一个子节点）会被**提取**为独立
   `<BehaviorTree ID="...">` 定义，原位置写为 `<SubTree ID="..." name="..." />`：
@@ -198,3 +198,7 @@ impl IncludeResolver for MyResolver {
 `crates/playact2-xml/tests/xml_document.rs`（2 个测试）：
 - `load_document` 返回主树与其余 `BehaviorTree` 定义（子树展开、模型/元数据附带，可 `register_subtrees` 注册）；
 - `load_document_file` 解析相对 `<include>` 并包含被包含文件中的子树定义。
+
+`crates/playact2-xml/tests/xml_writer_namespaces.rs`（2 个测试）：
+- `XmlWriter::with_default_namespace` 写出 `xmlns` 并可被 `XmlLoader` 读回；
+- `write_node_models` 同样写出默认命名空间声明。

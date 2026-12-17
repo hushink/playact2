@@ -9,12 +9,20 @@ use playact2::{
 };
 
 /// 将 `TreeDefinition` 写为 BT.CPP v4 兼容 XML。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct XmlWriter;
+#[derive(Debug, Clone, Default)]
+pub struct XmlWriter {
+    default_namespace: Option<String>,
+}
 
 impl XmlWriter {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// 在 `<root>` 上写出 `xmlns="<uri>"` 默认命名空间声明（加载器按 local name 解析）。
+    pub fn with_default_namespace(mut self, uri: impl Into<String>) -> Self {
+        self.default_namespace = Some(uri.into());
+        self
     }
 
     /// 生成 XML 文本；展开后的 `SubTree` 边界节点会被提取为独立的 `<BehaviorTree>` 定义。
@@ -23,8 +31,12 @@ impl XmlWriter {
         let main_root = extractor.transform(&def.root)?;
 
         let mut out = String::new();
+        out.push_str("<root BTCPP_format=\"4\"");
+        if let Some(namespace) = &self.default_namespace {
+            out.push_str(&format!(" xmlns=\"{}\"", escape_attr(namespace)));
+        }
         out.push_str(&format!(
-            "<root BTCPP_format=\"4\" main_tree_to_execute=\"{}\">\n",
+            " main_tree_to_execute=\"{}\">\n",
             escape_attr(&def.id)
         ));
         out.push_str(&format!(
@@ -69,7 +81,11 @@ impl XmlWriter {
 
     /// 将节点模型列表写为仅含 `<TreeNodesModel>` 的 `<root BTCPP_format="4">` 文档。
     pub fn write_node_models(&self, models: &[NodeModel]) -> Result<String, LoaderError> {
-        let mut out = String::from("<root BTCPP_format=\"4\">\n");
+        let mut out = String::from("<root BTCPP_format=\"4\"");
+        if let Some(namespace) = &self.default_namespace {
+            out.push_str(&format!(" xmlns=\"{}\"", escape_attr(namespace)));
+        }
+        out.push_str(">\n");
         if !models.is_empty() {
             out.push_str("  <TreeNodesModel>\n");
             for model in models {
