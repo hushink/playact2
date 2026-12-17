@@ -23,7 +23,7 @@
 - **子树运行时解析**：`Factory::register_tree_definition` + `NodeDefKind::SubTreeRef` 在实例化时展开为 `SubTree` 包装节点（含递归检测与包装名规则）；可选 `Factory::set_runtime_subtree_remapping(true)` 启用端口 `{port}`/字面量重映射、嵌套复合与子树模型默认端口，`set_strict_subtree_ports(true)` 启用模型必填端口校验，包装节点保留条件属性。
 - **自有监控协议**（不兼容 Groot2）：
   - v1：只读观测——WebSocket + JSON + `schemars` JSON Schema；树/黑板快照、状态事件流；默认 loopback、非 loopback 强制 token。
-  - v2：交互控制——暂停/恢复/单步、事件断点与节点 tick 前/后断点、在线黑板编辑（写入/删除/清空，原始类型/`String`）、事件录制（`get_recording`）与离线回放状态重建（`Replay`/`ReplayState`）。
+  - v2：交互控制——暂停/恢复/单步、事件断点与节点 tick 前/后断点、在线黑板编辑（写入/删除/清空，原始类型/`String`）、事件录制（`get_recording`）与离线回放状态重建/JSON 持久化（`Replay`/`ReplayState`）。
 - **可选 logger**：`JsonlLogger`（JSON Lines 事件日志）、`read_jsonl`/`LogReplay`（日志读回与离线状态重建）与 `StatisticsObserver`（节点/树统计）。
 - **可选脚本引擎**：`playact2-script` 提供类 BT.CPP 脚本表达式解析/求值（`:=`/`=`、算术/逻辑/比较/三元/位运算与 `~` 按位取反/`..` 拼接、上游一致的位运算/比较优先级、类型化黑板适配、`ScriptEnums` 枚举常量表、`ScriptFactoryExt` 便捷注册与 TestNode/节点类型 JSON 替换规则）与 `Script`/`ScriptCondition`/`Precondition`/`TestNode` 节点。
 - **核心零第三方依赖**；可选能力放在独立 crate。
@@ -183,7 +183,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **456 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目与类型化订阅及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建（含节点 tick 前/后断点暂停、断点暂停期间在线黑板编辑/删除/清空）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试。
+当前共 **458 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目与类型化订阅及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建/JSON 持久化（含节点 tick 前/后断点暂停、断点暂停期间在线黑板编辑/删除/清空）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试。
 
 ## 许可与归属
 

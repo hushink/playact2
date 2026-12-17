@@ -1,6 +1,9 @@
 //! 录制事件的离线回放与状态重建。
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::Path;
 
 use crate::protocol::{MonitorBlackboardChange, MonitorEvent, MonitorNodeState, MonitorValue};
 
@@ -94,6 +97,34 @@ impl Replay {
     /// 从事件切片拷贝创建回放会话。
     pub fn from_slice(events: &[MonitorEvent]) -> Self {
         Self::new(events.to_vec())
+    }
+
+    /// 从 JSON 文本（`MonitorEvent` 数组）创建回放会话；解析失败返回 `InvalidData`。
+    pub fn from_json(json: &str) -> Result<Self, io::Error> {
+        let events: Vec<MonitorEvent> = serde_json::from_str(json).map_err(|err| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid recording JSON: {err}"),
+            )
+        })?;
+        Ok(Self::new(events))
+    }
+
+    /// 将事件列表序列化为 JSON 数组文本。
+    pub fn to_json(&self) -> Result<String, io::Error> {
+        serde_json::to_string(&self.events)
+            .map_err(|err| io::Error::other(format!("failed to serialize recording: {err}")))
+    }
+
+    /// 从 JSON 文件读取录制事件创建回放会话。
+    pub fn from_json_file(path: impl AsRef<Path>) -> Result<Self, io::Error> {
+        let text = fs::read_to_string(path)?;
+        Self::from_json(&text)
+    }
+
+    /// 将当前事件列表写入 JSON 文件（覆盖写入）。
+    pub fn to_json_file(&self, path: impl AsRef<Path>) -> Result<(), io::Error> {
+        fs::write(path, self.to_json()?)
     }
 
     /// 事件总数。

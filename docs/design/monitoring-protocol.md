@@ -256,3 +256,8 @@ replay.finish();                                   // 应用剩余全部事件
 
 回放测试 `tests/replay.rs`（3 个）：逐步应用事件与状态字段校验、`seek`/`rewind`/`finish` 前缀状态一致性、
 `Monitor` 真实录制（`sequence` + `AlwaysSuccess` + `SetBlackboard`）回放结果与 live tree 最终状态/黑板/快照一致。
+
+录制持久化：`Replay::to_json()` / `Replay::from_json(json)` 以 `MonitorEvent` JSON 数组读写事件，
+`Replay::to_json_file(path)` / `Replay::from_json_file(path)` 读写文件；解析失败返回
+`std::io::ErrorKind::InvalidData`，文件错误保留 `io::Error` 类型（如 `NotFound`）。
+测试 `tests/replay_persistence.rs`（2 个）：JSON 文本往返/非法 JSON 错误、JSON 文件往返/缺失文件错误。
