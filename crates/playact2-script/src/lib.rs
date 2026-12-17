@@ -15,6 +15,7 @@ mod error;
 mod eval;
 mod nodes;
 mod parser;
+mod test_node;
 mod value;
 
 pub use conditions::{ScriptConditionCompiler, ScriptConditionCompilerWithEnums};
@@ -24,6 +25,7 @@ pub use error::ScriptError;
 pub use eval::eval_script;
 pub use nodes::{PreconditionNode, ScriptConditionNode, ScriptNode};
 pub use parser::{Script, validate_script};
+pub use test_node::{TestNode, TestNodeConfig};
 pub use value::ScriptValue;
 
 /// 解析脚本（`Script::parse` 的便捷函数）。
