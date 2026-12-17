@@ -18,7 +18,7 @@ mod value;
 pub use env::{BlackboardEnv, ScriptEnv};
 pub use error::ScriptError;
 pub use eval::eval_script;
-pub use nodes::{ScriptConditionNode, ScriptNode};
+pub use nodes::{PreconditionNode, ScriptConditionNode, ScriptNode};
 pub use parser::{Script, validate_script};
 pub use value::ScriptValue;
 

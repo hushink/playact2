@@ -1,9 +1,9 @@
-//! 基于脚本引擎的内置风格节点：`Script` 与 `ScriptCondition`。
+//! 基于脚本引擎的内置风格节点：`Script`、`ScriptCondition` 与 `Precondition`。
 
 use playact2::{
     Error, FromPortValues, Node, NodeContext, NodeError, NodeKind, NodeManifest, NodeManifestInfo,
-    PortDirection, PortError, PortManifest, PortValueDef, Status, required_port_value,
-    validate_ports,
+    PortDirection, PortError, PortManifest, PortValueDef, Status, TickOutcome, optional_port_value,
+    required_port_value, validate_ports,
 };
 
 use crate::{BlackboardEnv, Script, ScriptError, ScriptValue};
@@ -15,11 +15,23 @@ fn run_script(script: &Script, ctx: &mut dyn NodeContext) -> Result<ScriptValue,
         .map_err(|error| NodeError::new(format!("script error: {error}")))
 }
 
-fn parse_code_error(error: ScriptError) -> Error {
+fn parse_script_error(port: &str, error: ScriptError) -> Error {
     Error::Port(PortError::ParseFailed {
-        port: "code".to_string(),
+        port: port.to_string(),
         message: error.to_string(),
     })
+}
+
+fn parse_else_status(raw: &str) -> Result<Status, String> {
+    match raw {
+        "SUCCESS" => Ok(Status::Success),
+        "FAILURE" => Ok(Status::Failure),
+        "RUNNING" => Ok(Status::Running),
+        "SKIPPED" => Ok(Status::Skipped),
+        other => Err(format!(
+            "cannot convert '{other}' to a node status; expected SUCCESS, FAILURE, RUNNING, or SKIPPED"
+        )),
+    }
 }
 
 /// 执行一段脚本并修改黑板的动作节点；执行成功返回 `Success`。
@@ -72,7 +84,7 @@ impl FromPortValues for ScriptNode {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
         let code = required_port_value::<String>(Self::MANIFEST, ports, "code")?;
-        Self::new(&code).map_err(parse_code_error)
+        Self::new(&code).map_err(|error| parse_script_error("code", error))
     }
 }
 
@@ -130,6 +142,100 @@ impl FromPortValues for ScriptConditionNode {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
         let code = required_port_value::<String>(Self::MANIFEST, ports, "code")?;
-        Self::new(&code).map_err(parse_code_error)
+        Self::new(&code).map_err(|error| parse_script_error("code", error))
+    }
+}
+
+/// 脚本前置装饰器：仅在子节点未处于 `Running` 续跑时求值一次条件；
+/// 为假时返回 `else` 指定状态（默认 `Failure`），为真时 tick 子节点。
+pub struct PreconditionNode {
+    script: Script,
+    else_status: Status,
+    still_executing_child: bool,
+}
+
+impl PreconditionNode {
+    /// 以默认 `else = Failure` 编译条件脚本。
+    pub fn new(source: &str) -> Result<Self, ScriptError> {
+        Self::with_else(source, Status::Failure)
+    }
+
+    /// 编译条件脚本并指定条件为假时的返回状态。
+    pub fn with_else(source: &str, else_status: Status) -> Result<Self, ScriptError> {
+        Ok(Self {
+            script: Script::parse(source)?,
+            else_status,
+            still_executing_child: false,
+        })
+    }
+
+    /// 从已解析脚本与 `else` 状态构造。
+    pub fn from_script(script: Script, else_status: Status) -> Self {
+        Self {
+            script,
+            else_status,
+            still_executing_child: false,
+        }
+    }
+}
+
+impl Node for PreconditionNode {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        if self.still_executing_child {
+            let outcome = ctx.tick_child(0)?;
+            self.still_executing_child = outcome == TickOutcome::Running;
+            return Ok(Status::from(outcome));
+        }
+
+        let condition = run_script(&self.script, ctx)?;
+        if !condition.truthy() {
+            return Ok(self.else_status);
+        }
+
+        let outcome = ctx.tick_child(0)?;
+        self.still_executing_child = outcome == TickOutcome::Running;
+        Ok(Status::from(outcome))
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.still_executing_child = false;
+        ctx.halt_child(0)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Decorator
+    }
+}
+
+impl NodeManifest for PreconditionNode {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "Precondition",
+        NodeKind::Decorator,
+        &[
+            PortManifest::convertible::<String>("if", PortDirection::Input)
+                .description("Script expression evaluated when the child is not already running"),
+            PortManifest::convertible::<String>("else", PortDirection::Input)
+                .default_value("FAILURE")
+                .description(
+                    "Status returned when the condition is false: SUCCESS, FAILURE, RUNNING or SKIPPED",
+                ),
+        ],
+    )
+    .description("Executes the child only when the script condition is true");
+}
+
+impl FromPortValues for PreconditionNode {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        validate_ports(Self::MANIFEST, ports)?;
+        let condition = required_port_value::<String>(Self::MANIFEST, ports, "if")?;
+        let else_raw = optional_port_value::<String>(Self::MANIFEST, ports, "else")?
+            .unwrap_or_else(|| "FAILURE".to_string());
+        let else_status = parse_else_status(&else_raw).map_err(|message| {
+            Error::Port(PortError::ParseFailed {
+                port: "else".to_string(),
+                message,
+            })
+        })?;
+        Self::with_else(&condition, else_status).map_err(|error| parse_script_error("if", error))
     }
 }

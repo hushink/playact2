@@ -72,26 +72,35 @@ assert_eq!(script.eval(&mut env)?, ScriptValue::String("n=15".into()));
 
 ## 节点
 
-两个节点实现核心 `Node` / `NodeManifest` / `FromPortValues`，端口均为必填输入 `code: String`：
+三个节点实现核心 `Node` / `NodeManifest` / `FromPortValues`：
 
-| 节点 | 类型 | 行为 |
-|---|---|---|
-| `ScriptNode`（`Script`） | Action | 执行脚本，成功返回 `Success`；求值错误返回 `NodeError`（`script error: ...`） |
-| `ScriptConditionNode`（`ScriptCondition`） | Condition | 执行脚本，按结果真值返回 `Success`/`Failure`；求值错误返回 `NodeError` |
+| 节点 | 类型 | 端口 | 行为 |
+|---|---|---|---|
+| `ScriptNode`（`Script`） | Action | `code: String`（必填） | 执行脚本，成功返回 `Success`；求值错误返回 `NodeError`（`script error: ...`） |
+| `ScriptConditionNode`（`ScriptCondition`） | Condition | `code: String`（必填） | 执行脚本，按结果真值返回 `Success`/`Failure`；求值错误返回 `NodeError` |
+| `PreconditionNode`（`Precondition`） | Decorator | `if: String`（必填）、`else: String`（默认 `FAILURE`） | 只在子节点未续跑时求值一次条件；为假返回 `else` 状态（`SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`），为真 tick 子节点 |
+
+`Precondition` 细节：
+- 子节点返回 `Running` 后进入续跑状态：后续 tick 直接 tick 子节点，不再重新求值 `if`；子节点完成后下一次 tick 才重新求值条件。
+- `halt` 清除续跑状态并 halt 子节点。
+- `if` 脚本通过黑板环境求值，因此允许带副作用的表达式（如 `counter += 1; counter > 1`）；求值错误返回 `NodeError`。
+- `else` 仅接受 `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`（`IDLE` 与其他字符串在构建期报 `PortError::ParseFailed`）。
 
 注册与 XML 使用：
 
 ```rust
 use playact2::Factory;
-use playact2_script::{ScriptConditionNode, ScriptNode};
+use playact2_script::{PreconditionNode, ScriptConditionNode, ScriptNode};
 
 let mut factory = Factory::new();
 factory.register_ports::<ScriptNode>()?;
 factory.register_ports::<ScriptConditionNode>()?;
+factory.register_ports::<PreconditionNode>()?;
 
 // XML 节点（工厂注册后即可通过加载器实例化）：
 // <Script code="count += 1" />
 // <ScriptCondition code="count &gt; 3" />
+// <Precondition if="A == B" else="FAILURE"><Child/></Precondition>
 ```
 
 `Script` 没有实现 `Default`（源码必须来自端口），因此使用 `register_ports`，不要使用 `register`。
@@ -114,4 +123,5 @@ cargo test -p playact2-script
 ```
 
 覆盖字面量/非法字面量、赋值与类型不可变、算术/优先级/溢出/数值字符串转换、位运算、比较、逻辑短路、三元、`..` 格式化、
-深度与运算符限制、顶层 API、`BlackboardEnv` 类型映射与错误，以及 `Script`/`ScriptCondition` 节点在树中的执行与错误传播。
+深度与运算符限制、顶层 API、`BlackboardEnv` 类型映射与错误，`Script`/`ScriptCondition` 节点在树中的执行与错误传播，
+以及 `Precondition` 的 manifest/端口校验、`else` 状态、续跑期间不重算条件、完成后重算、halt 清理与黑板副作用。
