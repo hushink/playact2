@@ -27,7 +27,9 @@ let tree = factory.instantiate_tree(&def)?;
 
 - `Factory::register_tree_definition(TreeDefinition) -> Result<(), LoaderError>`：按 `def.id` 注册子树定义；重复 ID 返回错误。
 - `Factory::tree_definition(&self, id: &str) -> Option<&TreeDefinition>`：查询已注册定义。
+- `Factory::tree_definition_ids(&self) -> Vec<&str>`：按 ID 排序返回所有已注册子树定义 ID。
 - `Factory::unregister_tree_definition(&mut self, id: &str) -> bool`：移除子树定义（返回是否存在并被移除）；之后引用该 ID 的 `SubTreeRef` 实例化会报未知子树错误，可重新注册。
+- `Factory::registered_names(&self) -> Vec<&str>`：按名称排序返回所有已注册节点名。
 - `Factory::unregister(&mut self, name: &str) -> bool`：移除节点注册（返回是否存在并被移除）；之后 `contains` / `manifest` / `node_models` / `build` / 实例化均不再包含该节点，可重新注册。
 - `Factory::set_runtime_subtree_remapping(bool)`：启用/禁用运行期 `SubTreeRef` 端口重映射（默认禁用）。
 - `Factory::set_strict_subtree_ports(bool)`：启用/禁用运行期 `SubTree` 模型必填端口校验（默认禁用）。
@@ -83,3 +85,5 @@ SubTree(name="call", ports={ID="Sub"})
 
 `crates/playact2/tests/factory_unregister.rs`（2 个）：`Factory::unregister` 移除节点注册（清单/构建/模型同步更新）并允许重新注册、
 `Factory::unregister_tree_definition` 移除子树定义（引用实例化报错）并允许重新注册。
+
+`crates/playact2/tests/factory_introspection.rs`（2 个）：`registered_names` 与 `tree_definition_ids` 的排序及注册/注销变化跟踪。

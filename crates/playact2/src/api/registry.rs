@@ -122,6 +122,13 @@ impl Factory {
         self.tree_definitions.get(id)
     }
 
+    /// 按 ID 排序返回所有已注册子树定义 ID。
+    pub fn tree_definition_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = self.tree_definitions.keys().map(String::as_str).collect();
+        ids.sort_unstable();
+        ids
+    }
+
     /// 移除已注册的子树定义；返回是否存在并被移除。
     pub fn unregister_tree_definition(&mut self, id: &str) -> bool {
         self.tree_definitions.remove(id).is_some()
@@ -426,6 +433,13 @@ impl Factory {
     /// 是否已注册。
     pub fn contains(&self, name: &str) -> bool {
         self.entries.contains_key(name)
+    }
+
+    /// 按名称排序返回所有已注册节点名。
+    pub fn registered_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.entries.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        names
     }
 
     /// 移除已注册节点；返回是否存在并被移除。
