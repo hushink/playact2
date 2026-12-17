@@ -130,6 +130,7 @@ v2 使用独立线格式类型 `ClientEnvelopeV2` / `ServerEnvelopeV2`，`protoc
 | `remove_breakpoint` | `id` | 删除断点；不存在返回 `unknown_breakpoint` 错误 |
 | `set_blackboard` | `request_id?`, `key`, `value`, `value_type?` | 在线修改黑板值（在宿主 tick 之间或节点 hook 暂停等待时应用） |
 | `unset_blackboard` | `request_id?`, `key` | 在线删除黑板条目（应用时机同上） |
+| `clear_blackboard` | `request_id?` | 在线清空黑板全部条目（应用时机同上；`command_result.key` 为 `"*"`） |
 | `start_recording` | — | 清空并开始录制观察者事件 |
 | `stop_recording` | — | 停止录制（保留已录制事件） |
 | `get_recording` | — | 取回已录制事件列表 |
@@ -198,6 +199,8 @@ while monitor.before_tick(&mut tree) {
 - 删除（`unset_blackboard`）：通过 `blackboard.unset` 删除任意类型条目；条目存在时广播
   `BlackboardChanged(Removed)` 与 `command_result(ok=true)`；条目不存在时返回 `command_result(ok=false)`，
   `error` 包含 `does not exist`，且不产生黑板事件。
+- 清空（`clear_blackboard`）：调用 `blackboard.clear` 清空全部条目并按排序后的 key 顺序为每个被移除条目
+  广播 `BlackboardChanged(Removed)`，随后返回 `command_result(ok=true, key="*")`；空黑板清空同样成功且不产生事件。
 - 命令排入队列后由宿主线程在 `before_tick` / `apply_pending_commands` 中应用，因此是线程安全的
   （Tree 始终只在宿主线程访问）；当宿主暂停在节点前/后断点 hook 内时，hook 等待循环也会立即取出并应用
   排队中的编辑（通过节点上下文写入黑板并发出观察者事件与 `command_result`），无需先 `resume`/`step`。
@@ -209,20 +212,21 @@ while monitor.before_tick(&mut tree) {
 - 录制缓冲在内存中无上限（长时间录制需注意内存）；离线回放与状态重建见 7.9 节。
 - v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
 
-### 7.8 v2 测试覆盖（28 个新增测试）
+### 7.8 v2 测试覆盖（31 个新增测试）
 
 - `tests/protocol_v2.rs`（4）：v2 客户端/服务器消息往返与 JSON 标签、断点条件序列化、v2 schema 内容。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
   状态断点与错误断点暂停通知、黑板类型推断/显式类型/错误路径、录制开始/停止/清空。
-- `tests/interactive_server.rs`（8）：v2 握手与能力/快照、暂停-单步-恢复-在线编辑端到端、
-  在线删除黑板条目端到端、事件断点命中暂停与删除/继续、节点 tick 前断点端到端、节点 tick 后断点端到端、
-  录制命令端到端、鉴权与错误处理。
+- `tests/interactive_server.rs`（9）：v2 握手与能力/快照、暂停-单步-恢复-在线编辑端到端、
+  在线删除黑板条目端到端、在线清空黑板端到端、事件断点命中暂停与删除/继续、节点 tick 前断点端到端、
+  节点 tick 后断点端到端、录制命令端到端、鉴权与错误处理。
 - `tests/node_breakpoint.rs`（4）：节点前断点执行前阻塞与单步/恢复、运行中新增断点生效、
   缺失节点忽略、`node_before_tick` 线格式与 schema。
 - `tests/node_after_breakpoint.rs`（3）：节点后断点在 tick 完成前阻塞与单步/恢复、
   缺失节点忽略、`node_after_tick` 线格式与 schema。
 - `tests/hook_blackboard_edit.rs`（1）：暂停在节点断点 hook 内时在线黑板编辑立即应用并更新监控镜像。
 - `tests/blackboard_unset.rs`（2）：排队删除命令成功/缺失报错与快照更新、`unset_blackboard` 线格式与 schema。
+- `tests/blackboard_clear_command.rs`（2）：排队清空命令移除全部条目与结果、`clear_blackboard` 线格式与 schema。
 
 ### 7.9 录制回放（离线状态重建）
 

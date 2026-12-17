@@ -49,6 +49,9 @@ enum PendingBlackboardCommand {
         request_id: Option<String>,
         key: String,
     },
+    Clear {
+        request_id: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -361,6 +364,17 @@ impl Monitor {
         self.inner.condvar.notify_all();
     }
 
+    /// 排队一次在线清空黑板（应用时机同上；结果 key 固定为 `"*"`）。
+    pub fn queue_blackboard_clear(&self, request_id: Option<String>) {
+        {
+            let mut control = self.inner.control.lock().unwrap();
+            control
+                .pending_commands
+                .push_back(PendingBlackboardCommand::Clear { request_id });
+        }
+        self.inner.condvar.notify_all();
+    }
+
     /// 宿主 tick 循环的入口：应用挂起的黑板编辑，并在暂停/等待单步时阻塞。
     /// 返回 `false` 表示已请求关闭（`request_shutdown`），宿主应退出循环。
     pub fn before_tick(&self, tree: &mut Tree) -> bool {
@@ -416,8 +430,10 @@ impl Monitor {
             let (request_id, key, result) =
                 execute_pending_command(tree.blackboard_mut(), &command);
             match result {
-                Ok(event) => {
-                    self.inner.handle_event(event);
+                Ok(events) => {
+                    for event in events {
+                        self.inner.handle_event(event);
+                    }
                     let _ = self
                         .inner
                         .control_events
@@ -588,8 +604,10 @@ impl MonitorInner {
     ) {
         let (request_id, key, result) = execute_pending_command(ctx.blackboard_mut(), &command);
         match result {
-            Ok(event) => {
-                ctx.notify(event);
+            Ok(events) => {
+                for event in events {
+                    ctx.notify(event);
+                }
                 let _ = self.control_events.send(ControlNotification::CommandResult(
                     CommandResultInfo {
                         request_id,
@@ -668,19 +686,30 @@ impl Observer for MonitorObserver {
 fn execute_pending_command(
     blackboard: &mut Blackboard,
     command: &PendingBlackboardCommand,
-) -> (Option<String>, String, Result<ObserverEvent, String>) {
+) -> (Option<String>, String, Result<Vec<ObserverEvent>, String>) {
     match command {
         PendingBlackboardCommand::Set(command) => (
             command.request_id.clone(),
             command.key.clone(),
-            apply_edit(blackboard, command),
+            apply_edit(blackboard, command).map(|event| vec![event]),
         ),
         PendingBlackboardCommand::Unset { request_id, key } => (
             request_id.clone(),
             key.clone(),
-            apply_unset(blackboard, key),
+            apply_unset(blackboard, key).map(|event| vec![event]),
         ),
+        PendingBlackboardCommand::Clear { request_id } => {
+            (request_id.clone(), "*".to_string(), apply_clear(blackboard))
+        }
     }
+}
+
+fn apply_clear(blackboard: &mut Blackboard) -> Result<Vec<ObserverEvent>, String> {
+    Ok(blackboard
+        .clear()
+        .into_iter()
+        .map(|key| ObserverEvent::BlackboardChanged(BlackboardChange::removed(key)))
+        .collect())
 }
 
 fn apply_unset(blackboard: &mut Blackboard, key: &str) -> Result<ObserverEvent, String> {

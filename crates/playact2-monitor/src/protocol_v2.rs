@@ -69,6 +69,11 @@ pub enum ClientMessageV2 {
         request_id: Option<String>,
         key: String,
     },
+    /// 在线清空黑板全部条目（`command_result.key` 固定为 `"*"`）。
+    ClearBlackboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
     StartRecording,
     StopRecording,
     GetRecording,
