@@ -123,6 +123,11 @@
 - `Factory::new()`；`register::<T>()` 要求 `T: Node + NodeManifest + Default`，使用 `T::MANIFEST` 与 `Box::new(T::default())`。
 - `register_with::<T>(RegisterOptions { allow_replace })` 显式覆写。
 - `register_builder(manifest: NodeManifestInfo, build)` / `register_builder_with(manifest, build, options)`：`build: Fn() -> Result<Box<dyn Node>, Error> + Send + Sync + 'static`。
+- 闭包简易节点注册（对应上游 `registerSimpleAction`/`registerSimpleCondition`/`registerSimpleDecorator`）：
+  - `register_simple_action(name: &'static str, Fn(&mut dyn NodeContext) -> Result<Status, NodeError>)`（`NodeKind::Action`，无端口）；
+  - `register_simple_condition(name, Fn(&mut dyn NodeContext) -> Result<Status, NodeError>)`（`NodeKind::Condition`，无端口）；
+  - `register_simple_decorator(name, Fn(Status, &mut dyn NodeContext) -> Result<Status, NodeError>)`（`NodeKind::Decorator`；引擎先 tick 唯一子节点并把其结果传入闭包，halt 时中止子节点）；
+  - 闭包要求 `Send + Sync + 'static`，可通过 `NodeContext` 读写黑板、时钟与子节点；`halt` 对 action/condition 为空操作。
 - 重名默认返回 `RegistryError::DuplicateName`；`allow_replace = true` 才替换。
 - 查询：`manifest(name) -> Option<NodeManifestInfo>`、`node_models() -> Vec<NodeModel>`（由全部已注册 manifest 生成 `TreeNodesModel` 模型，按注册名排序）、`contains(name)`、`build(name) -> Result<Box<dyn Node>, Error>`（未知返回 `RegistryError::UnknownNode`）。
 - 节点替换规则：`add_node_substitution(filter, |def, path| ...)`、`add_node_type_substitution(filter, target_name)`、`clear_node_substitutions()`；
@@ -239,5 +244,6 @@
 
 - `cargo test`（含 doc-test）全绿。
 - 契约测试覆盖：状态机与 halt 传播、端口语义、黑板类型校验、注册表/manifest、Observer 事件、guard/hook、Executor/Clock 注入、加载 IR/转换。
+- `crates/playact2/tests/simple_nodes.rs`（4 个）：闭包注册 Action/Condition/Decorator 的 manifest 类型与执行、装饰器接收子节点状态、子节点数校验与闭包错误传播。
 - compile-fail 用例验证第 3 节类型安全不变量。
 - 后续里程碑：过程宏、真实 Tree 运行时（实现本契约）、核心节点集、加载器实现、自有监控协议。

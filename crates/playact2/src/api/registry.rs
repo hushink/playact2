@@ -11,8 +11,9 @@ use crate::api::loader::{
     NodeDef, NodeModel, NodeModelKind, PortModel, PortModelDirection, PortValueDef, TreeDefinition,
 };
 use crate::api::manifest::{NodeKind, NodeManifest, NodeManifestInfo};
-use crate::api::node::Node;
+use crate::api::node::{Node, NodeContext};
 use crate::api::port::PortDirection;
+use crate::api::status::Status;
 
 type BuildFn = Arc<dyn Fn() -> Result<Box<dyn Node>, Error> + Send + Sync>;
 type PortsBuildFn = Arc<dyn Fn(&[PortValueDef]) -> Result<Box<dyn Node>, Error> + Send + Sync>;
@@ -335,6 +336,78 @@ impl Factory {
         self.insert(manifest, build, ports_build, options)
     }
 
+    /// 以闭包注册无端口 Action 节点（对应上游 `registerSimpleAction`）。
+    pub fn register_simple_action<F>(
+        &mut self,
+        name: &'static str,
+        tick: F,
+    ) -> Result<(), RegistryError>
+    where
+        F: Fn(&mut dyn NodeContext) -> Result<Status, crate::api::NodeError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let tick = Arc::new(tick);
+        self.register_builder(
+            NodeManifestInfo::new(name, NodeKind::Action, &[]),
+            move || {
+                Ok(Box::new(SimpleLeafNode {
+                    kind: NodeKind::Action,
+                    tick: Arc::clone(&tick),
+                }) as Box<dyn Node>)
+            },
+        )
+    }
+
+    /// 以闭包注册无端口 Condition 节点（对应上游 `registerSimpleCondition`）。
+    pub fn register_simple_condition<F>(
+        &mut self,
+        name: &'static str,
+        tick: F,
+    ) -> Result<(), RegistryError>
+    where
+        F: Fn(&mut dyn NodeContext) -> Result<Status, crate::api::NodeError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let tick = Arc::new(tick);
+        self.register_builder(
+            NodeManifestInfo::new(name, NodeKind::Condition, &[]),
+            move || {
+                Ok(Box::new(SimpleLeafNode {
+                    kind: NodeKind::Condition,
+                    tick: Arc::clone(&tick),
+                }) as Box<dyn Node>)
+            },
+        )
+    }
+
+    /// 以闭包注册 Decorator 节点（对应上游 `registerSimpleDecorator`）：闭包接收子节点 tick
+    /// 结果并返回装饰器节点的状态。
+    pub fn register_simple_decorator<F>(
+        &mut self,
+        name: &'static str,
+        tick: F,
+    ) -> Result<(), RegistryError>
+    where
+        F: Fn(Status, &mut dyn NodeContext) -> Result<Status, crate::api::NodeError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let tick = Arc::new(tick);
+        self.register_builder(
+            NodeManifestInfo::new(name, NodeKind::Decorator, &[]),
+            move || {
+                Ok(Box::new(SimpleDecoratorNode {
+                    tick: Arc::clone(&tick),
+                }) as Box<dyn Node>)
+            },
+        )
+    }
+
     fn wildcard_match(pattern: &str, text: &str) -> bool {
         let pattern: Vec<char> = pattern.chars().collect();
         let text: Vec<char> = text.chars().collect();
@@ -471,5 +544,52 @@ impl Factory {
             }
             .into()),
         }
+    }
+}
+
+struct SimpleLeafNode<F> {
+    kind: NodeKind,
+    tick: Arc<F>,
+}
+
+impl<F> Node for SimpleLeafNode<F>
+where
+    F: Fn(&mut dyn NodeContext) -> Result<Status, crate::api::NodeError> + Send + Sync + 'static,
+{
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, crate::api::NodeError> {
+        (self.tick)(ctx)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), crate::api::NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        self.kind
+    }
+}
+
+struct SimpleDecoratorNode<F> {
+    tick: Arc<F>,
+}
+
+impl<F> Node for SimpleDecoratorNode<F>
+where
+    F: Fn(Status, &mut dyn NodeContext) -> Result<Status, crate::api::NodeError>
+        + Send
+        + Sync
+        + 'static,
+{
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, crate::api::NodeError> {
+        let child_status: Status = ctx.tick_child(0)?.into();
+        (self.tick)(child_status, ctx)
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), crate::api::NodeError> {
+        ctx.halt_child(0)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Decorator
     }
 }
