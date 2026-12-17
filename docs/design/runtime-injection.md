@@ -1,0 +1,39 @@
+# 运行期 Guard/Hook 注入
+
+核心 `Tree` 在构建后仍支持向任意节点追加/清除前置 `Guard` 与后置 `Hook`，补齐此前只能在构建期通过
+`NodeBuilder::with_guard` / `with_hook` 附加的限制（调试器/监控工具/动态策略可用 `tree.node_id(path)` 或
+`tree.tree_snapshot()` 获取节点 ID 后按需注入）。
+
+## API
+
+```rust
+let leaf = tree.node_id("Sequence/leaf").unwrap();
+tree.add_guard(leaf, Box::new(MyGuard))?;   // 追加到该节点已有 guards 之后
+tree.add_hook(leaf, Box::new(MyHook))?;     // 追加到该节点已有 hooks 之后
+tree.clear_guards(leaf)?;                   // 清除该节点全部 guards（含构建期附加）
+tree.clear_hooks(leaf)?;                    // 清除该节点全部 hooks（含构建期附加）
+```
+
+- 方法返回 `Result<(), Error>`：`NodeId` 越界（如已不存在的节点 ID）返回 `Error::Build`，信息包含节点编号。
+- 注入的 Guard/Hook 与构建期附加的完全一致：
+  - Guard 仍遵循 `Guard::scope()`（`Always` / `ActivationOnly`）、顺序求值、首个非 `Continue` 短路；
+  - Hook 仍参与 `before_tick` / `after_tick(status)` / `after_halt`；guard 短路为 `Success`/`Failure` 时仍执行 `after_tick` hook；
+  - 下一 tick 立即生效；`clear_*` 后不再执行。
+- `clear_guards`/`clear_hooks` 清除该节点的全部同类型回调（不做单条区分）；如需替换单个 hook 可先清除再追加。
+
+## 典型用途
+
+- 运行期挂接调试/追踪 hook（记录特定节点 tick 前后状态）；
+- 在宿主控制循环中按条件临时跳过或短路某个节点；
+- 作为监控/测试工具实现节点级观测的底层能力（协议层的节点级暂停 hook 尚未自动挂载）。
+
+## 与上游差异
+
+- 上游 `TreeNode::setPreTickFunction` / `setPostTickFunction` 提供单一可替换回调；本实现复用统一的
+  `Guard`/`Hook` trait，按节点维护 Vec 并支持追加/清除全部。
+- 本实现不提供按回调句柄单独移除（需要时可用带 `Arc<AtomicBool>` 的自定义 Hook 实现禁用）。
+
+## 测试
+
+`crates/playact2/tests/runtime_injection.rs`（2 个）：运行期追加/清除 guard 的短路行为与越界 `NodeId` 错误、
+按路径定位子节点追加 hook 并验证 before/after/after_halt 与清除后不再触发。

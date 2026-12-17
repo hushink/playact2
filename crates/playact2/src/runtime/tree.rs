@@ -3,8 +3,8 @@
 use std::fmt;
 
 use crate::api::{
-    Blackboard, BlackboardSnapshot, Clock, Error, Executor, NodeId, NodeSnapshot, NodeState,
-    Observer, ObserverEvent, TreeSnapshot,
+    Blackboard, BlackboardSnapshot, BuildError, Clock, Error, Executor, Guard, Hook, NodeId,
+    NodeSnapshot, NodeState, Observer, ObserverEvent, TreeSnapshot,
 };
 use crate::runtime::engine::{Slot, emit, execute_tick, halt_node};
 
@@ -56,6 +56,37 @@ impl Tree {
     /// 可变访问黑板（外部在 tick 前注入输入、tick 后读取输出）。
     pub fn blackboard_mut(&mut self) -> &mut Blackboard {
         &mut self.blackboard
+    }
+
+    fn slot_mut(&mut self, node: NodeId) -> Result<&mut Slot, Error> {
+        let index = node.raw() as usize;
+        self.slots
+            .get_mut(index)
+            .ok_or_else(|| BuildError::new(format!("unknown node id {}", node.raw())).into())
+    }
+
+    /// 运行期向指定节点追加一个前置守卫（与构建期 guard 一样在 tick 前求值）。
+    pub fn add_guard(&mut self, node: NodeId, guard: Box<dyn Guard>) -> Result<(), Error> {
+        self.slot_mut(node)?.guards.push(guard);
+        Ok(())
+    }
+
+    /// 清除指定节点的全部前置守卫（包含构建期附加的 guard）。
+    pub fn clear_guards(&mut self, node: NodeId) -> Result<(), Error> {
+        self.slot_mut(node)?.guards.clear();
+        Ok(())
+    }
+
+    /// 运行期向指定节点追加一个后置钩子（与构建期 hook 一样参与 before_tick/after_tick/after_halt）。
+    pub fn add_hook(&mut self, node: NodeId, hook: Box<dyn Hook>) -> Result<(), Error> {
+        self.slot_mut(node)?.hooks.push(hook);
+        Ok(())
+    }
+
+    /// 清除指定节点的全部后置钩子（包含构建期附加的 hook）。
+    pub fn clear_hooks(&mut self, node: NodeId) -> Result<(), Error> {
+        self.slot_mut(node)?.hooks.clear();
+        Ok(())
     }
 
     /// tick 根节点一次；每次调用递增 `tick_seq`。

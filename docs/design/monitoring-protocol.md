@@ -168,8 +168,9 @@ while monitor.before_tick(&mut tree) {
   - `node_error`：匹配 `NodeError` 事件（`node` 省略表示任意节点）。
 - 命中后：将控制状态置为 `paused = true`，广播 `breakpoint_hit` 与新的 `control_state`；
   宿主在下一个 tick 边界阻塞。
-- 这是"事件触发 + tick 边界暂停"，不是节点级 before/after 执行前挂起；运行期可注入 hook 仍未实现
-  （当前 Hook 只能在构建期经 `NodeBuilder::with_hook` 附加）。
+- 这是"事件触发 + tick 边界暂停"，不是节点级 before/after 执行前挂起；核心已支持运行期经
+  `Tree::add_hook` / `add_guard` 注入（见 [运行期 Guard/Hook 注入](runtime-injection.md)），
+  但监控协议层尚未自动挂载节点级暂停 hook。
 
 ### 7.6 在线黑板编辑语义
 
