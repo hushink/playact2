@@ -15,7 +15,9 @@ use std::time::Instant;
 use playact2::{BlackboardChangeKind, NodeState, Observer, ObserverEvent, ValueView};
 use serde::{Deserialize, Serialize};
 
+mod codec;
 mod replay;
+pub use codec::{JsonLogValueCodec, LogValueCodec};
 pub use replay::{
     LogNodeError, LogReadError, LogReplay, LogReplayState, read_jsonl, read_jsonl_file,
 };
@@ -99,9 +101,14 @@ pub struct LogValue {
 
 impl LogValue {
     pub fn from_value_view(view: &ValueView) -> Self {
+        Self::from_value_view_with(view, &[])
+    }
+
+    fn from_value_view_with(view: &ValueView, codecs: &[Box<dyn LogValueCodec>]) -> Self {
+        let encoded = codecs.iter().find_map(|codec| codec.encode(view));
         Self {
             type_name: view.type_name().to_string(),
-            value: primitive_json(view),
+            value: encoded.or_else(|| primitive_json(view)),
         }
     }
 }
@@ -123,6 +130,10 @@ fn primitive_json(view: &ValueView) -> Option<serde_json::Value> {
 impl LogEvent {
     /// 将核心观察者事件转换为日志事件。
     pub fn from_event(event: &ObserverEvent) -> Self {
+        Self::from_event_with(event, &[])
+    }
+
+    fn from_event_with(event: &ObserverEvent, codecs: &[Box<dyn LogValueCodec>]) -> Self {
         match event {
             ObserverEvent::NodeStateChanged(change) => LogEvent::NodeStateChanged {
                 node: change.node.raw(),
@@ -144,7 +155,7 @@ impl LogEvent {
                 key: change.key.clone(),
                 change: match &change.kind {
                     BlackboardChangeKind::Written(view) => LogBlackboardChange::Written {
-                        value: LogValue::from_value_view(view),
+                        value: LogValue::from_value_view_with(view, codecs),
                     },
                     BlackboardChangeKind::Removed => LogBlackboardChange::Removed,
                 },
@@ -162,6 +173,7 @@ pub struct JsonlLogger {
     writer: Box<dyn Write + Send>,
     started: Instant,
     last_error: Option<String>,
+    codecs: Vec<Box<dyn LogValueCodec>>,
 }
 
 impl JsonlLogger {
@@ -171,7 +183,25 @@ impl JsonlLogger {
             writer: Box::new(writer),
             started: Instant::now(),
             last_error: None,
+            codecs: Vec::new(),
         }
+    }
+
+    /// 追加自定义黑板值编码器；按注册顺序调用，首个返回 `Some` 的 codec 生效。
+    pub fn with_value_codec<C>(mut self, codec: C) -> Self
+    where
+        C: LogValueCodec + 'static,
+    {
+        self.codecs.push(Box::new(codec));
+        self
+    }
+
+    /// 为类型 `T` 注册基于 serde JSON 的编码器。
+    pub fn with_json_value_codec<T>(self) -> Self
+    where
+        T: Send + Sync + 'static + Serialize,
+    {
+        self.with_value_codec(JsonLogValueCodec::<T>::new())
     }
 
     /// 写入文件（不存在则创建/覆盖）。
@@ -200,7 +230,7 @@ impl Observer for JsonlLogger {
         let elapsed = self.started.elapsed().as_micros().min(u64::MAX as u128) as u64;
         let line = LogLine {
             elapsed_us: elapsed,
-            event: LogEvent::from_event(event),
+            event: LogEvent::from_event_with(event, &self.codecs),
         };
         let text = match serde_json::to_string(&line) {
             Ok(text) => text,

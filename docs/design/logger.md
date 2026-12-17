@@ -28,7 +28,9 @@ let tree = TreeBuilder::new().with_observer(Box::new(logger)).build(root)?;
   - `blackboard_changed { key, change: {kind:"written", value} | {kind:"removed"} }`
   - `node_error { node, message }`
 - 黑板值 `LogValue { type_name, value? }`：`bool`、整数、浮点、`String` 附带 JSON 值；
-  其它 Rust 类型省略 `value`，仅保留 `type_name`。
+  其它 Rust 类型省略 `value`，仅保留 `type_name`。可通过 `JsonlLogger::with_value_codec` /
+  `JsonlLogger::with_json_value_codec::<T>()` 注册 `LogValueCodec`（`JsonLogValueCodec<T>` 基于
+  `serde::Serialize`）为自定义类型附带 JSON `value`（按注册顺序首个返回 `Some` 的 codec 生效）。
 - 写错误处理：`Observer::on_event` 无法返回错误，因此 `JsonlLogger` 记录最近一次序列化/写入错误，
   通过 `last_error() -> Option<&str>` 查询（不会 panic）。
 - 其他方法：`JsonlLogger::stdout()`、`flush()`。
@@ -96,3 +98,6 @@ replay.finish();
 
 `crates/playact2-logger/tests/log_replay.rs`（4 个测试）：状态逐行重建、游标 `step`/`seek`/`rewind`/`finish`、
 `JsonlLogger` 输出读回并回放得到与 live tree 一致的最终节点/黑板状态、空行跳过与 IO/解析错误行号报告。
+
+`crates/playact2-logger/tests/value_codec.rs`（2 个测试）：`with_json_value_codec` 编码自定义黑板值并写入日志/回放，
+未注册 codec 时保持仅 `type_name`。
