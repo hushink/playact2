@@ -61,9 +61,10 @@ pub enum LogEvent {
 }
 
 /// 日志中的节点状态枚举。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogNodeState {
+    #[default]
     Idle,
     Running,
     Success,
@@ -357,16 +358,30 @@ pub struct NodeStatistics {
     pub failure: u64,
     pub skipped: u64,
     pub errors: u64,
+    /// 最近一次状态转换后的状态（含 `Idle`）。
+    pub current_status: LogNodeState,
+    /// 最近一次终态结果（仅 `Success`/`Failure` 更新；初始为 `Idle`）。
+    pub last_result: LogNodeState,
+    /// 状态转换次数（不含转换到 `Idle`）。
+    pub transitions_count: u64,
 }
 
 impl NodeStatistics {
     fn record_state(&mut self, state: NodeState) {
+        let state = LogNodeState::from(state);
+        self.current_status = state;
         match state {
-            NodeState::Idle => {}
-            NodeState::Running => self.running += 1,
-            NodeState::Success => self.success += 1,
-            NodeState::Failure => self.failure += 1,
-            NodeState::Skipped => self.skipped += 1,
+            LogNodeState::Idle => {}
+            LogNodeState::Running => self.running += 1,
+            LogNodeState::Success => self.success += 1,
+            LogNodeState::Failure => self.failure += 1,
+            LogNodeState::Skipped => self.skipped += 1,
+        }
+        if state != LogNodeState::Idle {
+            self.transitions_count += 1;
+        }
+        if matches!(state, LogNodeState::Success | LogNodeState::Failure) {
+            self.last_result = state;
         }
     }
 }

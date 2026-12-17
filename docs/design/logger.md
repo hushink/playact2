@@ -50,9 +50,11 @@ handle.reset();
 
 - `TreeStatistics { ticks_started, ticks_finished, nodes: BTreeMap<u32, NodeStatistics> }`
   （可 `serde` 序列化，节点 key 为 `NodeId` 的原始 u32）。
-- `NodeStatistics { running, success, failure, skipped, errors }`：
+- `NodeStatistics { running, success, failure, skipped, errors, current_status, last_result, transitions_count }`：
   - 按 `NodeStateChanged` 的新状态累计进入次数（`Idle` 不计数）；
   - `errors` 按 `NodeError` 事件累计；
+  - `current_status` 为最近一次状态转换后的状态（含 `Idle`）；`last_result` 仅由 `Success`/`Failure` 更新（初始 `Idle`）；
+    `transitions_count` 统计状态转换次数（不含转换到 `Idle`，等于 running+success+failure+skipped）；
   - 注意：失败的 tick 只会计入 `ticks_started`，不会产生 `TreeTickFinished`，因此 `ticks_finished` 可能小于 `ticks_started`。
 - `StatisticsHandle`：`stats()` 返回快照、`reset()` 清零。
 - `StatisticsObserver` 本身也可 `Clone`（共享同一统计）。
@@ -107,3 +109,5 @@ replay.finish();
 `crates/playact2-logger/tests/rotation.rs`（2 个测试）：`to_rotating_file` 超限时轮转到 `.1` 并写入新文件、后续行继续累计，以及 `max_bytes == 0` 返回 `InvalidInput`。
 
 `crates/playact2-logger/tests/rotation_backups.rs`（2 个测试）：`to_rotating_file_with_backups` 保留配置数量备份并覆盖最旧备份，以及 `max_backups == 0` 返回 `InvalidInput`。
+
+`crates/playact2-logger/tests/statistics_state.rs`（2 个测试）：`current_status`/`last_result`/`transitions_count` 随状态转换更新（Idle 不计转换、last_result 仅终态更新）及序列化字段。
