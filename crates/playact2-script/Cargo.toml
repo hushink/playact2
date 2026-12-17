@@ -1,0 +1,12 @@
+[package]
+name = "playact2-script"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Script expression engine and Script nodes for playact2"
+
+[dependencies]
+playact2 = { path = "../playact2" }

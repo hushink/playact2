@@ -1,0 +1,117 @@
+# 脚本表达式引擎（`playact2-script`）
+
+可选的独立 crate，提供类 BehaviorTree.CPP v4 脚本语言的解析/求值能力，以及 `Script` / `ScriptCondition` 节点。
+除核心 `playact2` 外无额外第三方依赖；核心库与运行时保持零依赖。
+
+## 支持语法
+
+### 字面量与变量
+
+- 整数：十进制（`42`）、`0x`/`0X` 十六进制（`0X100`）；超出 `i64` 范围报解析错误。
+- 浮点：`3.14`、`1.5e-3`、`3e2`；小数点后必须有数字（`65.` 非法），数字后不能紧跟标识字符（`3foo`/`0X100g` 非法）。
+- 布尔：`true` → `Int(1)`，`false` → `Int(0)`（与上游一致，布尔以整数表示）。
+- 字符串：单引号或双引号，内部可包含另一种引号（`'say "hello"'`、`"it's ready"`）；不支持反斜杠转义。
+- 变量：`[A-Za-z_][A-Za-z0-9_]*`，按名称在当前 `ScriptEnv` 中动态读写。
+
+### 语句与赋值
+
+- 多条语句以 `;` 分隔，允许尾随 `;`；空脚本报解析错误；最后一条语句的值即整个脚本的返回值。
+- `x := expr`：创建或更新变量（`Create`）。
+- `x = expr`：仅当变量已存在时赋值（`Set`），否则求值错误并提示使用 `:=`。
+- `x += expr`、`x -= expr`、`x *= expr`、`x /= expr`：要求变量已存在，运算后写回。
+- 赋值是表达式（右结合），左值必须是标识符；`3.0 = 2.0`、`'hello' = 'world'` 报解析错误。
+- 变量类型不可变：由 `ScriptEnv::set` 强制（黑板适配器保留已有黑板块目的原生类型）。
+
+### 运算符优先级（高 → 低）
+
+1. 字面量、变量、括号 `( ... )`
+2. 一元 `-` `+` `!`
+3. `*` `/` `%`
+4. `+` `-`（两个字符串时 `+` 表示拼接）
+5. `..`（字符串拼接，格式化任意值）
+6. 比较 `==` `!=` `<` `<=` `>` `>=`（左结合）
+7. 位运算 `&` `^` `|`
+8. 逻辑 `&&` `||`（短路）
+9. 三元 `cond ? a : b`（右结合）
+10. 赋值 `:=` `=` `+=` `-=` `*=` `/=`
+
+### 求值语义
+
+- 数值模型：`ScriptValue::{Int(i64), Double(f64), String(String)}`。整数运算溢出（`+`/`-`/`*`/一元 `-`/`%`）返回求值错误；`/` 始终产生 `Double`（IEEE 浮点除法，除零得到 `inf`/`nan`）。
+- 数值字符串转换：`+ - * / %` 与比较在操作数为字符串时尝试整体解析为数字（`'42' + 1` → `43`，`'2.5' + 1` → `3.5`，`'3' == 3` → `1`；`' 42'`、`'42abc'`、`'true'` 无法解析而报错）。两个字符串使用 `+` 时始终拼接；`'3' * '4'` 则按数字相乘。
+- 位运算 `& | ^` 只接受 `Int`（字符串和浮点均报错）。
+- 比较：双方均可转数字时按数值比较；否则双方均为字符串时按字典序比较；类型不兼容时 `==`/`!=` 返回 `0`/`1`，顺序比较报错。
+- 真值：非零整数、非零浮点、非空字符串为真；`&&`/`||` 短路并返回 `Int(0/1)`；`!` 返回 `Int(0/1)`。
+- `..` 格式化：整数十进制；浮点使用最短往返表示，`-0.0` 输出 `0`，`NaN`/无穷输出 `nan`/`inf`/`-inf`；字符串原样输出。
+- 复杂度限制：嵌套深度上限 **128**（括号/一元前缀/三元/赋值链），运算符数上限 **256**（二元/三元/赋值）。超过时返回解析错误，避免栈溢出。
+  - 说明：上游深度上限为 256；这里的递归下降解析在多层括号下栈帧较多，为保证 Windows 默认栈与 debug 构建安全下调为 128。
+
+## Rust API
+
+```rust
+use playact2::{Blackboard, Key};
+use playact2_script::{BlackboardEnv, Script, ScriptValue};
+
+let mut bb = Blackboard::new();
+bb.set(&Key::<i32>::new("count"), 10)?;
+
+let script = Script::parse("count += 5; label := 'n=' .. count")?;
+let mut env = BlackboardEnv::new(&mut bb);
+assert_eq!(script.eval(&mut env)?, ScriptValue::String("n=15".into()));
+```
+
+- `Script::parse(source)` / `parse_script(source)`：编译脚本（可重复求值）。
+- `validate_script(source)`：仅校验语法。
+- `Script::eval(&mut dyn ScriptEnv)` / `eval_script(source, env)`：求值。
+- `ScriptEnv` trait：`get(name) -> Result<Option<ScriptValue>, ScriptError>` 与 `set(name, &ScriptValue) -> Result<(), ScriptError>`，可接入任意自定义容器。
+- `BlackboardEnv::new(&mut Blackboard)`：
+  - 读取：`bool` → `Int(0/1)`，所有整数宽度 → `Int(i64)`（`u64` 超出 `i64` 范围报错），`f32`/`f64` → `Double`，`String` → `String`；自定义类型报 “unsupported type” 错误。
+  - 写入：保留已有条目原生类型（整数做范围检查；浮点接受 `Int`/`Double`；`bool` 仅接受 `Int(0)`/`Int(1)`；`String` 仅接受 `String`）；新变量按 `Int` → `i64`、`Double` → `f64`、`String` → `String` 创建；类型不兼容时报错且不覆盖。
+- `ScriptValue`：`truthy()`、`type_name()`、`as_i64()`、`as_f64()`、`as_str()`。
+- `ScriptError::{Parse(String), Eval(String)}`，实现 `Display` / `std::error::Error`。
+
+## 节点
+
+两个节点实现核心 `Node` / `NodeManifest` / `FromPortValues`，端口均为必填输入 `code: String`：
+
+| 节点 | 类型 | 行为 |
+|---|---|---|
+| `ScriptNode`（`Script`） | Action | 执行脚本，成功返回 `Success`；求值错误返回 `NodeError`（`script error: ...`） |
+| `ScriptConditionNode`（`ScriptCondition`） | Condition | 执行脚本，按结果真值返回 `Success`/`Failure`；求值错误返回 `NodeError` |
+
+注册与 XML 使用：
+
+```rust
+use playact2::Factory;
+use playact2_script::{ScriptConditionNode, ScriptNode};
+
+let mut factory = Factory::new();
+factory.register_ports::<ScriptNode>()?;
+factory.register_ports::<ScriptConditionNode>()?;
+
+// XML 节点（工厂注册后即可通过加载器实例化）：
+// <Script code="count += 1" />
+// <ScriptCondition code="count &gt; 3" />
+```
+
+`Script` 没有实现 `Default`（源码必须来自端口），因此使用 `register_ports`，不要使用 `register`。
+XML 中的前置/后置条件属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart` 等）目前仍由 `XmlLoader` 拒绝，尚未接入脚本引擎。
+
+## 与上游 BehaviorTree.CPP 脚本的差异
+
+- 布尔固定以 `Int(0/1)` 表示，没有独立的 `Any` 类型擦除层。
+- 不支持函数调用、枚举表、显式类型转换/类型声明、注释等上游高级语法；只支持上述表达式子集。
+- 字符串不支持转义序列，依靠另一种引号嵌入（与上游测试用法一致）。
+- `+` 的字符串规则收敛为：双方均为字符串时拼接，否则按数值转换（含数值字符串）。
+- 变量类型不可变由环境强制，而不是依赖上游 `Any` 转换细节；写入黑板时保留已有条目的原生 Rust 类型。
+- 复杂度限制：深度 128、运算符 256（上游两者均约 256）。
+- 不自动注册到核心 `Factory::register_builtins`；按需在独立 crate 中注册。
+
+## 测试
+
+```bash
+cargo test -p playact2-script
+```
+
+覆盖字面量/非法字面量、赋值与类型不可变、算术/优先级/溢出/数值字符串转换、位运算、比较、逻辑短路、三元、`..` 格式化、
+深度与运算符限制、顶层 API、`BlackboardEnv` 类型映射与错误，以及 `Script`/`ScriptCondition` 节点在树中的执行与错误传播。

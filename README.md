@@ -18,6 +18,7 @@
   - v1：只读观测——WebSocket + JSON + `schemars` JSON Schema；树/黑板快照、状态事件流；默认 loopback、非 loopback 强制 token。
   - v2：交互控制——暂停/恢复/单步、事件断点、在线黑板编辑（原始类型/`String`）、事件录制（`get_recording`）。
 - **可选 logger**：`JsonlLogger`（JSON Lines 事件日志）与 `StatisticsObserver`（节点/树统计）。
+- **可选脚本引擎**：`playact2-script` 提供类 BT.CPP 脚本表达式解析/求值（`:=`/`=`、算术/逻辑/比较/三元/`..` 拼接、类型化黑板适配）与 `Script`/`ScriptCondition` 节点。
 - **核心零第三方依赖**；可选能力放在独立 crate。
 
 ## Workspace 结构
@@ -29,6 +30,7 @@
 | `crates/playact2-xml` | BT.CPP v4 兼容 XML 加载器与写出器（依赖 `roxmltree`） |
 | `crates/playact2-monitor` | 自有监控协议 v1（只读）与 v2（交互），WebSocket + JSON（依赖 `tokio`、`tokio-tungstenite`、`serde`、`schemars`） |
 | `crates/playact2-logger` | JSON Lines 事件日志与统计观察者（依赖 `serde`、`serde_json`） |
+| `crates/playact2-script` | 脚本表达式解析/求值与 `Script` / `ScriptCondition` 节点（仅依赖核心 `playact2`） |
 
 ## 快速开始
 
@@ -128,6 +130,18 @@ let tree = TreeBuilder::new()
     .build(root)?;
 ```
 
+### 脚本节点
+
+```rust
+use playact2_script::ScriptNode;
+
+let script = ScriptNode::new("count += 1; label := 'n=' .. count")?;
+let mut tree = TreeBuilder::new()
+    .with_blackboard(bb)
+    .build(node(script))?;
+tree.tick_once()?;
+```
+
 ## 设计文档
 
 - [核心抽象层契约](docs/design/milestone-1-abstractions.md)
@@ -135,11 +149,12 @@ let tree = TreeBuilder::new()
 - [BT.CPP v4 兼容 XML 加载器与写出器](docs/design/xml-loader.md)
 - [可选日志器与统计观察者](docs/design/logger.md)
 - [高级内置节点](docs/design/advanced-nodes.md)
+- [脚本表达式引擎与 Script 节点](docs/design/scripting.md)
 
 ## 与上游的主要差异（有意改进）
 
 - `Status { Success, Failure, Running, Skipped }` 与引擎态 `NodeState { Idle, Running, Success, Failure, Skipped }` 分离（节点不能返回 `Idle`；控制节点可传播 `Skipped` 并记录为状态，观察者可见）。
-- 前置/后置条件使用 Rust 原生类型安全 `Guard`/`Hook`；v1 不引入字符串脚本引擎，XML 中的 `_failureIf` 等脚本属性加载时报错。
+- 前置/后置条件使用 Rust 原生类型安全 `Guard`/`Hook`；脚本能力放在可选 crate `playact2-script`（不内置进核心），XML 中的 `_failureIf` 等脚本属性目前加载时仍报错。
 - 子树在共享黑板模型下于加载期展开重映射；`_autoremap` 视为恒等。
 - 错误统一为 `Error` / `NodeError`（`Result`，不 panic）；核心零第三方依赖。
 
@@ -149,7 +164,7 @@ let tree = TreeBuilder::new()
 cargo test --workspace
 ```
 
-当前共 **227 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级节点、XML 加载与写出、监控协议 v1/v2、日志与统计。
+当前共 **249 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级节点、XML 加载与写出、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script 节点。
 
 ## 许可与归属
 
