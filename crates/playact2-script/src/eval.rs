@@ -91,7 +91,14 @@ fn eval_expr(expr: &Expr, env: &mut dyn ScriptEnv) -> Result<ScriptValue, Script
                     env.set(name, &value)?;
                     Ok(value)
                 }
-                AssignOp::Add | AssignOp::Sub | AssignOp::Mul | AssignOp::Div | AssignOp::Rem => {
+                AssignOp::Add
+                | AssignOp::Sub
+                | AssignOp::Mul
+                | AssignOp::Div
+                | AssignOp::Rem
+                | AssignOp::BitAnd
+                | AssignOp::BitOr
+                | AssignOp::BitXor => {
                     let current = require_existing(env, name)?;
                     let new_value = match op {
                         AssignOp::Add => add_values(&current, &value)?,
@@ -99,6 +106,9 @@ fn eval_expr(expr: &Expr, env: &mut dyn ScriptEnv) -> Result<ScriptValue, Script
                         AssignOp::Mul => mul_values(&current, &value)?,
                         AssignOp::Div => div_values(&current, &value)?,
                         AssignOp::Rem => rem_values(&current, &value)?,
+                        AssignOp::BitAnd => eval_binary(BinaryOp::BitAnd, &current, &value)?,
+                        AssignOp::BitOr => eval_binary(BinaryOp::BitOr, &current, &value)?,
+                        AssignOp::BitXor => eval_binary(BinaryOp::BitXor, &current, &value)?,
                         _ => unreachable!(),
                     };
                     env.set(name, &new_value)?;

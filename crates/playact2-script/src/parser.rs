@@ -77,6 +77,9 @@ pub(crate) enum AssignOp {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
 }
 
 fn check_depth(depth: usize) -> Result<(), ScriptError> {
@@ -124,6 +127,9 @@ enum Token {
     StarEq,
     SlashEq,
     PercentEq,
+    AmpEq,
+    PipeEq,
+    CaretEq,
     DotDot,
     Eof,
 }
@@ -209,7 +215,6 @@ impl<'a> Lexer<'a> {
             b')' => self.single(Token::RParen),
             b';' => self.single(Token::Semi),
             b'?' => self.single(Token::Question),
-            b'^' => self.single(Token::Caret),
             b'\'' | b'"' => self.lex_string(byte),
             b'0'..=b'9' => self.lex_number(),
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.lex_ident(),
@@ -239,6 +244,9 @@ impl<'a> Lexer<'a> {
                 | (b'*', Some(b'='))
                 | (b'/', Some(b'='))
                 | (b'%', Some(b'='))
+                | (b'&', Some(b'='))
+                | (b'|', Some(b'='))
+                | (b'^', Some(b'='))
                 | (b'.', Some(b'.'))
         );
         if two {
@@ -248,13 +256,16 @@ impl<'a> Lexer<'a> {
                 (b'!', _) => Token::NotEq,
                 (b'<', _) => Token::Le,
                 (b'>', _) => Token::Ge,
-                (b'&', _) => Token::AndAnd,
-                (b'|', _) => Token::OrOr,
+                (b'&', Some(b'&')) => Token::AndAnd,
+                (b'|', Some(b'|')) => Token::OrOr,
                 (b'+', _) => Token::PlusEq,
                 (b'-', _) => Token::MinusEq,
                 (b'*', _) => Token::StarEq,
                 (b'/', _) => Token::SlashEq,
                 (b'%', _) => Token::PercentEq,
+                (b'&', Some(b'=')) => Token::AmpEq,
+                (b'|', Some(b'=')) => Token::PipeEq,
+                (b'^', Some(b'=')) => Token::CaretEq,
                 (b'.', _) => Token::DotDot,
                 _ => unreachable!(),
             };
@@ -270,6 +281,7 @@ impl<'a> Lexer<'a> {
             b'>' => Token::Gt,
             b'&' => Token::Amp,
             b'|' => Token::Pipe,
+            b'^' => Token::Caret,
             b'+' => Token::Plus,
             b'-' => Token::Minus,
             b'*' => Token::Star,
@@ -493,6 +505,9 @@ impl Parser {
             Token::StarEq => AssignOp::Mul,
             Token::SlashEq => AssignOp::Div,
             Token::PercentEq => AssignOp::Rem,
+            Token::AmpEq => AssignOp::BitAnd,
+            Token::PipeEq => AssignOp::BitOr,
+            Token::CaretEq => AssignOp::BitXor,
             _ => return None,
         };
         let name = name.clone();
