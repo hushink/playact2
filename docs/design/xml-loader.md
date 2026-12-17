@@ -93,7 +93,7 @@ let tree = factory.instantiate_tree(&def)?;
   已知元数据属性 `_description` / `_fullpath` / `_uid` 始终被接受但忽略（不保留）。
 - `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
 - `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用。
-- 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models`（字段名与枚举大小写见 `config-loaders.md`），但不承载 `TreeDefinition.model_metadata`（`<MetadataFields>`）。
+- 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models` 与 `model_metadata`（模型条目上的 `metadata` 映射，字段名与枚举大小写见 `config-loaders.md`）；重复 metadata key 无法在配置 map 中表达（写出报错）。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
 
 ## 5. 与上游差异说明

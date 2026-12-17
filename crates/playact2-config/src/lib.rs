@@ -24,7 +24,7 @@ use std::fs;
 use std::path::Path;
 
 use playact2::{
-    Factory, LoaderError, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
+    Factory, LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
     PortModelDirection, PortValueDef, TreeDefinition, TreeLoader,
 };
 use serde::de::{MapAccess, Visitor};
@@ -212,6 +212,8 @@ struct ModelConfig {
     description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ports: Vec<ModelPortConfig>,
+    #[serde(default, skip_serializing_if = "PortMap::is_empty")]
+    metadata: PortMap,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -358,25 +360,35 @@ fn parse_config(format: ConfigFormat, text: &str) -> Result<TreeConfig, LoaderEr
     }
 }
 
-fn models_to_core(models: Vec<ModelConfig>, path: &str) -> Result<Vec<NodeModel>, LoaderError> {
+fn models_to_core(
+    models: Vec<ModelConfig>,
+    path: &str,
+) -> Result<(Vec<NodeModel>, Vec<ModelMetadata>), LoaderError> {
     let mut seen_models = HashSet::new();
     let mut out = Vec::with_capacity(models.len());
+    let mut metadata_out = Vec::new();
     for (index, model) in models.into_iter().enumerate() {
+        let ModelConfig {
+            kind,
+            id,
+            description,
+            ports: port_configs,
+            metadata,
+        } = model;
         let model_path = format!("{path}.models[{index}]");
-        if model.id.is_empty() {
+        if id.is_empty() {
             return Err(LoaderError::new(format!(
                 "{model_path}: model id must not be empty"
             )));
         }
-        if !seen_models.insert(model.id.clone()) {
+        if !seen_models.insert(id.clone()) {
             return Err(LoaderError::new(format!(
-                "{model_path}: duplicate model ID '{}'",
-                model.id
+                "{model_path}: duplicate model ID '{id}'"
             )));
         }
         let mut seen_ports = HashSet::new();
-        let mut ports = Vec::with_capacity(model.ports.len());
-        for (port_index, port) in model.ports.into_iter().enumerate() {
+        let mut ports = Vec::with_capacity(port_configs.len());
+        for (port_index, port) in port_configs.into_iter().enumerate() {
             let port_path = format!("{model_path}.ports[{port_index}]");
             if port.name.is_empty() {
                 return Err(LoaderError::new(format!(
@@ -397,17 +409,27 @@ fn models_to_core(models: Vec<ModelConfig>, path: &str) -> Result<Vec<NodeModel>
                 description: (!port.description.is_empty()).then_some(port.description),
             });
         }
+        if !metadata.0.is_empty() {
+            metadata_out.push(ModelMetadata {
+                model_id: id.clone(),
+                fields: metadata.0,
+            });
+        }
         out.push(NodeModel {
-            kind: model.kind.into(),
-            id: model.id,
-            description: (!model.description.is_empty()).then_some(model.description),
+            kind: kind.into(),
+            id,
+            description: (!description.is_empty()).then_some(description),
             ports,
         });
     }
-    Ok(out)
+    Ok((out, metadata_out))
 }
 
-fn models_to_config(models: &[NodeModel], path: &str) -> Result<Vec<ModelConfig>, LoaderError> {
+fn models_to_config(
+    models: &[NodeModel],
+    model_metadata: &[ModelMetadata],
+    path: &str,
+) -> Result<Vec<ModelConfig>, LoaderError> {
     let mut seen_models = HashSet::new();
     let mut out = Vec::with_capacity(models.len());
     for (index, model) in models.iter().enumerate() {
@@ -446,11 +468,27 @@ fn models_to_config(models: &[NodeModel], path: &str) -> Result<Vec<ModelConfig>
                 description: port.description.clone().unwrap_or_default(),
             });
         }
+        let mut seen_keys = HashSet::new();
+        let mut metadata_fields = Vec::new();
+        for entry in model_metadata
+            .iter()
+            .filter(|entry| entry.model_id == model.id)
+        {
+            for (key, value) in &entry.fields {
+                if !seen_keys.insert(key.clone()) {
+                    return Err(LoaderError::new(format!(
+                        "{model_path}: duplicate metadata key '{key}'"
+                    )));
+                }
+                metadata_fields.push((key.clone(), value.clone()));
+            }
+        }
         out.push(ModelConfig {
             kind: model.kind.into(),
             id: model.id.clone(),
             description: model.description.clone().unwrap_or_default(),
             ports,
+            metadata: PortMap(metadata_fields),
         });
     }
     Ok(out)
@@ -474,8 +512,10 @@ fn single_tree(config: TreeConfig, path: &str) -> Result<TreeDefinition, LoaderE
         )));
     }
     let root = node_to_def(root, &format!("{path}.root"))?;
-    let models = models_to_core(models, path)?;
-    Ok(TreeDefinition::new(id, root).with_models(models))
+    let (models, model_metadata) = models_to_core(models, path)?;
+    Ok(TreeDefinition::new(id, root)
+        .with_models(models)
+        .with_model_metadata(model_metadata))
 }
 
 fn config_to_document(config: TreeConfig) -> Result<TreeDocument, LoaderError> {
@@ -489,8 +529,10 @@ fn config_to_document(config: TreeConfig) -> Result<TreeDocument, LoaderError> {
         return Err(LoaderError::new("root: tree id must not be empty"));
     }
     let root = node_to_def(root, "root")?;
-    let models = models_to_core(models, "root")?;
-    let main = TreeDefinition::new(main_id.clone(), root).with_models(models);
+    let (models, model_metadata) = models_to_core(models, "root")?;
+    let main = TreeDefinition::new(main_id.clone(), root)
+        .with_models(models)
+        .with_model_metadata(model_metadata);
     let mut ids = HashSet::from([main_id]);
     let mut subtrees = Vec::with_capacity(subtree_configs.len());
     for (index, subtree_config) in subtree_configs.into_iter().enumerate() {
@@ -516,7 +558,7 @@ fn def_to_tree_config(
         id: def.id.clone(),
         root: def_to_node(&def.root, "root")?,
         subtrees,
-        models: models_to_config(&def.models, "root")?,
+        models: models_to_config(&def.models, &def.model_metadata, "root")?,
     })
 }
 

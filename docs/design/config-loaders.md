@@ -114,7 +114,8 @@ type = "AlwaysSuccess"
         { "direction": "input", "name": "target", "type": "u32", "default": "3", "description": "goal" },
         { "direction": "output", "name": "result" },
         { "direction": "inout", "name": "shared", "default": "" }
-      ]
+      ],
+      "metadata": { "category": "nav", "icon": "move" }
     }
   ]
 }
@@ -124,7 +125,7 @@ type = "AlwaysSuccess"
 - `ports[].direction`：`input` / `output` / `inout`；
 - `models[].description`、`ports[].type`、`ports[].description` 省略或空串等价于 `None`；`ports[].default` 区分省略与空串（`default: ""` 保留为 `Some("")`）；
 - 模型 `id` 与端口 `name` 必须非空且在同一树内不重复；非法模型在加载与写出时返回 `LoaderError`；
-- 配置格式不承载 `TreeDefinition.model_metadata`（XML `<MetadataFields>` 元数据）。
+- `metadata` 为保序字符串映射，对应 `TreeDefinition.model_metadata` 中该模型的字段（XML `<MetadataFields>` 扁平化结果）；写出时若同一模型存在重复 metadata key 返回 `LoaderError`（配置 map 无法表达重复键）；非字符串值由 serde 拒绝。
 - 四格式写出往返保持模型顺序与字段；`TreeDocument` 主树与各子树各自的 `models` 分别往返。
 
 ## API
@@ -183,3 +184,5 @@ write_tree_document_file(&doc, "trees.yaml")?;
 重复/嵌套/空 ID 校验与单树 `TreeLoader::load` 拒绝含子树文档、四格式 `write_document` 往返与文档文件读写。
 `crates/playact2-config/tests/models.rs`（3 个）：JSON 模型解析（五类 kind/三种方向/默认值/描述）、
 四格式单树与多树文档模型往返、空 ID/重复模型/空端口/重复端口/未知字段与非法枚举值校验。
+`crates/playact2-config/tests/model_metadata.rs`（2 个）：模型 `metadata` 解析与四格式单树/多树文档往返、
+非字符串 metadata 值拒绝与写出重复 metadata key 报错。
