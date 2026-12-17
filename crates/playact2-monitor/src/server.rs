@@ -3,11 +3,15 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
+use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
@@ -29,6 +33,8 @@ pub enum MonitorError {
     Io(std::io::Error),
     /// WebSocket / JSON 编码错误。
     WebSocket(String),
+    /// TLS 配置或握手错误。
+    Tls(String),
 }
 
 impl fmt::Display for MonitorError {
@@ -40,6 +46,7 @@ impl fmt::Display for MonitorError {
             ),
             MonitorError::Io(err) => write!(f, "I/O error: {err}"),
             MonitorError::WebSocket(message) => write!(f, "WebSocket error: {message}"),
+            MonitorError::Tls(message) => write!(f, "TLS error: {message}"),
         }
     }
 }
@@ -59,11 +66,27 @@ impl From<std::io::Error> for MonitorError {
     }
 }
 
+#[derive(Clone)]
+struct TlsCredentials {
+    cert_pem: Vec<u8>,
+    key_pem: Vec<u8>,
+}
+
+impl fmt::Debug for TlsCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TlsCredentials")
+            .field("cert_pem_len", &self.cert_pem.len())
+            .field("key_pem_len", &self.key_pem.len())
+            .finish()
+    }
+}
+
 /// 服务器配置与安全策略。
 #[derive(Debug, Clone)]
 pub struct MonitorServerConfig {
     bind_addr: SocketAddr,
     token: Option<String>,
+    tls: Option<TlsCredentials>,
 }
 
 impl MonitorServerConfig {
@@ -75,7 +98,11 @@ impl MonitorServerConfig {
                 return Err(MonitorError::TokenRequired { addr: bind_addr });
             }
         }
-        Ok(Self { bind_addr, token })
+        Ok(Self {
+            bind_addr,
+            token,
+            tls: None,
+        })
     }
 
     /// 仅监听 IPv4 loopback（无 token 鉴权）。
@@ -83,6 +110,7 @@ impl MonitorServerConfig {
         Self {
             bind_addr: SocketAddr::from(([127, 0, 0, 1], port)),
             token: None,
+            tls: None,
         }
     }
 
@@ -93,6 +121,69 @@ impl MonitorServerConfig {
     pub fn token(&self) -> Option<&str> {
         self.token.as_deref()
     }
+
+    /// 使用 PEM 文本启用 TLS（`wss://`）；证书必须为 X.509，私钥支持 PKCS#8/ECDSA/RSA PEM。
+    pub fn with_tls_pem(
+        mut self,
+        cert_pem: impl Into<Vec<u8>>,
+        key_pem: impl Into<Vec<u8>>,
+    ) -> Self {
+        self.tls = Some(TlsCredentials {
+            cert_pem: cert_pem.into(),
+            key_pem: key_pem.into(),
+        });
+        self
+    }
+
+    /// 从 PEM 文件路径加载 TLS 证书与私钥；读取失败返回错误。
+    pub fn with_tls_files(
+        mut self,
+        cert_path: impl AsRef<Path>,
+        key_path: impl AsRef<Path>,
+    ) -> Result<Self, MonitorError> {
+        let cert_path = cert_path.as_ref();
+        let key_path = key_path.as_ref();
+        let cert_pem = std::fs::read(cert_path).map_err(|err| {
+            MonitorError::Tls(format!(
+                "failed to read TLS certificate '{}': {err}",
+                cert_path.display()
+            ))
+        })?;
+        let key_pem = std::fs::read(key_path).map_err(|err| {
+            MonitorError::Tls(format!(
+                "failed to read TLS private key '{}': {err}",
+                key_path.display()
+            ))
+        })?;
+        self.tls = Some(TlsCredentials { cert_pem, key_pem });
+        Ok(self)
+    }
+}
+
+#[allow(deprecated)]
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+fn build_tls_acceptor(credentials: TlsCredentials) -> Result<TlsAcceptor, MonitorError> {
+    let certs = rustls_pemfile::certs(&mut std::io::Cursor::new(credentials.cert_pem))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| MonitorError::Tls(format!("failed to parse TLS certificate: {err}")))?;
+    if certs.is_empty() {
+        return Err(MonitorError::Tls(
+            "no certificates found in TLS certificate PEM".into(),
+        ));
+    }
+    let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(credentials.key_pem))
+        .map_err(|err| MonitorError::Tls(format!("failed to parse TLS private key: {err}")))?
+        .ok_or_else(|| MonitorError::Tls("no private key found in TLS private key PEM".into()))?;
+    let config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|err| MonitorError::Tls(format!("failed to configure TLS versions: {err}")))?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|err| MonitorError::Tls(format!("invalid TLS certificate/key pair: {err}")))?;
+    Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
 /// WebSocket 监控服务器。
@@ -100,16 +191,22 @@ pub struct MonitorServer {
     listener: TcpListener,
     monitor: Monitor,
     token: Option<String>,
+    tls: Option<TlsAcceptor>,
 }
 
 impl MonitorServer {
     /// 绑定监听地址。
     pub async fn bind(config: MonitorServerConfig, monitor: Monitor) -> Result<Self, MonitorError> {
+        let tls = match config.tls {
+            Some(credentials) => Some(build_tls_acceptor(credentials)?),
+            None => None,
+        };
         let listener = TcpListener::bind(config.bind_addr).await?;
         Ok(Self {
             listener,
             monitor,
             token: config.token,
+            tls,
         })
     }
 
@@ -133,6 +230,7 @@ impl MonitorServer {
             listener,
             monitor,
             token,
+            tls,
         } = self;
         let mut connections = tokio::task::JoinSet::new();
         tokio::pin!(shutdown);
@@ -148,7 +246,15 @@ impl MonitorServer {
                     let (stream, _peer) = accepted?;
                     let monitor = monitor.clone();
                     let token = token.clone();
+                    let tls = tls.clone();
                     connections.spawn(async move {
+                        let stream: Stream = match tls {
+                            Some(acceptor) => match acceptor.accept(stream).await {
+                                Ok(stream) => Box::new(stream),
+                                Err(_) => return,
+                            },
+                            None => Box::new(stream),
+                        };
                         let _ = handle_connection(stream, monitor, token).await;
                     });
                 }
@@ -157,11 +263,15 @@ impl MonitorServer {
     }
 }
 
-type Writer = SplitSink<WebSocketStream<TcpStream>, Message>;
-type Reader = SplitStream<WebSocketStream<TcpStream>>;
+trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncStream for T {}
+
+type Stream = Box<dyn AsyncStream>;
+type Writer = SplitSink<WebSocketStream<Stream>, Message>;
+type Reader = SplitStream<WebSocketStream<Stream>>;
 
 async fn handle_connection(
-    stream: TcpStream,
+    stream: Stream,
     monitor: Monitor,
     token: Option<String>,
 ) -> Result<(), MonitorError> {

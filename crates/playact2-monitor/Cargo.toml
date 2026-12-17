@@ -16,3 +16,9 @@ schemars.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "time"] }
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pemfile.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true

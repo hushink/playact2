@@ -84,6 +84,9 @@ tokio::spawn(server.run());
 - `Monitor::observer()` 实现 `Observer`：在 tick 线程内同步更新镜像状态（节点状态、黑板）并通过
   `tokio::sync::broadcast`（默认容量 1024）转发事件；慢客户端触发 `events_lagged` 错误消息。
   可通过 `Monitor::with_buffer_capacities(event_capacity, control_capacity)` 自定义事件流/控制通知缓冲容量（默认 1024/256，0 会被钳制为 1）。
+- TLS（`wss://`）：`MonitorServerConfig::with_tls_pem(cert_pem, key_pem)` 或 `with_tls_files(cert_path, key_path)`
+  启用 TLS（rustls + ring）；PEM 在 `MonitorServer::bind` 时解析校验（证书缺失/私钥缺失/不匹配返回 `MonitorError::Tls`），
+  TLS 握手在连接任务中执行，失败仅关闭该连接，v1/v2 协议与会话流程不变。
 - 快照：`tree_snapshot()` / `blackboard_snapshot()` 返回由初始快照 + 后续事件维护的只读视图。
 - 关闭：`MonitorServer::run_with_shutdown(shutdown_future)` 在 `shutdown` future 完成时返回 `Ok(())`
   并释放监听套接字、不再接受新连接，同时中止并回收所有活动连接任务（`run()` 等价于永不完成的 shutdown）。
@@ -109,7 +112,6 @@ tokio::spawn(server.run());
 ## 6. 已知限制（v1）
 
 - 仅只读；无交互控制、无录制回放、无断点/hook。
-- 无 TLS（`ws://`）。
 - 未注册 `MonitorValueCodec` 的自定义类型黑板值仅上报类型名，不带值。
 - 直接通过 `blackboard_mut()` 修改黑板不会产生事件；请使用端口/节点或 `Tree` 的黑板变更方法。
 - 服务端不持久化事件历史；订阅者重连后需重新 `get_tree` / `get_blackboard` 获取快照。
@@ -229,7 +231,7 @@ while monitor.before_tick(&mut tree) {
 - 录制缓冲默认在内存中无上限（长时间录制需注意内存）；可通过 `Monitor::set_recording_limit(Some(n))` 设置事件上限
   （达到上限后后续事件不再追加，直到下一次 `start_recording` 清空；`None` 恢复不限制，对已录制事件不截断）。
   离线回放与状态重建见 7.9 节。
-- v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
+- 与 v1 相同的安全模型（非 loopback 强制非空 token）；TLS 配置对 v1/v2 同时生效（同一监听端口 `wss://`）。
 
 ### 7.8 v2 测试覆盖（49 个新增测试）
 
@@ -254,6 +256,7 @@ while monitor.before_tick(&mut tree) {
 - `tests/recording_limit.rs`（2）：`set_recording_limit` 上限截断与 `start_recording` 清空/`None` 取消上限、跨多个 tick 达上限后停止追加。
 - `tests/event_capacity.rs`（2）：自定义广播缓冲容量触发 `Lagged` 计数、容量 0 被钳制为 1。
 - `tests/observer_propagation_untracked.rs`（1）：创建过 `Monitor::observer()` 但未挂载到树时，在线编辑仍通知其他树观察者并同步监控镜像。
+- `tests/tls_server.rs`（3）：自签名证书 `with_tls_pem` 的 `wss://` 握手与 v1 welcome、非法 PEM 返回 `MonitorError::Tls`、`with_tls_files` 从文件加载及缺失文件报错。
 
 ### 7.9 录制回放（离线状态重建）
 
