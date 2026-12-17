@@ -114,7 +114,7 @@ let mut tree = TreeBuilder::new()
 monitor.set_tree_snapshot(tree.tree_snapshot());
 monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
 
-// 交互式宿主循环（v2）；不使用交互能力时直接 tree.tick_once() 即可
+// 交互式宿主循环（单一协议，当前 protocol_version = 1）；不使用交互能力时直接 tree.tick_once() 即可
 while monitor.before_tick(&mut tree) {
     tree.tick_once()?;
 }
@@ -147,6 +147,22 @@ let mut tree = TreeBuilder::new()
     .build(node(script))?;
 tree.tick_once()?;
 ```
+
+## 使用文档与示例
+
+- [使用指南](docs/usage.md)：安装与 crate 选择、自定义节点、运行时能力、内置节点、XML/配置/子树、脚本、监控、日志与常见问题
+- 可运行示例（全部通过 `cargo check --workspace --examples` 编译检查）：
+
+| 示例 | 运行命令 | 内容 |
+|---|---|---|
+| `playact2::quick_start` | `cargo run -p playact2 --example quick_start` | 派生自定义节点、黑板输入输出、`seq()` |
+| `playact2::simple_nodes` | `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针 |
+| `playact2::runtime_features` | `cargo run -p playact2 --example runtime_features` | 注入时钟、观察者、运行期 Guard/Hook、快照/备份恢复、可中断 sleep |
+| `playact2_xml::load_tree` | `cargo run -p playact2-xml --example load_tree` | XML 多树文档、`<SubTree>`、默认命名空间写出 |
+| `playact2_config::load_config` | `cargo run -p playact2-config --example load_config` | JSON 多树文档、Factory 实例化、YAML 写出 |
+| `playact2_script::script_nodes` | `cargo run -p playact2-script --example script_nodes` | `Script`/`ScriptCondition`、枚举表 |
+| `playact2_monitor::monitor_server` | `cargo run -p playact2-monitor --example monitor_server` | 监控观察者、录制、WebSocket 服务与优雅关闭 |
+| `playact2_logger::jsonl_and_stats` | `cargo run -p playact2-logger --example jsonl_and_stats` | JSON Lines 日志、统计观察者、`LogReplay` |
 
 ## 设计文档
 
