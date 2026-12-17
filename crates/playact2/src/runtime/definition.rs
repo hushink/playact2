@@ -1,8 +1,8 @@
 //! `TreeDefinition` → `NodeBuilder` / `Tree` 的实例化桥接（由 `Factory` 按 manifest 驱动）。
 
 use crate::api::{
-    Error, Factory, LoaderError, NodeDef, NodeDefKind, PostconditionKind, PreconditionKind,
-    TreeDefinition,
+    Error, Factory, LoaderError, NodeDef, NodeDefKind, PortValueDef, PostconditionKind,
+    PreconditionKind, TreeDefinition,
 };
 use crate::runtime::builder::{NodeBuilder, TreeBuilder};
 use crate::runtime::tree::Tree;
@@ -10,10 +10,19 @@ use crate::runtime::tree::Tree;
 impl Factory {
     /// 递归把格式无关的节点定义实例化为 `NodeBuilder`。
     ///
-    /// 端口列表中以下划线开头的保留条件属性（`_failureIf`、`_onSuccess` 等）会被剥离并按
-    /// 规范顺序编译为 Guard/Hook（需要先通过 [`Factory::set_condition_compiler`] 注入编译器）。
-    /// `SubTreeRef` 需要子树仓库支持，当前返回 `Error::Loader`。
+    /// - 端口列表中以下划线开头的保留条件属性（`_failureIf`、`_onSuccess` 等）会被剥离并按
+    ///   规范顺序编译为 Guard/Hook（需要先通过 [`Factory::set_condition_compiler`] 注入编译器）。
+    /// - `SubTreeRef` 按 `tree_id` 在已注册的子树定义（[`Factory::register_tree_definition`]）中查找，
+    ///   展开为 `SubTree` 包装节点 + 子树根；检测递归引用，拒绝带端口重映射的运行时引用。
     pub fn build_definition(&self, def: &NodeDef) -> Result<NodeBuilder, Error> {
+        self.build_definition_inner(def, &mut Vec::new())
+    }
+
+    fn build_definition_inner(
+        &self,
+        def: &NodeDef,
+        stack: &mut Vec<String>,
+    ) -> Result<NodeBuilder, Error> {
         match &def.kind {
             NodeDefKind::Node { registration_name } => {
                 let mut regular_ports = Vec::with_capacity(def.ports.len());
@@ -63,15 +72,50 @@ impl Factory {
                 }
 
                 for child in &def.children {
-                    builder = builder.child(self.build_definition(child)?);
+                    builder = builder.child(self.build_definition_inner(child, stack)?);
                 }
                 Ok(builder)
             }
-            NodeDefKind::SubTreeRef { tree_id } => Err(LoaderError::new(format!(
-                "subtree reference '{tree_id}' is not supported yet; \
-                 define subtrees as Rust template functions or inline the nodes"
-            ))
-            .into()),
+            NodeDefKind::SubTreeRef { tree_id } => {
+                if stack.iter().any(|id| id == tree_id) {
+                    let mut chain = stack.clone();
+                    chain.push(tree_id.clone());
+                    return Err(LoaderError::new(format!(
+                        "recursive subtree reference detected: {}",
+                        chain.join(" -> ")
+                    ))
+                    .into());
+                }
+                if !def.ports.is_empty() {
+                    return Err(LoaderError::new(format!(
+                        "SubTreeRef '{tree_id}' with port remapping is not supported at instantiation; \
+                         expand/remap it in the loader"
+                    ))
+                    .into());
+                }
+                let Some(subtree) = self.tree_definitions.get(tree_id) else {
+                    return Err(LoaderError::new(format!(
+                        "unknown subtree '{tree_id}'; register it with \
+                         Factory::register_tree_definition"
+                    ))
+                    .into());
+                };
+
+                stack.push(tree_id.clone());
+                let child_builder = self.build_definition_inner(&subtree.root, stack);
+                stack.pop();
+                let child_builder = child_builder?;
+
+                let wrapper_name = def.instance_name.clone().unwrap_or_else(|| tree_id.clone());
+                let wrapper_node = self.build_with_ports(
+                    "SubTree",
+                    &[PortValueDef {
+                        port: "ID".to_string(),
+                        value: tree_id.clone(),
+                    }],
+                )?;
+                Ok(NodeBuilder::from_boxed(wrapper_node, wrapper_name).child(child_builder))
+            }
         }
     }
 

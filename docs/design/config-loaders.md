@@ -100,8 +100,7 @@ write_tree_file(&def, "tree.ron")?;
   - `subtree` 节点带 `children`：`subtree '<id>' must not have children`。
 - `ports` 的键与值都必须是字符串（自定义反序列化拒绝数字/布尔等非字符串值）。
 - 写出时 `NodeDefKind::SubTreeRef` 若带子节点返回 `LoaderError`；其余字段按配置模型完整写出，四种格式往返相等（含端口顺序与空字段省略）。
-- 代码生成的顶层 `TreeDefinition` 若含未展开的 `SubTreeRef`，`Factory::build_definition` 仍按核心行为返回 `LoaderError`（子树仓库尚未实现）；
-  配置文件同样可用于保存/传递这类 IR。
+- 配置中的 `subtree` 引用的 `TreeDefinition` 可通过 `Factory::register_tree_definition` 注册后在实例化时解析（展开为 `SubTree` 包装节点 + 子树根，详见 [SubTreeRef 运行时解析](subtree-runtime.md)）；运行时引用不支持端口重映射（重映射请使用 XML 加载期展开）。
 
 ## 与上游差异
 

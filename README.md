@@ -20,6 +20,7 @@
 - **BT.CPP v4 兼容 XML**：`XmlLoader` 读取（`BTCPP_format="4"`、`<include>`、`<SubTree>` 端口重映射展开、`<TreeNodesModel>` 忽略）与 `XmlWriter` 写出（子树边界提取/去重/改名、转义）。
 - **前后置条件脚本**：XML 保留属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）通过可插拔 `ConditionCompiler` 编译为 `Guard`/`Hook`（`ScriptConditionCompiler` 位于 `playact2-script`）；核心新增 `GuardOutcome::Success` 与 `GuardScope`；XML 需 `XmlLoader::with_script_conditions()` 显式启用。
 - **多格式配置**：`playact2-config` 提供 JSON / YAML / TOML / RON 的 `ConfigLoader`（实现 `TreeLoader`）与 `ConfigWriter`，支持端口顺序保留、`subtree` 引用节点与按扩展名自动推断文件格式。
+- **子树运行时解析**：`Factory::register_tree_definition` + `NodeDefKind::SubTreeRef` 在实例化时展开为 `SubTree` 包装节点（含递归检测与包装名规则）。
 - **自有监控协议**（不兼容 Groot2）：
   - v1：只读观测——WebSocket + JSON + `schemars` JSON Schema；树/黑板快照、状态事件流；默认 loopback、非 loopback 强制 token。
   - v2：交互控制——暂停/恢复/单步、事件断点、在线黑板编辑（原始类型/`String`）、事件录制（`get_recording`）。
@@ -165,6 +166,7 @@ tree.tick_once()?;
 - [前后置条件（脚本属性 + Guard/Hook 编译）](docs/design/conditions.md)
 - [Async 适配器（AsyncNodeAdapter）](docs/design/async-adapter.md)
 - [配置格式加载器与写出器（JSON/YAML/TOML/RON）](docs/design/config-loaders.md)
+- [SubTreeRef 运行时解析](docs/design/subtree-runtime.md)
 
 ## 与上游的主要差异（有意改进）
 
@@ -179,7 +181,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **352 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML 与 JSON/YAML/TOML/RON 加载写出、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script/ScriptCondition/Precondition 节点。
+当前共 **356 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML 与 JSON/YAML/TOML/RON 加载写出、SubTreeRef 运行时解析、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script/ScriptCondition/Precondition 节点。
 
 ## 许可与归属
 

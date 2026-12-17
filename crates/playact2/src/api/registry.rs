@@ -5,9 +5,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::api::config::FromPortValues;
-use crate::api::error::{Error, RegistryError};
+use crate::api::error::{Error, LoaderError, RegistryError};
 use crate::api::guard::ConditionCompiler;
-use crate::api::loader::PortValueDef;
+use crate::api::loader::{PortValueDef, TreeDefinition};
 use crate::api::manifest::{NodeManifest, NodeManifestInfo};
 use crate::api::node::Node;
 
@@ -59,6 +59,7 @@ impl fmt::Debug for NodeRegistration {
 pub struct Factory {
     entries: HashMap<String, NodeRegistration>,
     pub(crate) condition_compiler: Option<Arc<dyn ConditionCompiler>>,
+    pub(crate) tree_definitions: HashMap<String, TreeDefinition>,
 }
 
 impl fmt::Debug for Factory {
@@ -66,6 +67,10 @@ impl fmt::Debug for Factory {
         f.debug_struct("Factory")
             .field("entries", &self.entries.keys().collect::<Vec<_>>())
             .field("has_condition_compiler", &self.condition_compiler.is_some())
+            .field(
+                "tree_definitions",
+                &self.tree_definitions.keys().collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -78,6 +83,23 @@ impl Factory {
     /// 设置前置/后置条件脚本编译器（用于实例化带 `_failureIf` 等保留属性的 NodeDef）。
     pub fn set_condition_compiler(&mut self, compiler: Arc<dyn ConditionCompiler>) {
         self.condition_compiler = Some(compiler);
+    }
+
+    /// 注册子树定义；`NodeDefKind::SubTreeRef { tree_id }` 在实例化时按 `def.id` 查找。
+    pub fn register_tree_definition(&mut self, def: TreeDefinition) -> Result<(), LoaderError> {
+        if self.tree_definitions.contains_key(&def.id) {
+            return Err(LoaderError::new(format!(
+                "tree definition '{}' is already registered",
+                def.id
+            )));
+        }
+        self.tree_definitions.insert(def.id.clone(), def);
+        Ok(())
+    }
+
+    /// 查询已注册的子树定义。
+    pub fn tree_definition(&self, id: &str) -> Option<&TreeDefinition> {
+        self.tree_definitions.get(id)
     }
 
     /// 注册 `T`：名称与端口元数据来自 `T::MANIFEST`，实例由 `T::default()` 创建。

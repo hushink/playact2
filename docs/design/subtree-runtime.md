@@ -1,0 +1,65 @@
+# SubTreeRef 运行时解析
+
+补齐 `NodeDefKind::SubTreeRef { tree_id }` 在 `Factory::build_definition` / `Factory::instantiate_tree` 中的运行时解析：
+通过工厂注册的子树定义把引用展开为 `SubTree` 包装节点 + 子树根，使配置格式（JSON/YAML/TOML/RON）与手工构造的
+格式化 IR 可以直接表达子树复用（XML 加载器仍在加载期展开子树，不受影响）。
+
+## Factory API
+
+```rust
+use playact2::{Factory, NodeDef, TreeDefinition};
+
+let mut factory = Factory::new();
+factory.register_builtins()?;
+factory.register_tree_definition(TreeDefinition::new(
+    "Sub",
+    NodeDef::new("Sequence").with_child(NodeDef::new("AlwaysSuccess")),
+))?;
+
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Sequence").with_child(
+        NodeDef::subtree_ref("Sub").with_instance_name("call"),
+    ),
+);
+let tree = factory.instantiate_tree(&def)?;
+```
+
+- `Factory::register_tree_definition(TreeDefinition) -> Result<(), LoaderError>`：按 `def.id` 注册子树定义；重复 ID 返回错误。
+- `Factory::tree_definition(&self, id: &str) -> Option<&TreeDefinition>`：查询已注册定义。
+- `build_definition(&NodeDef)` / `instantiate_tree(&TreeDefinition)` 解析 `SubTreeRef`。
+
+## 展开规则
+
+`NodeDef::subtree_ref("Sub").with_instance_name("call")` 展开为与 XML 加载器一致的节点结构：
+
+```text
+SubTree(name="call", ports={ID="Sub"})
+└── <Sub 定义的根节点及其子树>
+```
+
+- 包装节点使用已注册的 `SubTree` 节点（`Factory::register_builtins` 提供；若未注册 `SubTree` 则返回未知节点错误）。
+- 包装节点实例名取 `SubTreeRef.instance_name`，缺省为 `tree_id`（与 XML 展开规则一致）。
+- 包装节点的子节点为子树定义根节点的递归构建结果；子树内部的 `SubTreeRef`、条件属性、节点端口等全部正常处理。
+- 子树定义可在同一棵树中被多次引用（每次引用独立构建包装节点与子树实例）。
+
+## 错误
+
+| 情况 | `LoaderError` 信息 |
+|---|---|
+| 未注册的 `tree_id` | `unknown subtree '<id>'; register it with Factory::register_tree_definition` |
+| 递归引用（含自引用） | `recursive subtree reference detected: A -> B -> A` |
+| `SubTreeRef` 携带端口（运行时重映射） | `SubTreeRef '<id>' with port remapping is not supported at instantiation; expand/remap it in the loader` |
+| 重复注册同一 ID | `tree definition '<id>' is already registered` |
+
+## 与上游/XML 加载器的关系
+
+- XML 加载器在加载期展开 `<SubTree>` 与端口重映射（`{port}` 替换），因此 XML 加载得到的 `TreeDefinition` 不包含 `SubTreeRef`；
+  运行时解析主要服务于配置格式与手动构建的 IR（不进行端口重映射）。
+- 上游 `SubTreeNode` 通过独立子树 Blackboard 实现作用域；本项目沿用已批准的共享黑板模型，运行时引用与 XML 展开完全一致。
+- 缺少 `SubTree` 节点注册（未调用 `register_builtins` 且未手动注册）会在构建时返回未知节点错误。
+
+## 测试
+
+`crates/playact2/tests/subtree_runtime.rs`（4 个）：注册子树解析为 `SubTree` 包装节点及路径/节点数、嵌套与重复引用执行、
+未知子树/重复注册/端口重映射/循环引用（含自引用）错误、根节点为 `SubTreeRef` 与 `build_definition` 直接构建。
