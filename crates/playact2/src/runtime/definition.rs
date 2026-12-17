@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use crate::api::{
-    Error, Factory, LoaderError, NodeDef, NodeDefKind, PortValueDef, PostconditionKind,
-    PreconditionKind, TreeDefinition, is_condition_attribute,
+    Error, Factory, LoaderError, NodeDef, NodeDefKind, NodeModelKind, PortValueDef,
+    PostconditionKind, PreconditionKind, TreeDefinition, is_condition_attribute,
 };
 use crate::runtime::builder::{NodeBuilder, TreeBuilder};
 use crate::runtime::tree::Tree;
@@ -108,12 +108,38 @@ impl Factory {
                     .into());
                 };
 
-                let inner_remap: HashMap<String, String> = def
+                let mut inner_remap: HashMap<String, String> = def
                     .ports
                     .iter()
                     .filter(|port| !is_condition_attribute(&port.port))
                     .map(|port| (port.port.clone(), substitute_port(&port.value, remap)))
                     .collect();
+                if (self.runtime_subtree_remapping || self.strict_subtree_ports)
+                    && let Some(model) = subtree
+                        .models
+                        .iter()
+                        .find(|model| model.kind == NodeModelKind::SubTree && model.id == *tree_id)
+                {
+                    for model_port in &model.ports {
+                        if inner_remap.contains_key(&model_port.name) {
+                            continue;
+                        }
+                        if let Some(default) = &model_port.default_value {
+                            if self.runtime_subtree_remapping {
+                                inner_remap.insert(
+                                    model_port.name.clone(),
+                                    substitute_port(default, remap),
+                                );
+                            }
+                        } else if self.strict_subtree_ports {
+                            return Err(LoaderError::new(format!(
+                                "subtree '{tree_id}' is missing mandatory port '{}' declared in <TreeNodesModel>",
+                                model_port.name
+                            ))
+                            .into());
+                        }
+                    }
+                }
                 stack.push(tree_id.clone());
                 let child_builder = self.build_definition_inner(&subtree.root, stack, &inner_remap);
                 stack.pop();

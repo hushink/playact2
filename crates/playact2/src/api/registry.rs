@@ -64,6 +64,7 @@ pub struct Factory {
     pub(crate) condition_compiler: Option<Arc<dyn ConditionCompiler>>,
     pub(crate) tree_definitions: HashMap<String, TreeDefinition>,
     pub(crate) runtime_subtree_remapping: bool,
+    pub(crate) strict_subtree_ports: bool,
 }
 
 impl fmt::Debug for Factory {
@@ -76,6 +77,7 @@ impl fmt::Debug for Factory {
                 &self.tree_definitions.keys().collect::<Vec<_>>(),
             )
             .field("runtime_subtree_remapping", &self.runtime_subtree_remapping)
+            .field("strict_subtree_ports", &self.strict_subtree_ports)
             .finish()
     }
 }
@@ -113,6 +115,14 @@ impl Factory {
     /// 指针，其它为字面量）；嵌套子树的重映射会逐层复合。脚本条件属性不参与重映射。
     pub fn set_runtime_subtree_remapping(&mut self, enabled: bool) {
         self.runtime_subtree_remapping = enabled;
+    }
+
+    /// 启用/禁用运行期 `SubTree` 模型必填端口校验（默认 false）。
+    ///
+    /// 启用后，引用的子树定义若在其 `TreeNodesModel` 中为 `SubTree` 声明了没有 `default` 且未显式重映射的端口，
+    /// 实例化返回 `LoaderError`；有 `default` 的端口在启用运行期重映射时按默认值参与重映射。
+    pub fn set_strict_subtree_ports(&mut self, enabled: bool) {
+        self.strict_subtree_ports = enabled;
     }
 
     /// 注册 `T`：名称与端口元数据来自 `T::MANIFEST`，实例由 `T::default()` 创建。

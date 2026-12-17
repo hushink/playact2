@@ -171,3 +171,88 @@ fn runtime_subtree_remapping_keeps_condition_attributes_on_wrapper() {
         "wrapper name/path preserved"
     );
 }
+
+fn modeled_sub() -> TreeDefinition {
+    leaf_def().with_model(
+        NodeModel::new(NodeModelKind::SubTree, "Sub")
+            .with_port(PortModel::new(PortModelDirection::Input, "in").with_default("5"))
+            .with_port(
+                PortModel::new(PortModelDirection::Output, "out").with_default("{model_out}"),
+            ),
+    )
+}
+
+#[test]
+fn runtime_subtree_model_defaults_apply_and_explicit_remap_wins() {
+    let mut factory = base_factory();
+    factory.set_runtime_subtree_remapping(true);
+    factory.register_tree_definition(modeled_sub()).unwrap();
+    let main = TreeDefinition::new(
+        "Main",
+        NodeDef::new("Sequence")
+            .with_child(NodeDef::subtree_ref("Sub").with_instance_name("defaults"))
+            .with_child(
+                NodeDef::subtree_ref("Sub")
+                    .with_instance_name("explicit")
+                    .with_port("in", "9")
+                    .with_port("out", "{explicit_out}"),
+            ),
+    );
+    let mut tree = factory.instantiate_tree(&main).unwrap();
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+    assert_eq!(
+        tree.blackboard()
+            .get(&Key::<u32>::new("model_out"))
+            .unwrap(),
+        Some(6)
+    );
+    assert_eq!(
+        tree.blackboard()
+            .get(&Key::<u32>::new("explicit_out"))
+            .unwrap(),
+        Some(10)
+    );
+}
+
+#[test]
+fn runtime_strict_model_ports_require_remap_or_default() {
+    let mut factory = base_factory();
+    factory.set_runtime_subtree_remapping(true);
+    let strict_sub = leaf_def().with_model(
+        NodeModel::new(NodeModelKind::SubTree, "Sub")
+            .with_port(PortModel::new(PortModelDirection::Input, "in"))
+            .with_port(PortModel::new(PortModelDirection::Output, "out")),
+    );
+    factory.register_tree_definition(strict_sub).unwrap();
+    let missing = TreeDefinition::new("Main", NodeDef::subtree_ref("Sub"));
+    let tree = factory.instantiate_tree(&missing).unwrap();
+    assert_eq!(
+        tree.node_count(),
+        2,
+        "lenient mode builds without mandatory ports"
+    );
+
+    factory.set_strict_subtree_ports(true);
+    let err = match factory.instantiate_tree(&missing) {
+        Ok(_) => panic!("expected strict mandatory port error"),
+        Err(err) => err.to_string(),
+    };
+    assert!(err.contains("mandatory"), "{err}");
+    assert!(err.contains("in"), "{err}");
+    assert!(err.contains("Sub"), "{err}");
+
+    let explicit = TreeDefinition::new(
+        "Main",
+        NodeDef::subtree_ref("Sub")
+            .with_port("in", "4")
+            .with_port("out", "{strict_out}"),
+    );
+    let mut tree = factory.instantiate_tree(&explicit).unwrap();
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+    assert_eq!(
+        tree.blackboard()
+            .get(&Key::<u32>::new("strict_out"))
+            .unwrap(),
+        Some(5)
+    );
+}
