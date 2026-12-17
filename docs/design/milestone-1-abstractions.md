@@ -33,6 +33,7 @@
   - `Node(NodeError)`：节点执行错误。
   - `Loader(LoaderError)`：外部格式加载错误（消息型）。
 - `NodeError` 可包裹任意 `std::error::Error + Send + Sync + 'static`（`new(msg)` / `with_source(e)`），并可附带出错节点的完整路径（`.at(path)`，`node() -> Option<&str>`）。
+  实现 `From<BlackboardError>` 与 `From<PortError>` 以便节点/闭包内直接 `?` 传播黑板与端口错误。
 - 所有错误手写 `Display` / `std::error::Error`（含 `source()` 链），核心不引入 `anyhow` / `thiserror`。
 
 ### 2.3 黑板：`Key<T>` / `ValueView` / `Blackboard`
@@ -245,5 +246,6 @@
 - `cargo test`（含 doc-test）全绿。
 - 契约测试覆盖：状态机与 halt 传播、端口语义、黑板类型校验、注册表/manifest、Observer 事件、guard/hook、Executor/Clock 注入、加载 IR/转换。
 - `crates/playact2/tests/simple_nodes.rs`（4 个）：闭包注册 Action/Condition/Decorator 的 manifest 类型与执行、装饰器接收子节点状态、子节点数校验与闭包错误传播。
+- `crates/playact2/tests/node_error_conversions.rs`（3 个）：`BlackboardError`/`PortError` 转换为 `NodeError`（含 source 链）及闭包内 `?` 直接传播黑板错误。
 - compile-fail 用例验证第 3 节类型安全不变量。
 - 后续里程碑：过程宏、真实 Tree 运行时（实现本契约）、核心节点集、加载器实现、自有监控协议。

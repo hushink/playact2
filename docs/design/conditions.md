@@ -89,7 +89,7 @@ let def = XmlLoader::new().with_script_conditions().load(xml)?;
 - 条件属性以保留端口名存于 `NodeDef.ports`，未新增 `NodeDef` 字段（避免破坏现有 IR 构造代码）。
 - XML 加载默认仍拒绝条件属性，需显式 `with_script_conditions()` 启用（保持向后兼容）。
 - 上游 `ThreadedAction` 会绕过前后置条件；本引擎对所有节点统一执行 guard/hook（异步执行器节点同样受控）。
-- 未支持 `_description` 等其他保留属性；`<SubTree>` 上的条件脚本不进行子树端口名重映射（在共享黑板上按原脚本求值）。
+- `_description`/`_fullpath`/`_uid` 元数据属性由 XML 加载器接受并忽略（不进入条件/端口）；其他未知 `_` 属性仍报错；`<SubTree>` 上的条件脚本不进行子树端口名重映射（在共享黑板上按原脚本求值）。
 - 上游守卫短路 `Success`/`Failure` 也执行后置脚本；本实现保持一致；`_skipIf`/`_onlyIf` 的 `Skipped` 不执行后置脚本。
 
 ## 测试

@@ -291,3 +291,15 @@ impl From<Error> for NodeError {
         NodeError::with_source(err)
     }
 }
+
+impl From<BlackboardError> for NodeError {
+    fn from(err: BlackboardError) -> Self {
+        NodeError::with_source(err)
+    }
+}
+
+impl From<PortError> for NodeError {
+    fn from(err: PortError) -> Self {
+        NodeError::with_source(err)
+    }
+}
