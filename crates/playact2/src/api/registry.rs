@@ -1,0 +1,226 @@
+//! 节点注册表：静态 manifest + 构建函数（默认构造与端口感知构造）。
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+
+use crate::api::config::FromPortValues;
+use crate::api::error::{Error, RegistryError};
+use crate::api::loader::PortValueDef;
+use crate::api::manifest::{NodeManifest, NodeManifestInfo};
+use crate::api::node::Node;
+
+type BuildFn = Arc<dyn Fn() -> Result<Box<dyn Node>, Error> + Send + Sync>;
+type PortsBuildFn = Arc<dyn Fn(&[PortValueDef]) -> Result<Box<dyn Node>, Error> + Send + Sync>;
+
+/// 注册选项。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RegisterOptions {
+    /// 是否允许覆盖同名注册（默认 false：重名报错）。
+    pub allow_replace: bool,
+}
+
+/// 已注册节点条目。
+#[derive(Clone)]
+pub struct NodeRegistration {
+    manifest: NodeManifestInfo,
+    build: BuildFn,
+    ports_build: PortsBuildFn,
+}
+
+impl NodeRegistration {
+    /// 静态清单数据。
+    pub fn manifest(&self) -> NodeManifestInfo {
+        self.manifest
+    }
+
+    /// 调用默认构建函数创建节点（等价于空的端口列表）。
+    pub fn build(&self) -> Result<Box<dyn Node>, Error> {
+        (self.build)()
+    }
+
+    /// 以原始端口值构造节点。
+    pub fn build_with_ports(&self, ports: &[PortValueDef]) -> Result<Box<dyn Node>, Error> {
+        (self.ports_build)(ports)
+    }
+}
+
+impl fmt::Debug for NodeRegistration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NodeRegistration")
+            .field("manifest", &self.manifest)
+            .finish()
+    }
+}
+
+/// 节点注册表。
+#[derive(Debug, Default)]
+pub struct Factory {
+    entries: HashMap<String, NodeRegistration>,
+}
+
+impl Factory {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 注册 `T`：名称与端口元数据来自 `T::MANIFEST`，实例由 `T::default()` 创建。
+    pub fn register<T>(&mut self) -> Result<(), RegistryError>
+    where
+        T: Node + NodeManifest + Default,
+    {
+        self.register_with::<T>(RegisterOptions::default())
+    }
+
+    /// 带选项注册 `T`（可显式覆盖同名条目）。
+    pub fn register_with<T>(&mut self, options: RegisterOptions) -> Result<(), RegistryError>
+    where
+        T: Node + NodeManifest + Default,
+    {
+        self.register_builder_with(
+            T::MANIFEST,
+            || Ok(Box::new(T::default()) as Box<dyn Node>),
+            options,
+        )
+    }
+
+    /// 以自定义构建函数注册；名称取自 `manifest.name`。
+    pub fn register_builder<F>(
+        &mut self,
+        manifest: NodeManifestInfo,
+        build: F,
+    ) -> Result<(), RegistryError>
+    where
+        F: Fn() -> Result<Box<dyn Node>, Error> + Send + Sync + 'static,
+    {
+        self.register_builder_with(manifest, build, RegisterOptions::default())
+    }
+
+    /// 以自定义构建函数注册，并指定选项。
+    pub fn register_builder_with<F>(
+        &mut self,
+        manifest: NodeManifestInfo,
+        build: F,
+        options: RegisterOptions,
+    ) -> Result<(), RegistryError>
+    where
+        F: Fn() -> Result<Box<dyn Node>, Error> + Send + Sync + 'static,
+    {
+        let build: BuildFn = Arc::new(build);
+        let ports_build: PortsBuildFn = {
+            let build = Arc::clone(&build);
+            Arc::new(move |_ports| build())
+        };
+        self.insert(manifest, build, ports_build, options)
+    }
+
+    /// 注册可由原始端口值构造的节点类型（通常配合 `#[derive(BTNode)]` 使用）。
+    pub fn register_ports<T>(&mut self) -> Result<(), RegistryError>
+    where
+        T: Node + NodeManifest + FromPortValues + 'static,
+    {
+        self.register_ports_with::<T>(RegisterOptions::default())
+    }
+
+    /// 带选项注册可由原始端口值构造的节点类型。
+    pub fn register_ports_with<T>(&mut self, options: RegisterOptions) -> Result<(), RegistryError>
+    where
+        T: Node + NodeManifest + FromPortValues + 'static,
+    {
+        self.register_ports_builder_with(
+            T::MANIFEST,
+            |ports| Ok(Box::new(T::from_port_values(ports)?) as Box<dyn Node>),
+            options,
+        )
+    }
+
+    /// 以端口感知构建函数注册；名称取自 `manifest.name`。
+    pub fn register_ports_builder<F>(
+        &mut self,
+        manifest: NodeManifestInfo,
+        build: F,
+    ) -> Result<(), RegistryError>
+    where
+        F: Fn(&[PortValueDef]) -> Result<Box<dyn Node>, Error> + Send + Sync + 'static,
+    {
+        self.register_ports_builder_with(manifest, build, RegisterOptions::default())
+    }
+
+    /// 以端口感知构建函数注册，并指定选项。
+    pub fn register_ports_builder_with<F>(
+        &mut self,
+        manifest: NodeManifestInfo,
+        build: F,
+        options: RegisterOptions,
+    ) -> Result<(), RegistryError>
+    where
+        F: Fn(&[PortValueDef]) -> Result<Box<dyn Node>, Error> + Send + Sync + 'static,
+    {
+        let ports_build: PortsBuildFn = Arc::new(build);
+        let build: BuildFn = {
+            let ports_build = Arc::clone(&ports_build);
+            Arc::new(move || ports_build(&[]))
+        };
+        self.insert(manifest, build, ports_build, options)
+    }
+
+    fn insert(
+        &mut self,
+        manifest: NodeManifestInfo,
+        build: BuildFn,
+        ports_build: PortsBuildFn,
+        options: RegisterOptions,
+    ) -> Result<(), RegistryError> {
+        let name = manifest.name;
+        if !options.allow_replace && self.entries.contains_key(name) {
+            return Err(RegistryError::DuplicateName {
+                name: name.to_string(),
+            });
+        }
+        self.entries.insert(
+            name.to_string(),
+            NodeRegistration {
+                manifest,
+                build,
+                ports_build,
+            },
+        );
+        Ok(())
+    }
+
+    /// 查询节点清单。
+    pub fn manifest(&self, name: &str) -> Option<NodeManifestInfo> {
+        self.entries.get(name).map(|entry| entry.manifest)
+    }
+
+    /// 是否已注册。
+    pub fn contains(&self, name: &str) -> bool {
+        self.entries.contains_key(name)
+    }
+
+    /// 按名称构建节点实例（空端口列表）；未注册返回 `RegistryError::UnknownNode`。
+    pub fn build(&self, name: &str) -> Result<Box<dyn Node>, Error> {
+        match self.entries.get(name) {
+            Some(entry) => entry.build(),
+            None => Err(RegistryError::UnknownNode {
+                name: name.to_string(),
+            }
+            .into()),
+        }
+    }
+
+    /// 按名称与原始端口值构建节点实例；未注册返回 `RegistryError::UnknownNode`。
+    pub fn build_with_ports(
+        &self,
+        name: &str,
+        ports: &[PortValueDef],
+    ) -> Result<Box<dyn Node>, Error> {
+        match self.entries.get(name) {
+            Some(entry) => entry.build_with_ports(ports),
+            None => Err(RegistryError::UnknownNode {
+                name: name.to_string(),
+            }
+            .into()),
+        }
+    }
+}

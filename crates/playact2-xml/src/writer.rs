@@ -1,0 +1,226 @@
+//! `TreeDefinition` → BehaviorTree.CPP v4 兼容 XML 序列化。
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+
+use playact2::{LoaderError, NodeDef, NodeDefKind, PortValueDef, TreeDefinition};
+
+/// 将 `TreeDefinition` 写为 BT.CPP v4 兼容 XML。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct XmlWriter;
+
+impl XmlWriter {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// 生成 XML 文本；展开后的 `SubTree` 边界节点会被提取为独立的 `<BehaviorTree>` 定义。
+    pub fn write(&self, def: &TreeDefinition) -> Result<String, LoaderError> {
+        let mut extractor = Extractor::new(&def.id);
+        let main_root = extractor.transform(&def.root)?;
+
+        let mut out = String::new();
+        out.push_str(&format!(
+            "<root BTCPP_format=\"4\" main_tree_to_execute=\"{}\">\n",
+            escape_attr(&def.id)
+        ));
+        out.push_str(&format!(
+            "  <BehaviorTree ID=\"{}\">\n",
+            escape_attr(&def.id)
+        ));
+        render_node(&main_root, 2, &mut out)?;
+        out.push_str("  </BehaviorTree>\n");
+        for (id, root) in &extractor.trees {
+            out.push_str(&format!("  <BehaviorTree ID=\"{}\">\n", escape_attr(id)));
+            render_node(root, 2, &mut out)?;
+            out.push_str("  </BehaviorTree>\n");
+        }
+        out.push_str("</root>\n");
+        Ok(out)
+    }
+
+    /// 生成 XML 文本并写入文件。
+    pub fn write_file(
+        &self,
+        def: &TreeDefinition,
+        path: impl AsRef<Path>,
+    ) -> Result<(), LoaderError> {
+        let path = path.as_ref();
+        let xml = self.write(def)?;
+        fs::write(path, xml)
+            .map_err(|err| LoaderError::new(format!("failed to write '{}': {err}", path.display())))
+    }
+}
+
+/// 便捷函数：等价于 `XmlWriter::new().write(def)`。
+pub fn write_xml(def: &TreeDefinition) -> Result<String, LoaderError> {
+    XmlWriter::new().write(def)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum WriteNode {
+    Element {
+        tag: String,
+        instance_name: Option<String>,
+        ports: Vec<PortValueDef>,
+        children: Vec<WriteNode>,
+    },
+    SubTreeRef {
+        tree_id: String,
+        instance_name: Option<String>,
+    },
+}
+
+struct Extractor {
+    trees: Vec<(String, WriteNode)>,
+    used_ids: HashSet<String>,
+}
+
+impl Extractor {
+    fn new(main_id: &str) -> Self {
+        let mut used_ids = HashSet::new();
+        used_ids.insert(main_id.to_string());
+        Self {
+            trees: Vec::new(),
+            used_ids,
+        }
+    }
+
+    fn transform(&mut self, node: &NodeDef) -> Result<WriteNode, LoaderError> {
+        match &node.kind {
+            NodeDefKind::Node { registration_name } if registration_name == "SubTree" => {
+                let tree_id = node
+                    .ports
+                    .iter()
+                    .find(|port| port.port == "ID")
+                    .map(|port| port.value.clone())
+                    .ok_or_else(|| {
+                        LoaderError::new("cannot serialize SubTree node: missing ID port")
+                    })?;
+                if node.children.len() != 1 {
+                    return Err(LoaderError::new(format!(
+                        "cannot serialize SubTree node '{tree_id}': must have exactly one child, got {}",
+                        node.children.len()
+                    )));
+                }
+                let child = self.transform(&node.children[0])?;
+                let assigned = self.register_tree(&tree_id, child);
+                Ok(WriteNode::SubTreeRef {
+                    tree_id: assigned,
+                    instance_name: node.instance_name.clone(),
+                })
+            }
+            NodeDefKind::Node { registration_name } => {
+                validate_xml_name(registration_name)?;
+                for port in &node.ports {
+                    validate_xml_name(&port.port)?;
+                }
+                let children = node
+                    .children
+                    .iter()
+                    .map(|child| self.transform(child))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(WriteNode::Element {
+                    tag: registration_name.clone(),
+                    instance_name: node.instance_name.clone(),
+                    ports: node.ports.clone(),
+                    children,
+                })
+            }
+            NodeDefKind::SubTreeRef { tree_id } => Err(LoaderError::new(format!(
+                "cannot serialize unresolved SubTreeRef node '{tree_id}'; expand the TreeDefinition first"
+            ))),
+        }
+    }
+
+    fn register_tree(&mut self, base: &str, node: WriteNode) -> String {
+        if let Some((id, _)) = self
+            .trees
+            .iter()
+            .find(|(id, root)| id == base && root == &node)
+        {
+            return id.clone();
+        }
+        if let Some((id, _)) = self.trees.iter().find(|(_, root)| root == &node) {
+            return id.clone();
+        }
+        let mut candidate = base.to_string();
+        let mut suffix = 1usize;
+        while self.used_ids.contains(&candidate) {
+            candidate = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        self.used_ids.insert(candidate.clone());
+        self.trees.push((candidate.clone(), node));
+        candidate
+    }
+}
+
+fn render_node(node: &WriteNode, indent: usize, out: &mut String) -> Result<(), LoaderError> {
+    let pad = "  ".repeat(indent);
+    match node {
+        WriteNode::SubTreeRef {
+            tree_id,
+            instance_name,
+        } => {
+            out.push_str(&format!("{pad}<SubTree ID=\"{}\"", escape_attr(tree_id)));
+            if let Some(name) = instance_name {
+                out.push_str(&format!(" name=\"{}\"", escape_attr(name)));
+            }
+            out.push_str(" />\n");
+        }
+        WriteNode::Element {
+            tag,
+            instance_name,
+            ports,
+            children,
+        } => {
+            out.push_str(&format!("{pad}<{tag}"));
+            if let Some(name) = instance_name {
+                out.push_str(&format!(" name=\"{}\"", escape_attr(name)));
+            }
+            for port in ports {
+                out.push_str(&format!(" {}=\"{}\"", port.port, escape_attr(&port.value)));
+            }
+            if children.is_empty() {
+                out.push_str(" />\n");
+            } else {
+                out.push_str(">\n");
+                for child in children {
+                    render_node(child, indent + 1, out)?;
+                }
+                out.push_str(&format!("{pad}</{tag}>\n"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_xml_name(name: &str) -> Result<(), LoaderError> {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err(LoaderError::new("invalid XML name: empty"));
+    };
+    let first_ok = first.is_ascii_alphabetic() || first == '_';
+    let rest_ok = chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'));
+    if !first_ok || !rest_ok {
+        return Err(LoaderError::new(format!("invalid XML name '{name}'")));
+    }
+    Ok(())
+}
+
+fn escape_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            other => out.push(other),
+        }
+    }
+    out
+}

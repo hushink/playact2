@@ -1,0 +1,611 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use playact2::*;
+use playact2_monitor::*;
+use serde_json::json;
+use tokio::net::TcpStream;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+
+type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+struct TestServer {
+    addr: SocketAddr,
+    handle: JoinHandle<()>,
+}
+
+impl TestServer {
+    async fn start(monitor: Monitor, token: Option<String>) -> Self {
+        let config =
+            MonitorServerConfig::new(SocketAddr::from(([127, 0, 0, 1], 0)), token).unwrap();
+        let server = MonitorServer::bind(config, monitor).await.unwrap();
+        let addr = server.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = server.run().await;
+        });
+        Self { addr, handle }
+    }
+}
+
+struct Host {
+    ticks: Arc<AtomicUsize>,
+    handle: std::thread::JoinHandle<()>,
+    ready: std::sync::mpsc::Receiver<()>,
+}
+
+fn spawn_host(monitor: Monitor, root: NodeBuilder) -> Host {
+    let (ready_tx, ready) = std::sync::mpsc::channel();
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let ticks_thread = Arc::clone(&ticks);
+    let handle = std::thread::spawn(move || {
+        let mut tree = TreeBuilder::new()
+            .with_observer(Box::new(monitor.observer()))
+            .build(root)
+            .unwrap();
+        monitor.set_tree_snapshot(tree.tree_snapshot());
+        monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
+        let _ = ready_tx.send(());
+        while monitor.before_tick(&mut tree) {
+            let _ = tree.tick_once();
+            ticks_thread.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    Host {
+        ticks,
+        handle,
+        ready,
+    }
+}
+
+struct CountingNode {
+    out: Output<u64>,
+    counter: u64,
+}
+
+impl Node for CountingNode {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        self.counter += 1;
+        self.out.set(ctx, self.counter)?;
+        Ok(Status::Running)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+
+async fn connect(addr: SocketAddr) -> Client {
+    connect_async(format!("ws://{addr}")).await.unwrap().0
+}
+
+async fn send_v2(ws: &mut Client, message: ClientMessageV2) {
+    let envelope = ClientEnvelopeV2 {
+        protocol_version: PROTOCOL_VERSION_V2,
+        message,
+    };
+    let text = serde_json::to_string(&envelope).unwrap();
+    ws.send(Message::text(text)).await.unwrap();
+}
+
+async fn send_raw(ws: &mut Client, text: &str) {
+    ws.send(Message::text(text.to_string())).await.unwrap();
+}
+
+async fn recv_v2(ws: &mut Client) -> ServerEnvelopeV2 {
+    loop {
+        let msg = timeout(Duration::from_secs(3), ws.next())
+            .await
+            .expect("timeout waiting for server message")
+            .expect("connection closed")
+            .expect("websocket error");
+        if let Message::Text(text) = msg {
+            let envelope: ServerEnvelopeV2 =
+                serde_json::from_str(&text.to_string()).expect("valid v2 envelope");
+            assert_eq!(envelope.protocol_version, PROTOCOL_VERSION_V2);
+            return envelope;
+        }
+    }
+}
+
+async fn wait_v2(
+    ws: &mut Client,
+    mut predicate: impl FnMut(&ServerMessageV2) -> bool,
+) -> ServerMessageV2 {
+    loop {
+        let envelope = recv_v2(ws).await;
+        if predicate(&envelope.message) {
+            return envelope.message;
+        }
+    }
+}
+
+async fn get_blackboard(ws: &mut Client) -> MonitorBlackboardSnapshot {
+    send_v2(ws, ClientMessageV2::GetBlackboard).await;
+    match wait_v2(ws, |message| {
+        matches!(message, ServerMessageV2::BlackboardSnapshot { .. })
+    })
+    .await
+    {
+        ServerMessageV2::BlackboardSnapshot { blackboard } => blackboard,
+        _ => unreachable!(),
+    }
+}
+
+fn counter_value(blackboard: &MonitorBlackboardSnapshot) -> Option<u64> {
+    blackboard
+        .entries
+        .iter()
+        .find(|entry| entry.key == "ticks")
+        .and_then(|entry| entry.value.value.as_ref())
+        .and_then(|value| value.as_u64())
+}
+
+async fn wait_ticks(ticks: &AtomicUsize, target: usize) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while ticks.load(Ordering::SeqCst) < target {
+        if Instant::now() >= deadline {
+            panic!(
+                "ticks did not reach {target} (current {})",
+                ticks.load(Ordering::SeqCst)
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+#[tokio::test]
+async fn v2_handshake_snapshots_and_capabilities() {
+    let monitor = Monitor::new();
+    let mut tree = TreeBuilder::new()
+        .with_observer(Box::new(monitor.observer()))
+        .build(always_success())
+        .unwrap();
+    tree.blackboard_mut()
+        .set(&Key::<u32>::new("answer"), 42)
+        .unwrap();
+    monitor.set_tree_snapshot(tree.tree_snapshot());
+    monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
+    let server = TestServer::start(monitor, None).await;
+
+    let mut ws = connect(server.addr).await;
+    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    let welcome = wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Welcome { .. })
+    })
+    .await;
+    match welcome {
+        ServerMessageV2::Welcome { capabilities, .. } => {
+            for capability in [
+                "interactive",
+                "control",
+                "breakpoints",
+                "blackboard_edit",
+                "recording",
+            ] {
+                assert!(
+                    capabilities.contains(&capability.to_string()),
+                    "missing capability {capability}"
+                );
+            }
+        }
+        _ => unreachable!(),
+    }
+
+    let state = wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { .. })
+    })
+    .await;
+    match state {
+        ServerMessageV2::ControlState {
+            paused,
+            pending_steps,
+            recording,
+            breakpoints,
+        } => {
+            assert!(!paused);
+            assert_eq!(pending_steps, 0);
+            assert!(!recording);
+            assert!(breakpoints.is_empty());
+        }
+        _ => unreachable!(),
+    }
+
+    send_v2(&mut ws, ClientMessageV2::GetTree).await;
+    match wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::TreeSnapshot { .. })
+    })
+    .await
+    {
+        ServerMessageV2::TreeSnapshot { tree } => {
+            assert_eq!(tree.nodes.len(), 1);
+            assert_eq!(tree.nodes[0].name, "AlwaysSuccess");
+        }
+        _ => unreachable!(),
+    }
+
+    let blackboard = get_blackboard(&mut ws).await;
+    let answer = blackboard
+        .entries
+        .iter()
+        .find(|entry| entry.key == "answer")
+        .unwrap();
+    assert_eq!(answer.value.value, Some(json!(42)));
+
+    server.handle.abort();
+}
+
+#[tokio::test]
+async fn v2_pause_step_resume_and_online_blackboard_edit() {
+    let monitor = Monitor::new();
+    monitor.pause();
+    let root = node(CountingNode {
+        out: Output::new(Key::new("ticks")),
+        counter: 0,
+    })
+    .named("counter");
+    let host = spawn_host(monitor.clone(), root);
+    host.ready.recv_timeout(Duration::from_secs(3)).unwrap();
+    let server = TestServer::start(monitor.clone(), None).await;
+
+    let mut ws = connect(server.addr).await;
+    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Welcome { .. })
+    })
+    .await;
+    let state = wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { .. })
+    })
+    .await;
+    assert!(matches!(
+        state,
+        ServerMessageV2::ControlState { paused: true, .. }
+    ));
+    assert_eq!(host.ticks.load(Ordering::SeqCst), 0);
+
+    // 单步：恰好一次 tick
+    send_v2(&mut ws, ClientMessageV2::Step).await;
+    wait_ticks(&host.ticks, 1).await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
+    let blackboard = get_blackboard(&mut ws).await;
+    assert_eq!(counter_value(&blackboard), Some(1));
+
+    // 暂停期间在线修改黑板（类型推断为 u64）
+    send_v2(
+        &mut ws,
+        ClientMessageV2::SetBlackboard {
+            request_id: Some("r1".into()),
+            key: "ticks".into(),
+            value: json!(100),
+            value_type: None,
+        },
+    )
+    .await;
+    let result = wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::CommandResult { .. })
+    })
+    .await;
+    match result {
+        ServerMessageV2::CommandResult {
+            request_id,
+            key,
+            ok,
+            error,
+        } => {
+            assert_eq!(request_id.as_deref(), Some("r1"));
+            assert_eq!(key, "ticks");
+            assert!(ok, "edit failed: {error:?}");
+        }
+        _ => unreachable!(),
+    }
+    let blackboard = get_blackboard(&mut ws).await;
+    assert_eq!(counter_value(&blackboard), Some(100));
+    assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
+
+    // 编辑失败：新 key 未指定类型
+    send_v2(
+        &mut ws,
+        ClientMessageV2::SetBlackboard {
+            request_id: Some("r2".into()),
+            key: "missing".into(),
+            value: json!(1),
+            value_type: None,
+        },
+    )
+    .await;
+    let result = wait_v2(&mut ws, |message| {
+        matches!(
+            message,
+            ServerMessageV2::CommandResult {
+                request_id: Some(id),
+                ..
+            } if id == "r2"
+        )
+    })
+    .await;
+    match result {
+        ServerMessageV2::CommandResult { ok, error, .. } => {
+            assert!(!ok);
+            assert!(
+                error
+                    .as_deref()
+                    .is_some_and(|message| message.contains("value_type"))
+            );
+        }
+        _ => unreachable!(),
+    }
+
+    // 恢复运行
+    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { paused: false, .. })
+    })
+    .await;
+    wait_ticks(&host.ticks, 3).await;
+
+    // 再次暂停后 tick 停止
+    send_v2(&mut ws, ClientMessageV2::Pause).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let settled = host.ticks.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(host.ticks.load(Ordering::SeqCst), settled);
+
+    monitor.request_shutdown();
+    host.handle.join().unwrap();
+    server.handle.abort();
+}
+
+#[tokio::test]
+async fn v2_breakpoint_pauses_and_notifies() {
+    let monitor = Monitor::new();
+    monitor.pause();
+    let host = spawn_host(monitor.clone(), always_success());
+    host.ready.recv_timeout(Duration::from_secs(3)).unwrap();
+    let server = TestServer::start(monitor.clone(), None).await;
+
+    let mut ws = connect(server.addr).await;
+    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Welcome { .. })
+    })
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+    })
+    .await;
+
+    send_v2(
+        &mut ws,
+        ClientMessageV2::AddBreakpoint {
+            id: "bp".into(),
+            condition: BreakpointCondition::NodeState {
+                node: 0,
+                state: MonitorNodeState::Success,
+            },
+        },
+    )
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(
+            message,
+            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.len() == 1
+        )
+    })
+    .await;
+
+    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { paused: false, .. })
+    })
+    .await;
+
+    let hit = wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::BreakpointHit { .. })
+    })
+    .await;
+    match hit {
+        ServerMessageV2::BreakpointHit { id, node, message } => {
+            assert_eq!(id, "bp");
+            assert_eq!(node, 0);
+            assert!(message.contains("Success"), "{message}");
+        }
+        _ => unreachable!(),
+    }
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
+
+    // 删除断点后继续运行
+    send_v2(
+        &mut ws,
+        ClientMessageV2::RemoveBreakpoint { id: "bp".into() },
+    )
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(
+            message,
+            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.is_empty()
+        )
+    })
+    .await;
+
+    send_v2(
+        &mut ws,
+        ClientMessageV2::RemoveBreakpoint { id: "nope".into() },
+    )
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Error { code, .. } if code == "unknown_breakpoint")
+    })
+    .await;
+
+    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    wait_ticks(&host.ticks, 2).await;
+
+    monitor.request_shutdown();
+    host.handle.join().unwrap();
+    server.handle.abort();
+}
+
+#[tokio::test]
+async fn v2_recording_commands() {
+    let monitor = Monitor::new();
+    let mut tree = TreeBuilder::new()
+        .with_observer(Box::new(monitor.observer()))
+        .build(always_success())
+        .unwrap();
+    monitor.set_tree_snapshot(tree.tree_snapshot());
+    monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
+    let server = TestServer::start(monitor, None).await;
+
+    let mut ws = connect(server.addr).await;
+    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Welcome { .. })
+    })
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { .. })
+    })
+    .await;
+
+    send_v2(&mut ws, ClientMessageV2::GetRecording).await;
+    match wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Recording { .. })
+    })
+    .await
+    {
+        ServerMessageV2::Recording { events } => assert!(events.is_empty()),
+        _ => unreachable!(),
+    }
+
+    send_v2(&mut ws, ClientMessageV2::StartRecording).await;
+    wait_v2(&mut ws, |message| {
+        matches!(
+            message,
+            ServerMessageV2::ControlState {
+                recording: true,
+                ..
+            }
+        )
+    })
+    .await;
+
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+
+    send_v2(&mut ws, ClientMessageV2::StopRecording).await;
+    wait_v2(&mut ws, |message| {
+        matches!(
+            message,
+            ServerMessageV2::ControlState {
+                recording: false,
+                ..
+            }
+        )
+    })
+    .await;
+
+    send_v2(&mut ws, ClientMessageV2::GetRecording).await;
+    match wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Recording { .. })
+    })
+    .await
+    {
+        ServerMessageV2::Recording { events } => {
+            assert_eq!(events.len(), 3);
+            assert_eq!(events[0], MonitorEvent::TreeTickStarted { sequence: 1 });
+            assert!(events.iter().any(|e| matches!(
+                e,
+                MonitorEvent::NodeStateChanged {
+                    node: 0,
+                    old: MonitorNodeState::Idle,
+                    new: MonitorNodeState::Success,
+                    tick_seq: 1,
+                }
+            )));
+            assert!(events.iter().any(|e| matches!(
+                e,
+                MonitorEvent::TreeTickFinished {
+                    sequence: 1,
+                    root_state: MonitorNodeState::Success,
+                }
+            )));
+        }
+        _ => unreachable!(),
+    }
+
+    server.handle.abort();
+}
+
+#[tokio::test]
+async fn v2_auth_and_error_handling() {
+    let monitor = Monitor::new();
+    let server = TestServer::start(monitor, Some("secret".into())).await;
+
+    let mut ws = connect(server.addr).await;
+    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    match wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Error { .. })
+    })
+    .await
+    {
+        ServerMessageV2::Error { code, .. } => assert_eq!(code, "unauthorized"),
+        _ => unreachable!(),
+    }
+
+    let mut ws = connect(server.addr).await;
+    send_v2(
+        &mut ws,
+        ClientMessageV2::Hello {
+            token: Some("secret".into()),
+        },
+    )
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Welcome { .. })
+    })
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { .. })
+    })
+    .await;
+
+    send_raw(&mut ws, "{not json").await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Error { code, .. } if code == "invalid_message")
+    })
+    .await;
+
+    send_v2(&mut ws, ClientMessageV2::GetTree).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Error { code, .. } if code == "snapshot_unavailable")
+    })
+    .await;
+
+    send_v2(&mut ws, ClientMessageV2::GetBlackboard).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::BlackboardSnapshot { .. })
+    })
+    .await;
+
+    server.handle.abort();
+}

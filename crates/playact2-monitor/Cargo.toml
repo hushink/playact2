@@ -1,0 +1,18 @@
+[package]
+name = "playact2-monitor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Own read-only monitoring protocol for playact2 (WebSocket + JSON)"
+
+[dependencies]
+playact2 = { path = "../playact2" }
+serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true
+schemars.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "time"] }
+tokio-tungstenite.workspace = true
+futures-util.workspace = true

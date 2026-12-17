@@ -1,0 +1,155 @@
+# playact2
+
+借鉴 [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP) v4（参考 4.11.2）行为语义的 **类型安全、接口抽象先行** 的 Rust 行为树引擎库。
+
+> 不照搬 C++ API 与实现：保留经过验证的行为树运行语义（tick/halt 状态机、控制/装饰节点规则、黑板与端口、子树、XML 互操作），
+> API、数据结构、错误处理与内部实现按 Rust 惯用方式重新设计。
+
+## 特性
+
+- **类型安全**：`Key<T>` 类型化黑板键、`Input<T>` / `Output<T>` / `InOut<T>` 强类型端口、`Status`/`NodeState` 区分、`compile_fail` 契约测试（doc-test）。
+- **接口抽象先行**：核心契约集中在 `playact2::api`（`Node`、`NodeContext`、`Observer`、`Guard`/`Hook`、`Clock`、`Executor`、`Blackboard`、`Factory`、`TreeLoader` 等）。
+- **运行时**：arena + `NodeId` 存储；`Tree::tick_once` / `tick_until_complete` / `halt`；可注入 `Clock`、`Executor`、`Observer`；结构化快照。
+- **过程宏**：`#[derive(BTNode)]` 声明端口、生成 `NodeManifest`、`Default` 与 `FromPortValues`。
+- **v1 核心节点（16 个）**：`Sequence`、`Fallback`、`ReactiveSequence`、`ReactiveFallback`、`Parallel`、`IfThenElse`、`WhileDoElse`、`Inverter`、`ForceSuccess`、`ForceFailure`、`RetryUntilSuccessful`、`Repeat`、`SubTree`、`AlwaysSuccess`、`AlwaysFailure`、`Sleep`（附组合器函数 `seq()`、`fallback()`、`repeat(n)` 等）。
+- **BT.CPP v4 兼容 XML**：`XmlLoader` 读取（`BTCPP_format="4"`、`<include>`、`<SubTree>` 端口重映射展开、`<TreeNodesModel>` 忽略）与 `XmlWriter` 写出（子树边界提取/去重/改名、转义）。
+- **自有监控协议**（不兼容 Groot2）：
+  - v1：只读观测——WebSocket + JSON + `schemars` JSON Schema；树/黑板快照、状态事件流；默认 loopback、非 loopback 强制 token。
+  - v2：交互控制——暂停/恢复/单步、事件断点、在线黑板编辑（原始类型/`String`）、事件录制（`get_recording`）。
+- **可选 logger**：`JsonlLogger`（JSON Lines 事件日志）与 `StatisticsObserver`（节点/树统计）。
+- **核心零第三方依赖**；可选能力放在独立 crate。
+
+## Workspace 结构
+
+| crate | 说明 |
+|---|---|
+| `crates/playact2` | 核心库：抽象契约 `api`、真实运行时 `runtime`、内置节点 `builtin`、re-export `BTNode` 宏 |
+| `crates/playact2-macros` | 过程宏：`#[derive(BTNode)]` |
+| `crates/playact2-xml` | BT.CPP v4 兼容 XML 加载器与写出器（依赖 `roxmltree`） |
+| `crates/playact2-monitor` | 自有监控协议 v1（只读）与 v2（交互），WebSocket + JSON（依赖 `tokio`、`tokio-tungstenite`、`serde`、`schemars`） |
+| `crates/playact2-logger` | JSON Lines 事件日志与统计观察者（依赖 `serde`、`serde_json`） |
+
+## 快速开始
+
+```toml
+[dependencies]
+playact2 = { path = "crates/playact2" }
+```
+
+```rust
+use playact2::*;
+
+#[derive(BTNode)]
+#[node(name = "MoveTo", kind = "action")]
+struct MoveTo {
+    #[port(input)]
+    target: Input<u32>,
+    #[port(output)]
+    done: Output<bool>,
+}
+
+impl Node for MoveTo {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let target = self.target.get(ctx)?;
+        self.done.set(ctx, target > 0)?;
+        Ok(Status::Success)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+
+fn main() -> Result<(), Error> {
+    let mut tree = TreeBuilder::new().build(
+        seq()
+            .named("root")
+            .child(node(MoveTo::default()).named("move"))
+            .child(always_success().named("done")),
+    )?;
+    tree.blackboard_mut().set(&Key::<u32>::new("target"), 5)?;
+    assert_eq!(tree.tick_once()?, NodeState::Success);
+    assert_eq!(tree.blackboard().get(&Key::<bool>::new("done"))?, Some(true));
+    Ok(())
+}
+```
+
+### XML 加载 / 写出
+
+```rust
+use playact2::TreeLoader;
+use playact2_xml::{XmlLoader, write_xml};
+
+let mut factory = Factory::new();
+factory.register_builtins()?;
+factory.register_ports::<MoveTo>()?;
+
+let def = XmlLoader::new().load(xml_text)?;     // 或 XmlLoader::with_base_dir(dir).load(..) / load_file(path)
+let mut tree = factory.instantiate_tree(&def)?;
+let xml_out = write_xml(&def)?;
+```
+
+### 监控协议
+
+```rust
+use playact2_monitor::{Monitor, MonitorServer, MonitorServerConfig};
+
+let monitor = Monitor::new();
+let mut tree = TreeBuilder::new()
+    .with_observer(Box::new(monitor.observer()))
+    .build(root)?;
+monitor.set_tree_snapshot(tree.tree_snapshot());
+monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
+
+// 交互式宿主循环（v2）；不使用交互能力时直接 tree.tick_once() 即可
+while monitor.before_tick(&mut tree) {
+    tree.tick_once()?;
+}
+
+let server = MonitorServer::bind(MonitorServerConfig::loopback(1667), monitor.clone()).await?;
+tokio::spawn(server.run());
+```
+
+### 日志与统计
+
+```rust
+use playact2_logger::{JsonlLogger, StatisticsObserver};
+
+let stats = StatisticsObserver::new();
+let handle = stats.handle();
+let tree = TreeBuilder::new()
+    .with_observer(Box::new(JsonlLogger::to_file("run.jsonl")?))
+    .with_observer(Box::new(stats))
+    .build(root)?;
+```
+
+## 设计文档
+
+- [核心抽象层契约](docs/design/milestone-1-abstractions.md)
+- [自有监控协议（v1 只读 + v2 交互）](docs/design/monitoring-protocol.md)
+- [BT.CPP v4 兼容 XML 加载器与写出器](docs/design/xml-loader.md)
+- [可选日志器与统计观察者](docs/design/logger.md)
+
+## 与上游的主要差异（有意改进）
+
+- `Status { Success, Failure, Running, Skipped }` 与引擎态 `NodeState { Idle, Running, Success, Failure, Skipped }` 分离（节点不能返回 `Idle`；控制节点可传播 `Skipped` 并记录为状态，观察者可见）。
+- 前置/后置条件使用 Rust 原生类型安全 `Guard`/`Hook`；v1 不引入字符串脚本引擎，XML 中的 `_failureIf` 等脚本属性加载时报错。
+- 子树在共享黑板模型下于加载期展开重映射；`_autoremap` 视为恒等。
+- 错误统一为 `Error` / `NodeError`（`Result`，不 panic）；核心零第三方依赖。
+
+## 测试
+
+```bash
+cargo test --workspace
+```
+
+当前共 **204 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置节点、XML 加载与写出、监控协议 v1/v2、日志与统计。
+
+## 许可与归属
+
+- 本项目采用 Apache-2.0。
+- 接口与行为语义参考 [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP)（MIT License），详见 [NOTICE](NOTICE)；未复制其 C++ 源码，测试与测试数据为独立编写。

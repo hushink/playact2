@@ -1,0 +1,14 @@
+[package]
+name = "playact2-logger"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Optional JSON Lines event logger and statistics observer for playact2"
+
+[dependencies]
+playact2 = { path = "../playact2" }
+serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true

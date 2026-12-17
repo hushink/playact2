@@ -1,0 +1,572 @@
+//! 观察者接入点：同步 `Observer` 回调 → 镜像状态 + 广播通道；
+//! 并承载交互控制（暂停/单步门控、断点、在线黑板编辑、录制）。
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Condvar, Mutex};
+
+use playact2::{
+    BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Key, Observer, ObserverEvent, Tree,
+    TreeSnapshot, ValueView,
+};
+use tokio::sync::broadcast;
+
+use crate::protocol::{
+    MonitorBlackboardEntry, MonitorBlackboardSnapshot, MonitorEvent, MonitorNodeState,
+    MonitorTreeSnapshot, MonitorValue,
+};
+use crate::protocol_v2::{
+    BreakpointCondition, BreakpointHitInfo, BreakpointInfo, CommandResultInfo, ControlNotification,
+    ControlStateInfo,
+};
+
+const EVENT_BUFFER_CAPACITY: usize = 1024;
+const CONTROL_BUFFER_CAPACITY: usize = 256;
+
+#[derive(Default)]
+struct MonitorState {
+    tree: Option<MonitorTreeSnapshot>,
+    blackboard: BTreeMap<String, ValueView>,
+}
+
+#[derive(Default)]
+struct RecordingState {
+    active: bool,
+    events: Vec<MonitorEvent>,
+}
+
+#[derive(Debug)]
+struct BlackboardEditCommand {
+    request_id: Option<String>,
+    key: String,
+    value: serde_json::Value,
+    value_type: Option<String>,
+}
+
+#[derive(Default)]
+struct ControlState {
+    paused: bool,
+    pending_steps: u32,
+    breakpoints: Vec<BreakpointInfo>,
+    pending_commands: VecDeque<BlackboardEditCommand>,
+    shutdown: bool,
+}
+
+struct MonitorInner {
+    state: Mutex<MonitorState>,
+    events: broadcast::Sender<ObserverEvent>,
+    control: Mutex<ControlState>,
+    condvar: Condvar,
+    control_events: broadcast::Sender<ControlNotification>,
+    recording: Mutex<RecordingState>,
+}
+
+impl MonitorInner {
+    fn handle_event(&self, event: ObserverEvent) {
+        {
+            let mut state = self.state.lock().unwrap();
+            match &event {
+                ObserverEvent::NodeStateChanged(change) => {
+                    if let Some(tree) = &mut state.tree
+                        && let Some(node) =
+                            tree.nodes.iter_mut().find(|n| n.id == change.node.raw())
+                    {
+                        node.state = MonitorNodeState::from(change.new);
+                    }
+                }
+                ObserverEvent::BlackboardChanged(change) => match &change.kind {
+                    BlackboardChangeKind::Written(view) => {
+                        state.blackboard.insert(change.key.clone(), view.clone());
+                    }
+                    BlackboardChangeKind::Removed => {
+                        state.blackboard.remove(&change.key);
+                    }
+                },
+                _ => {}
+            }
+        }
+        {
+            let mut recording = self.recording.lock().unwrap();
+            if recording.active {
+                recording.events.push(MonitorEvent::from(event.clone()));
+            }
+        }
+
+        let hits: Vec<BreakpointHitInfo> = {
+            let mut control = self.control.lock().unwrap();
+            let mut hits = Vec::new();
+            for breakpoint in &control.breakpoints {
+                let matched = match (&breakpoint.condition, &event) {
+                    (
+                        BreakpointCondition::NodeState { node, state },
+                        ObserverEvent::NodeStateChanged(change),
+                    ) if change.node.raw() == *node
+                        && MonitorNodeState::from(change.new) == *state =>
+                    {
+                        Some((
+                            change.node.raw(),
+                            format!("node {node} entered state {state:?}"),
+                        ))
+                    }
+                    (
+                        BreakpointCondition::NodeError { node: None },
+                        ObserverEvent::NodeError(err),
+                    ) => Some((err.node.raw(), format!("node error: {}", err.message))),
+                    (
+                        BreakpointCondition::NodeError { node: Some(target) },
+                        ObserverEvent::NodeError(err),
+                    ) if err.node.raw() == *target => {
+                        Some((err.node.raw(), format!("node error: {}", err.message)))
+                    }
+                    _ => None,
+                };
+                if let Some((node, message)) = matched {
+                    hits.push(BreakpointHitInfo {
+                        id: breakpoint.id.clone(),
+                        node,
+                        message,
+                    });
+                }
+            }
+            if !hits.is_empty() {
+                control.paused = true;
+            }
+            hits
+        };
+
+        let _ = self.events.send(event);
+
+        if !hits.is_empty() {
+            for hit in hits {
+                let _ = self
+                    .control_events
+                    .send(ControlNotification::BreakpointHit(hit));
+            }
+            // 广播由暂停导致的控制状态变化（不嵌套持锁）。
+            let recording = self.recording.lock().unwrap().active;
+            let control = self.control.lock().unwrap();
+            let _ = self
+                .control_events
+                .send(ControlNotification::State(ControlStateInfo {
+                    paused: control.paused,
+                    pending_steps: control.pending_steps,
+                    recording,
+                    breakpoints: control.breakpoints.clone(),
+                }));
+        }
+    }
+
+    fn control_state(&self) -> ControlStateInfo {
+        let recording = self.recording.lock().unwrap().active;
+        let control = self.control.lock().unwrap();
+        ControlStateInfo {
+            paused: control.paused,
+            pending_steps: control.pending_steps,
+            recording,
+            breakpoints: control.breakpoints.clone(),
+        }
+    }
+
+    fn broadcast_control_state(&self) {
+        let state = self.control_state();
+        let _ = self.control_events.send(ControlNotification::State(state));
+    }
+}
+
+/// 监控接入点（可 Clone）；提供 `Observer` 给 `TreeBuilder::with_observer`。
+#[derive(Clone)]
+pub struct Monitor {
+    inner: Arc<MonitorInner>,
+}
+
+impl Monitor {
+    pub fn new() -> Self {
+        let (events, _) = broadcast::channel(EVENT_BUFFER_CAPACITY);
+        let (control_events, _) = broadcast::channel(CONTROL_BUFFER_CAPACITY);
+        Self {
+            inner: Arc::new(MonitorInner {
+                state: Mutex::new(MonitorState::default()),
+                events,
+                control: Mutex::new(ControlState::default()),
+                condvar: Condvar::new(),
+                control_events,
+                recording: Mutex::new(RecordingState::default()),
+            }),
+        }
+    }
+
+    /// 创建同步观察者（实现 `Observer`），交给 `TreeBuilder::with_observer`。
+    pub fn observer(&self) -> MonitorObserver {
+        MonitorObserver {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
+    /// 订阅原始观察者事件广播（v2 服务器也通过此方法订阅）。
+    pub fn subscribe(&self) -> broadcast::Receiver<ObserverEvent> {
+        self.inner.events.subscribe()
+    }
+
+    /// 订阅控制面通知（控制状态变化、断点命中、黑板编辑结果）。
+    pub fn subscribe_control(&self) -> broadcast::Receiver<ControlNotification> {
+        self.inner.control_events.subscribe()
+    }
+
+    /// 发布树的初始结构快照（在构建树之后、开始服务之前调用）。
+    pub fn set_tree_snapshot(&self, snapshot: TreeSnapshot) {
+        self.inner.state.lock().unwrap().tree = Some(snapshot.into());
+    }
+
+    /// 发布黑板的初始快照。
+    pub fn set_blackboard_snapshot(&self, snapshot: BlackboardSnapshot) {
+        let mut state = self.inner.state.lock().unwrap();
+        state.blackboard.clear();
+        for (key, view) in snapshot.entries {
+            state.blackboard.insert(key, view);
+        }
+    }
+
+    /// 当前树快照（由初始快照 + `NodeStateChanged` 事件维护）。
+    pub fn tree_snapshot(&self) -> Option<MonitorTreeSnapshot> {
+        self.inner.state.lock().unwrap().tree.clone()
+    }
+
+    /// 当前黑板只读快照（由初始快照 + `BlackboardChanged` 事件维护）。
+    pub fn blackboard_snapshot(&self) -> MonitorBlackboardSnapshot {
+        let state = self.inner.state.lock().unwrap();
+        let entries = state
+            .blackboard
+            .iter()
+            .map(|(key, view)| MonitorBlackboardEntry {
+                key: key.clone(),
+                value: MonitorValue::from_value_view(view),
+            })
+            .collect();
+        MonitorBlackboardSnapshot { entries }
+    }
+
+    // ----- 交互控制 -----
+
+    /// 请求暂停：下一次宿主调用 `before_tick` 时会阻塞（不会中断正在进行的 tick）。
+    pub fn pause(&self) {
+        {
+            let mut control = self.inner.control.lock().unwrap();
+            control.paused = true;
+        }
+        self.inner.broadcast_control_state();
+    }
+
+    /// 恢复运行，并清空未消费的单步许可。
+    pub fn resume(&self) {
+        {
+            let mut control = self.inner.control.lock().unwrap();
+            control.paused = false;
+            control.pending_steps = 0;
+        }
+        self.inner.broadcast_control_state();
+        self.inner.condvar.notify_all();
+    }
+
+    /// 单步：允许宿主再执行一次 tick（未暂停时会先暂停）。
+    pub fn step(&self) {
+        {
+            let mut control = self.inner.control.lock().unwrap();
+            if control.paused {
+                control.pending_steps = control.pending_steps.saturating_add(1);
+            } else {
+                control.paused = true;
+                control.pending_steps = 1;
+            }
+        }
+        self.inner.broadcast_control_state();
+        self.inner.condvar.notify_all();
+    }
+
+    /// 添加或更新断点（同 id 覆盖条件）。
+    pub fn add_breakpoint(&self, id: impl Into<String>, condition: BreakpointCondition) {
+        let id = id.into();
+        {
+            let mut control = self.inner.control.lock().unwrap();
+            if let Some(existing) = control.breakpoints.iter_mut().find(|bp| bp.id == id) {
+                existing.condition = condition;
+            } else {
+                control.breakpoints.push(BreakpointInfo { id, condition });
+            }
+        }
+        self.inner.broadcast_control_state();
+    }
+
+    /// 删除断点；返回是否存在并被删除。
+    pub fn remove_breakpoint(&self, id: &str) -> bool {
+        let removed = {
+            let mut control = self.inner.control.lock().unwrap();
+            let before = control.breakpoints.len();
+            control.breakpoints.retain(|bp| bp.id != id);
+            before != control.breakpoints.len()
+        };
+        if removed {
+            self.inner.broadcast_control_state();
+        }
+        removed
+    }
+
+    /// 当前控制状态快照。
+    pub fn control_state(&self) -> ControlStateInfo {
+        self.inner.control_state()
+    }
+
+    /// 排队一次在线黑板编辑（由宿主下一次 `before_tick`/`apply_pending_commands` 应用）。
+    pub fn queue_blackboard_edit(
+        &self,
+        request_id: Option<String>,
+        key: impl Into<String>,
+        value: serde_json::Value,
+        value_type: Option<String>,
+    ) {
+        {
+            let mut control = self.inner.control.lock().unwrap();
+            control.pending_commands.push_back(BlackboardEditCommand {
+                request_id,
+                key: key.into(),
+                value,
+                value_type,
+            });
+        }
+        self.inner.condvar.notify_all();
+    }
+
+    /// 宿主 tick 循环的入口：应用挂起的黑板编辑，并在暂停/等待单步时阻塞。
+    /// 返回 `false` 表示已请求关闭（`request_shutdown`），宿主应退出循环。
+    pub fn before_tick(&self, tree: &mut Tree) -> bool {
+        loop {
+            self.apply_pending_commands(tree);
+            let mut stepped = false;
+            let permit = {
+                let mut control = self.inner.control.lock().unwrap();
+                loop {
+                    if control.shutdown {
+                        return false;
+                    }
+                    if !control.paused {
+                        break true;
+                    }
+                    if control.pending_steps > 0 {
+                        control.pending_steps -= 1;
+                        stepped = true;
+                        break true;
+                    }
+                    if !control.pending_commands.is_empty() {
+                        break false;
+                    }
+                    control = self.inner.condvar.wait(control).unwrap();
+                }
+            };
+            if permit {
+                if stepped {
+                    self.inner.broadcast_control_state();
+                }
+                return true;
+            }
+        }
+    }
+
+    /// 设置关闭标志：唤醒阻塞中的宿主循环使其退出。
+    pub fn request_shutdown(&self) {
+        {
+            let mut control = self.inner.control.lock().unwrap();
+            control.shutdown = true;
+        }
+        self.inner.condvar.notify_all();
+    }
+
+    /// 应用队列中的在线黑板编辑；每条编辑的结果通过控制面通知广播。
+    pub fn apply_pending_commands(&self, tree: &mut Tree) {
+        let commands: Vec<BlackboardEditCommand> = {
+            let mut control = self.inner.control.lock().unwrap();
+            control.pending_commands.drain(..).collect()
+        };
+        for command in commands {
+            match apply_edit(tree, &command) {
+                Ok(event) => {
+                    self.inner.handle_event(event);
+                    let _ = self
+                        .inner
+                        .control_events
+                        .send(ControlNotification::CommandResult(CommandResultInfo {
+                            request_id: command.request_id,
+                            key: command.key,
+                            ok: true,
+                            error: None,
+                        }));
+                }
+                Err(message) => {
+                    let _ = self
+                        .inner
+                        .control_events
+                        .send(ControlNotification::CommandResult(CommandResultInfo {
+                            request_id: command.request_id,
+                            key: command.key,
+                            ok: false,
+                            error: Some(message),
+                        }));
+                }
+            }
+        }
+    }
+
+    // ----- 录制 -----
+
+    /// 开始录制（清空旧缓冲区），记录后续观察者事件。
+    pub fn start_recording(&self) {
+        {
+            let mut recording = self.inner.recording.lock().unwrap();
+            recording.events.clear();
+            recording.active = true;
+        }
+        self.inner.broadcast_control_state();
+    }
+
+    /// 停止录制（保留已录制内容）。
+    pub fn stop_recording(&self) {
+        {
+            self.inner.recording.lock().unwrap().active = false;
+        }
+        self.inner.broadcast_control_state();
+    }
+
+    /// 当前已录制的事件（v2 线格式）。
+    pub fn recorded_events(&self) -> Vec<MonitorEvent> {
+        self.inner.recording.lock().unwrap().events.clone()
+    }
+}
+
+impl Default for Monitor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 同步观察者实现：在 tick 线程内更新镜像状态并转发事件到广播通道。
+pub struct MonitorObserver {
+    inner: Arc<MonitorInner>,
+}
+
+impl Observer for MonitorObserver {
+    fn on_event(&mut self, event: &ObserverEvent) {
+        self.inner.handle_event(event.clone());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 在线黑板编辑：类型推断/指定 + JSON 反序列化
+// ---------------------------------------------------------------------------
+
+fn apply_edit(tree: &mut Tree, command: &BlackboardEditCommand) -> Result<ObserverEvent, String> {
+    let type_name = match &command.value_type {
+        Some(name) => normalize_type(name)?.to_string(),
+        None => {
+            let view = tree.blackboard().get_view(&command.key).ok_or_else(|| {
+                "value_type is required when setting a new blackboard key".to_string()
+            })?;
+            infer_supported_type(view)
+                .ok_or_else(|| {
+                    format!(
+                        "cannot edit blackboard key '{}' of unsupported type '{}'",
+                        command.key,
+                        view.type_name()
+                    )
+                })?
+                .to_string()
+        }
+    };
+
+    macro_rules! dispatch {
+        ($($name:literal => $ty:ty),* $(,)?) => {
+            match type_name.as_str() {
+                $(
+                    $name => apply_typed::<$ty>(tree, &command.key, &command.value, $name),
+                )*
+                other => Err(format!("unsupported value_type '{other}'")),
+            }
+        };
+    }
+    dispatch!(
+        "bool" => bool,
+        "i8" => i8,
+        "i16" => i16,
+        "i32" => i32,
+        "i64" => i64,
+        "u8" => u8,
+        "u16" => u16,
+        "u32" => u32,
+        "u64" => u64,
+        "f32" => f32,
+        "f64" => f64,
+        "string" => String,
+    )
+}
+
+fn normalize_type(name: &str) -> Result<&'static str, String> {
+    match name {
+        "bool" => Ok("bool"),
+        "i8" => Ok("i8"),
+        "i16" => Ok("i16"),
+        "i32" => Ok("i32"),
+        "i64" => Ok("i64"),
+        "u8" => Ok("u8"),
+        "u16" => Ok("u16"),
+        "u32" => Ok("u32"),
+        "u64" => Ok("u64"),
+        "f32" => Ok("f32"),
+        "f64" => Ok("f64"),
+        "string" | "String" => Ok("string"),
+        other => Err(format!("unsupported value_type '{other}'")),
+    }
+}
+
+fn infer_supported_type(view: &ValueView) -> Option<&'static str> {
+    macro_rules! check {
+        ($($name:literal => $ty:ty),* $(,)?) => {
+            $(
+                if view.is::<$ty>() {
+                    return Some($name);
+                }
+            )*
+        };
+    }
+    check!(
+        "bool" => bool,
+        "i8" => i8,
+        "i16" => i16,
+        "i32" => i32,
+        "i64" => i64,
+        "u8" => u8,
+        "u16" => u16,
+        "u32" => u32,
+        "u64" => u64,
+        "f32" => f32,
+        "f64" => f64,
+        "string" => String,
+    );
+    None
+}
+
+fn apply_typed<T>(
+    tree: &mut Tree,
+    key: &str,
+    value: &serde_json::Value,
+    type_name: &str,
+) -> Result<ObserverEvent, String>
+where
+    T: Clone + Send + Sync + 'static + serde::de::DeserializeOwned,
+{
+    let parsed: T = serde_json::from_value(value.clone())
+        .map_err(|err| format!("invalid value for {type_name}: {err}"))?;
+    let typed_key = Key::<T>::new(key.to_string());
+    tree.blackboard_mut()
+        .set(&typed_key, parsed.clone())
+        .map_err(|err| err.to_string())?;
+    Ok(ObserverEvent::BlackboardChanged(BlackboardChange::written(
+        key,
+        ValueView::new(parsed),
+    )))
+}

@@ -1,0 +1,12 @@
+[package]
+name = "playact2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Type-safe behavior tree engine for Rust, inspired by BehaviorTree.CPP"
+
+[dependencies]
+playact2-macros = { path = "../playact2-macros" }

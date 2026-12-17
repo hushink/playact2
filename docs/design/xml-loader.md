@@ -1,0 +1,92 @@
+# BT.CPP v4 兼容 XML 加载器与写出器（playact2-xml）
+
+> 独立可选 crate：`crates/playact2-xml`，依赖 `roxmltree`；核心库保持零第三方依赖。
+> 目标：读取/写出 BehaviorTree.CPP v4 格式 XML ↔ 格式无关的 `TreeDefinition` ↔
+> `Factory::instantiate_tree` 按已注册节点 manifest 做严格端口校验并实例化 `Tree`。
+
+## 1. API
+
+```rust
+use playact2::TreeLoader;
+use playact2_xml::{XmlLoader, XmlWriter, write_xml};
+
+let loader = XmlLoader::new();
+let def = loader.load(xml_text)?;               // 文本（include 需基准目录）
+let def = XmlLoader::with_base_dir(dir).load(xml_text)?;
+let def = loader.load_file("path/to/tree.xml")?; // 文件（include 相对各自文件所在目录解析）
+
+let xml = XmlWriter::new().write(&def)?;          // 写回 BT.CPP v4 XML 文本
+let xml = write_xml(&def)?;                       // 便捷函数
+XmlWriter::new().write_file(&def, "out.xml")?;    // 写文件
+
+let factory = /* 已注册节点（register_builtins / register_ports 等） */;
+let tree = factory.instantiate_tree(&def)?;
+```
+
+`XmlLoader` 实现 `TreeLoader<Source = str>`。
+
+## 2. 支持的 XML 特性
+
+- `<root BTCPP_format="4" main_tree_to_execute="...">`：
+  - `BTCPP_format` 必须为 `"4"`，否则报错；
+  - `main_tree_to_execute` 缺省时，若只定义了一个 `<BehaviorTree>` 则取它，否则报错；
+  - main 树 ID 不存在时报错。
+- `<BehaviorTree ID="...">`：必须含 ID 与恰好一个根节点元素；重复 ID 报错（被循环/重复 include 跳过的文件不会触发重复）。
+- 普通节点：元素标签名 → `NodeDefKind::Node.registration_name`；属性 → 端口（`name` 属性作为实例名，不进入 ports）；子元素 → `children`。
+- `<TreeNodesModel>`：忽略（Groot2 元数据）。
+- `<include path="..."/>`：
+  - 解析相对**包含它的文件所在目录**；
+  - 用规范化路径去重，支持循环/自包含与重复 include（静默跳过已访问文件）；
+  - 文本加载（`TreeLoader::load`）需要 `XmlLoader::with_base_dir` 或 `load_file`，否则报错。
+- `<SubTree ID="..." .../>`：
+  - 引用同文档/include 中的 `<BehaviorTree ID="...">`；
+  - 其他属性为端口重映射：`port="{name}"` 在子树内替换 `{port}` 指针；`port="literal"` 替换为字面量；嵌套子树的重映射会被外层重映射复合；
+  - `_autoremap` 在 playact2 共享黑板模型下与恒等映射等价：接受但忽略；
+  - 展开结果为一个 `SubTree` 节点（`NodeDefKind::Node { registration_name: "SubTree" }`，端口 `ID=<tree_id>`，实例名取 `name` 属性，缺省为被引用树 ID），其唯一子节点为展开后的子树根——保留子树边界以便路径/快照/监控可见；
+  - 未定义子树 ID → 报错；递归子树引用（A → B → A）→ 报错。
+
+## 3. 写出规则（`XmlWriter`）
+
+- 生成 `<root BTCPP_format="4" main_tree_to_execute="<def.id>">`，包含主树 `<BehaviorTree ID="<def.id>">`。
+- 普通节点写为 `<RegistrationName name="实例名" port="value" ...>`（`name` 仅在 `instance_name` 存在时写出；无子节点用自闭合标签）。
+- 展开后的 `SubTree` 边界节点（`registration_name == "SubTree"`，端口 `ID`，恰一个子节点）会被**提取**为独立
+  `<BehaviorTree ID="...">` 定义，原位置写为 `<SubTree ID="..." name="..." />`：
+  - 相同的子树内容复用同一个树 ID（去重）；
+  - 同一 `ID` 对应不同子树内容时自动改名为 `<ID>_1`、`<ID>_2`…（并避开主树 ID）；
+  - 嵌套子树同样递归提取；
+  - 因此加载 → 写出 → 再加载在常见情形下一次往返结构完全相等；同 ID 不同重映射的子树往返后引用 ID 可能被重命名，但语义等价。
+- 属性值与 ID 会做 XML 转义（`& < > " '`）；元素名/端口名必须是合法 XML 名称（`[A-Za-z_][A-Za-z0-9_.-]*`），否则返回 `LoaderError`。
+- 未展开的 `SubTreeRef` 节点、缺 `ID` 端口或子节点数不为 1 的 `SubTree` 包装节点返回 `LoaderError`。
+- 输出不包含 XML 声明与注释。
+
+## 4. 明确不支持（v1）
+
+- 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）以及其他 `_` 前缀保留属性：加载返回 `LoaderError`（playact2 v1 不引入字符串脚本引擎；请使用 Rust 原生 `Guard`/`Hook`）。
+- `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
+- 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
+
+## 5. 与上游差异说明
+
+| 项 | BehaviorTree.CPP 4.11.2 | playact2 XML 加载器 |
+|---|---|---|
+| 子树黑板块 | 每棵子树独立黑板 + 端口重映射/`_autoremap` | 单一共享黑板；重映射在加载期展开为端口指针替换；`_autoremap` 视为恒等 |
+| 节点实例名 | 未显式命名时自动生成 | 取 `name` 属性；缺省交由 `Factory` 用注册名（子树缺省用树 ID） |
+| 前后置条件 | 字符串脚本属性 | 拒绝并报错（使用 Guard/Hook） |
+| 校验时机 | 运行时 getInput/XML 校验 | 加载期结构错误 + 实例化期 manifest 端口校验 |
+
+## 6. 测试覆盖
+
+`crates/playact2-xml/tests/xml_loader.rs`（9 个测试）：
+- 基础文档解析、实例名与端口提取、单树默认 main；
+- XML → `Factory::instantiate_tree` 端到端运行（含宏节点 `MoveTo` 与黑板输入输出）；
+- 子树展开的重映射（指针替换、字面量、嵌套复合）与 `SubTree` 边界保留、端到端运行；
+- include 相对路径解析、`with_base_dir`、自包含循环；
+- 未定义/递归子树错误；
+- 各类非法文档（XML 语法、格式版本、未知根元素、缺 ID、空树、多树缺 main、未知 main、保留 `_` 属性、多根节点）；
+- 无基准目录时的 include 报错。
+
+`crates/playact2-xml/tests/xml_writer.rs`（7 个测试）：
+- 简单树往返相等；子树提取/往返相等；嵌套子树往返相等；
+- 相同子树去重、同 ID 不同内容自动改名（含端到端运行验证语义）；
+- 属性转义往返；非法 `SubTree` 包装/未展开引用/非法名称报错；
+- 写文件后通过 `load_file` 读回。

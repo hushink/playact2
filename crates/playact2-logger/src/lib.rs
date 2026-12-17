@@ -1,0 +1,329 @@
+//! playact2 可选日志器与统计观察者。
+//!
+//! - [`JsonlLogger`]：把 `ObserverEvent` 逐条写成 JSON Lines（每行一条 `LogLine`），
+//!   可写入任意 `Write + Send` 目标（文件、stdout、测试缓冲）。
+//! - [`StatisticsObserver`]：统计树 tick 次数与各节点状态转换/错误次数，
+//!   通过可 Clone 的 [`StatisticsHandle`] 在安装进 `Tree` 后查询。
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use playact2::{BlackboardChangeKind, NodeState, Observer, ObserverEvent, ValueView};
+use serde::{Deserialize, Serialize};
+
+// ---------------------------------------------------------------------------
+// JSON Lines 事件日志
+// ---------------------------------------------------------------------------
+
+/// 一行日志（`elapsed_us` 为自 logger 创建以来的微秒数）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogLine {
+    pub elapsed_us: u64,
+    pub event: LogEvent,
+}
+
+/// 线上日志事件（与核心 `ObserverEvent` 一一对应）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LogEvent {
+    NodeStateChanged {
+        node: u32,
+        old: LogNodeState,
+        new: LogNodeState,
+        tick_seq: u64,
+    },
+    TreeTickStarted {
+        sequence: u64,
+    },
+    TreeTickFinished {
+        sequence: u64,
+        root_state: LogNodeState,
+    },
+    BlackboardChanged {
+        key: String,
+        change: LogBlackboardChange,
+    },
+    NodeError {
+        node: u32,
+        message: String,
+    },
+}
+
+/// 日志中的节点状态枚举。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogNodeState {
+    Idle,
+    Running,
+    Success,
+    Failure,
+    Skipped,
+}
+
+impl From<NodeState> for LogNodeState {
+    fn from(state: NodeState) -> Self {
+        match state {
+            NodeState::Idle => LogNodeState::Idle,
+            NodeState::Running => LogNodeState::Running,
+            NodeState::Success => LogNodeState::Success,
+            NodeState::Failure => LogNodeState::Failure,
+            NodeState::Skipped => LogNodeState::Skipped,
+        }
+    }
+}
+
+/// 日志中的黑板变更。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LogBlackboardChange {
+    Written { value: LogValue },
+    Removed,
+}
+
+/// 黑板值的日志表示：始终带类型名；原始类型与字符串附带 JSON 值。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogValue {
+    pub type_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+}
+
+impl LogValue {
+    pub fn from_value_view(view: &ValueView) -> Self {
+        Self {
+            type_name: view.type_name().to_string(),
+            value: primitive_json(view),
+        }
+    }
+}
+
+fn primitive_json(view: &ValueView) -> Option<serde_json::Value> {
+    macro_rules! check {
+        ($($ty:ty),* $(,)?) => {
+            $(
+                if let Some(value) = view.downcast_ref::<$ty>() {
+                    return serde_json::to_value(value).ok();
+                }
+            )*
+        };
+    }
+    check!(bool, String, i8, i16, i32, i64, u8, u16, u32, u64, f32, f64);
+    None
+}
+
+impl LogEvent {
+    /// 将核心观察者事件转换为日志事件。
+    pub fn from_event(event: &ObserverEvent) -> Self {
+        match event {
+            ObserverEvent::NodeStateChanged(change) => LogEvent::NodeStateChanged {
+                node: change.node.raw(),
+                old: change.old.into(),
+                new: change.new.into(),
+                tick_seq: change.tick_seq,
+            },
+            ObserverEvent::TreeTickStarted { sequence } => LogEvent::TreeTickStarted {
+                sequence: *sequence,
+            },
+            ObserverEvent::TreeTickFinished {
+                sequence,
+                root_state,
+            } => LogEvent::TreeTickFinished {
+                sequence: *sequence,
+                root_state: (*root_state).into(),
+            },
+            ObserverEvent::BlackboardChanged(change) => LogEvent::BlackboardChanged {
+                key: change.key.clone(),
+                change: match &change.kind {
+                    BlackboardChangeKind::Written(view) => LogBlackboardChange::Written {
+                        value: LogValue::from_value_view(view),
+                    },
+                    BlackboardChangeKind::Removed => LogBlackboardChange::Removed,
+                },
+            },
+            ObserverEvent::NodeError(error) => LogEvent::NodeError {
+                node: error.node.raw(),
+                message: error.message.clone(),
+            },
+        }
+    }
+}
+
+/// JSON Lines 日志观察者。
+pub struct JsonlLogger {
+    writer: Box<dyn Write + Send>,
+    started: Instant,
+    last_error: Option<String>,
+}
+
+impl JsonlLogger {
+    /// 写入任意 `Write + Send` 目标（每条事件立即 flush）。
+    pub fn new<W: Write + Send + 'static>(writer: W) -> Self {
+        Self {
+            writer: Box::new(writer),
+            started: Instant::now(),
+            last_error: None,
+        }
+    }
+
+    /// 写入文件（不存在则创建/覆盖）。
+    pub fn to_file(path: impl AsRef<Path>) -> io::Result<Self> {
+        Ok(Self::new(File::create(path)?))
+    }
+
+    /// 写入标准输出。
+    pub fn stdout() -> Self {
+        Self::new(io::stdout())
+    }
+
+    /// 最近一次写入/序列化错误（`Observer` 回调不能返回错误，因此在此记录）。
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+
+    /// 手动 flush 底层 writer。
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+impl Observer for JsonlLogger {
+    fn on_event(&mut self, event: &ObserverEvent) {
+        let elapsed = self.started.elapsed().as_micros().min(u64::MAX as u128) as u64;
+        let line = LogLine {
+            elapsed_us: elapsed,
+            event: LogEvent::from_event(event),
+        };
+        let text = match serde_json::to_string(&line) {
+            Ok(text) => text,
+            Err(err) => {
+                self.last_error = Some(err.to_string());
+                return;
+            }
+        };
+        let result = self
+            .writer
+            .write_all(text.as_bytes())
+            .and_then(|_| self.writer.write_all(b"\n"))
+            .and_then(|_| self.writer.flush());
+        if let Err(err) = result {
+            self.last_error = Some(err.to_string());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 统计观察者
+// ---------------------------------------------------------------------------
+
+/// 单个节点的累计统计。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeStatistics {
+    pub running: u64,
+    pub success: u64,
+    pub failure: u64,
+    pub skipped: u64,
+    pub errors: u64,
+}
+
+impl NodeStatistics {
+    fn record_state(&mut self, state: NodeState) {
+        match state {
+            NodeState::Idle => {}
+            NodeState::Running => self.running += 1,
+            NodeState::Success => self.success += 1,
+            NodeState::Failure => self.failure += 1,
+            NodeState::Skipped => self.skipped += 1,
+        }
+    }
+}
+
+/// 整棵树（及所有已出现节点）的累计统计。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeStatistics {
+    pub ticks_started: u64,
+    pub ticks_finished: u64,
+    pub nodes: BTreeMap<u32, NodeStatistics>,
+}
+
+/// 可跨线程查询统计的句柄（可 Clone）。
+#[derive(Clone)]
+pub struct StatisticsHandle {
+    inner: Arc<Mutex<TreeStatistics>>,
+}
+
+impl StatisticsHandle {
+    /// 当前统计快照。
+    pub fn stats(&self) -> TreeStatistics {
+        self.inner.lock().unwrap().clone()
+    }
+
+    /// 清零统计。
+    pub fn reset(&self) {
+        *self.inner.lock().unwrap() = TreeStatistics::default();
+    }
+}
+
+/// 统计观察者：累计树 tick 计数与节点状态转换/错误计数。
+#[derive(Clone)]
+pub struct StatisticsObserver {
+    inner: Arc<Mutex<TreeStatistics>>,
+}
+
+impl StatisticsObserver {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(TreeStatistics::default())),
+        }
+    }
+
+    /// 获取可跨线程查询的句柄（安装进 `Tree` 后仍可查询）。
+    pub fn handle(&self) -> StatisticsHandle {
+        StatisticsHandle {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
+    /// 当前统计快照。
+    pub fn stats(&self) -> TreeStatistics {
+        self.inner.lock().unwrap().clone()
+    }
+
+    /// 消费观察者得到统计（若还有句柄存在则返回克隆）。
+    pub fn into_stats(self) -> TreeStatistics {
+        match Arc::try_unwrap(self.inner) {
+            Ok(mutex) => mutex.into_inner().unwrap(),
+            Err(inner) => inner.lock().unwrap().clone(),
+        }
+    }
+}
+
+impl Default for StatisticsObserver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Observer for StatisticsObserver {
+    fn on_event(&mut self, event: &ObserverEvent) {
+        let mut stats = self.inner.lock().unwrap();
+        match event {
+            ObserverEvent::TreeTickStarted { .. } => stats.ticks_started += 1,
+            ObserverEvent::TreeTickFinished { .. } => stats.ticks_finished += 1,
+            ObserverEvent::NodeStateChanged(change) => {
+                stats
+                    .nodes
+                    .entry(change.node.raw())
+                    .or_default()
+                    .record_state(change.new);
+            }
+            ObserverEvent::NodeError(error) => {
+                stats.nodes.entry(error.node.raw()).or_default().errors += 1;
+            }
+            ObserverEvent::BlackboardChanged(_) => {}
+        }
+    }
+}
