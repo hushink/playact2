@@ -23,7 +23,7 @@
 - **子树运行时解析**：`Factory::register_tree_definition` + `NodeDefKind::SubTreeRef` 在实例化时展开为 `SubTree` 包装节点（含递归检测与包装名规则）。
 - **自有监控协议**（不兼容 Groot2）：
   - v1：只读观测——WebSocket + JSON + `schemars` JSON Schema；树/黑板快照、状态事件流；默认 loopback、非 loopback 强制 token。
-  - v2：交互控制——暂停/恢复/单步、事件断点、在线黑板编辑（原始类型/`String`）、事件录制（`get_recording`）。
+  - v2：交互控制——暂停/恢复/单步、事件断点、在线黑板编辑（原始类型/`String`）、事件录制（`get_recording`）与离线回放状态重建（`Replay`/`ReplayState`）。
 - **可选 logger**：`JsonlLogger`（JSON Lines 事件日志）与 `StatisticsObserver`（节点/树统计）。
 - **可选脚本引擎**：`playact2-script` 提供类 BT.CPP 脚本表达式解析/求值（`:=`/`=`、算术/逻辑/比较/三元/`..` 拼接、类型化黑板适配）与 `Script`/`ScriptCondition`/`Precondition` 节点。
 - **核心零第三方依赖**；可选能力放在独立 crate。
@@ -181,7 +181,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **356 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML 与 JSON/YAML/TOML/RON 加载写出、SubTreeRef 运行时解析、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script/ScriptCondition/Precondition 节点。
+当前共 **359 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML 与 JSON/YAML/TOML/RON 加载写出、SubTreeRef 运行时解析、监控协议 v1/v2 与回放重建、日志与统计、脚本表达式引擎与 Script/ScriptCondition/Precondition 节点。
 
 ## 许可与归属
 

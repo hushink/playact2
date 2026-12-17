@@ -185,7 +185,7 @@ while monitor.before_tick(&mut tree) {
 
 - `start_recording` 清空缓冲区并记录后续 `ObserverEvent`（转成 `MonitorEvent`）；`stop_recording` 保留内容；
   `get_recording` 返回副本。
-- 录制缓冲在内存中无上限（长时间录制需注意内存）；目前只实现"录制/导出"，**未实现回放执行**。
+- 录制缓冲在内存中无上限（长时间录制需注意内存）；离线回放与状态重建见 7.9 节。
 - v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
 
 ### 7.8 v2 测试覆盖（15 个新增测试）
@@ -195,3 +195,32 @@ while monitor.before_tick(&mut tree) {
   状态断点与错误断点暂停通知、黑板类型推断/显式类型/错误路径、录制开始/停止/清空。
 - `tests/interactive_server.rs`（5）：v2 握手与能力/快照、暂停-单步-恢复-在线编辑端到端、
   断点命中暂停与删除/继续、录制命令端到端、鉴权与错误处理。
+
+### 7.9 录制回放（离线状态重建）
+
+`playact2-monitor` 提供 `Replay` / `ReplayState`，把录制或导出的 `MonitorEvent` 序列回放为可逐步检查的状态：
+
+```rust
+use playact2_monitor::{Monitor, Replay};
+
+let mut replay = monitor.replay_recording();       // 或 Replay::new(events) / Replay::from_slice(&events)
+replay.step();                                     // 应用一个事件，返回 Some(&MonitorEvent)；末尾返回 None
+assert!(replay.seek(replay.event_count() / 2));    // 跳转到第 N 个已应用事件（越界返回 false）
+let state = replay.state();
+replay.rewind();                                   // 回到开头（清空状态）
+replay.finish();                                   // 应用剩余全部事件
+```
+
+`ReplayState`（`Default + PartialEq + Clone`）字段：
+- `tick_sequence: u64`：最近 `tree_tick_started` / `tree_tick_finished` 的序号；
+- `root_state: Option<MonitorNodeState>`：最近 `tree_tick_finished` 的根状态；
+- `nodes: BTreeMap<u32, MonitorNodeState>`：按 `node_state_changed` 重建的节点状态；
+- `blackboard: BTreeMap<String, MonitorValue>`：`written` 覆盖、`removed` 删除后的黑板值；
+- `errors: Vec<ReplayNodeError>`：按顺序累积的 `node_error`（`node` + `message`）；
+- `events_applied: usize`：已应用事件数。
+
+`ReplayState::apply(&event)` / `ReplayState::from_events(&events)` 可直接用于无游标的一次性重建。
+回放仅处理事件流状态重建，不重新执行树或发送网络命令。
+
+回放测试 `tests/replay.rs`（3 个）：逐步应用事件与状态字段校验、`seek`/`rewind`/`finish` 前缀状态一致性、
+`Monitor` 真实录制（`sequence` + `AlwaysSuccess` + `SetBlackboard`）回放结果与 live tree 最终状态/黑板/快照一致。

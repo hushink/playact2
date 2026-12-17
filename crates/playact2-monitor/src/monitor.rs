@@ -437,6 +437,11 @@ impl Monitor {
     pub fn recorded_events(&self) -> Vec<MonitorEvent> {
         self.inner.recording.lock().unwrap().events.clone()
     }
+
+    /// 基于当前已录制事件创建离线回放会话。
+    pub fn replay_recording(&self) -> crate::replay::Replay {
+        crate::replay::Replay::new(self.recorded_events())
+    }
 }
 
 impl Default for Monitor {

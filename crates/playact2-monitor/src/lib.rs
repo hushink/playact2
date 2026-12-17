@@ -16,9 +16,11 @@ pub mod protocol;
 pub mod protocol_v2;
 
 mod monitor;
+mod replay;
 mod server;
 
 pub use monitor::{Monitor, MonitorObserver};
 pub use protocol::*;
 pub use protocol_v2::*;
+pub use replay::{Replay, ReplayNodeError, ReplayState};
 pub use server::{MonitorError, MonitorServer, MonitorServerConfig};
