@@ -56,7 +56,7 @@
   - `Output<T>`：`new(key)` 必填；`.optional()`；`set(&mut dyn NodeContext, value)` 写入黑板后发出 `ObserverEvent::BlackboardChanged(Written { key, ValueView })`。
   - `InOut<T>`：`new(key)` / `.optional()` / `.with_default(v)`，提供 `get` / `get_optional` / `set`（语义同上）。
 - `PortValue`：端口文本转换能力（类型按需实现），`from_port_str(&str) -> Result<Self, String>`、`to_port_str(&self) -> Result<String, String>`。核心为 `bool`、整数、浮点、`String` 提供实现（`bool` 兼容上游 `0/1`、`true/false/TRUE/FALSE/True/False`）。
-- 注意：`NodeContext::blackboard_mut()` 的直接写入不自动发 Observer 事件；通过端口 `set` 写入才会发事件。
+- 注意：`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入不自动发 Observer 事件；节点内通过端口 `set`、`SetBlackboard`/`UnsetBlackboard` 或外部通过 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` 才会发事件。
 
 ### 2.5 节点清单：`NodeManifest`
 
@@ -137,6 +137,7 @@
   - `tick_until_complete(&mut self) -> Result<NodeState, Error>`：循环调用内部 tick 步骤直到根节点状态不再是 `Running`；**不内置 sleep/节流**，循环节奏由调用方控制。
   - `halt(&mut self) -> Result<(), Error>`：中止整棵树（根节点按 4.3 处理，控制/装饰节点向运行中的子节点传播）。
   - 只读/注入访问：`root_id()`、`node_count()`、`node_id(full_path)`、`state(id)`、`full_path(id)`、`blackboard()`、`blackboard_mut()`、`tree_snapshot()`、`blackboard_snapshot()`。
+  - 带事件通知的黑板变更（供宿主/工具在 tick 外同步观察者与监控镜像）：`set_blackboard(&Key<T>, T)`、`remove_blackboard(&Key<T>)`、`unset_blackboard(&str)`、`copy_blackboard_entry(source, target)`。成功变更时发出 `BlackboardChanged(Written/Removed)`；类型不匹配/条目不存在时不发事件。
 - **Rust 原生类型安全构建**（`runtime/builder.rs`）：
   - `NodeBuilder::new(node)` / 自由函数 `node(node)`：包装节点实例；`.named(...)`、`.child(...)`、`.with_guard(Box<dyn Guard>)`、`.with_hook(Box<dyn Hook>)`。
   - `TreeBuilder::new()`：`.with_observer(Box<dyn Observer>)`、`.with_clock(Box<dyn Clock>)`、`.with_executor(Box<dyn Executor>)`、`.with_blackboard(Blackboard)`；`.build(root_builder) -> Result<Tree, Error>` 内部调用 `Node::validate_children` 做结构校验（路径前缀 `node '<full_path>': ...`）。

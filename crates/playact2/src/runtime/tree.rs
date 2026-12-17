@@ -3,8 +3,9 @@
 use std::fmt;
 
 use crate::api::{
-    Blackboard, BlackboardSnapshot, BuildError, Clock, Error, Executor, Guard, Hook, NodeId,
-    NodeSnapshot, NodeState, Observer, ObserverEvent, TreeSnapshot,
+    Blackboard, BlackboardChange, BlackboardError, BlackboardSnapshot, BuildError, Clock, Error,
+    Executor, Guard, Hook, Key, NodeId, NodeSnapshot, NodeState, Observer, ObserverEvent,
+    TreeSnapshot,
 };
 use crate::runtime::engine::{Slot, emit, execute_tick, halt_node};
 
@@ -54,8 +55,70 @@ impl Tree {
     }
 
     /// 可变访问黑板（外部在 tick 前注入输入、tick 后读取输出）。
+    /// 直接写入不会发出观察者事件；需要事件通知时使用 `set_blackboard` / `remove_blackboard`。
     pub fn blackboard_mut(&mut self) -> &mut Blackboard {
         &mut self.blackboard
+    }
+
+    /// 写入黑板并发出 `BlackboardChanged(Written)` 观察者事件（类型不匹配时不写入也不发事件）。
+    pub fn set_blackboard<T>(&mut self, key: &Key<T>, value: T) -> Result<(), BlackboardError>
+    where
+        T: Clone + Send + Sync + 'static,
+    {
+        self.blackboard.set(key, value)?;
+        if let Some(view) = self.blackboard.get_view(key.name()).cloned() {
+            emit(
+                &mut self.observers,
+                &ObserverEvent::BlackboardChanged(BlackboardChange::written(
+                    key.name().to_string(),
+                    view,
+                )),
+            );
+        }
+        Ok(())
+    }
+
+    /// 删除黑板条目并发出 `BlackboardChanged(Removed)` 观察者事件（条目存在时）。
+    pub fn remove_blackboard<T>(&mut self, key: &Key<T>) -> Result<Option<T>, BlackboardError>
+    where
+        T: Clone + Send + Sync + 'static,
+    {
+        let removed = self.blackboard.remove(key)?;
+        if removed.is_some() {
+            emit(
+                &mut self.observers,
+                &ObserverEvent::BlackboardChanged(BlackboardChange::removed(key.name())),
+            );
+        }
+        Ok(removed)
+    }
+
+    /// 移除任意类型条目并发出 `BlackboardChanged(Removed)` 观察者事件（条目存在时）。
+    pub fn unset_blackboard(&mut self, key: &str) -> bool {
+        let existed = self.blackboard.unset(key);
+        if existed {
+            emit(
+                &mut self.observers,
+                &ObserverEvent::BlackboardChanged(BlackboardChange::removed(key)),
+            );
+        }
+        existed
+    }
+
+    /// 复制黑板条目并发出目标 key 的 `BlackboardChanged(Written)` 观察者事件（复制成功时）。
+    pub fn copy_blackboard_entry(
+        &mut self,
+        source: &str,
+        target: &str,
+    ) -> Result<bool, BlackboardError> {
+        let copied = self.blackboard.copy_entry(source, target)?;
+        if copied && let Some(view) = self.blackboard.get_view(target).cloned() {
+            emit(
+                &mut self.observers,
+                &ObserverEvent::BlackboardChanged(BlackboardChange::written(target, view)),
+            );
+        }
+        Ok(copied)
     }
 
     fn slot_mut(&mut self, node: NodeId) -> Result<&mut Slot, Error> {

@@ -82,9 +82,10 @@ tokio::spawn(server.run());
 - `Monitor::observer()` 实现 `Observer`：在 tick 线程内同步更新镜像状态（节点状态、黑板）并通过
   `tokio::sync::broadcast`（容量 1024）转发事件；慢客户端触发 `events_lagged` 错误消息。
 - 快照：`tree_snapshot()` / `blackboard_snapshot()` 返回由初始快照 + 后续事件维护的只读视图。
-- 注意：核心只在端口 `Output`/`InOut::set` 写入时发出 `BlackboardChanged(Written)` 事件；
-  `NodeContext::blackboard_mut()` 的直接写入/删除不会产生事件（镜像也不会更新）。
-  `Removed` 事件需要值经由事件源发出（v1 中并无内置产生 `Removed` 的端口）。
+- 注意：核心在端口 `Output`/`InOut::set` 写入、`SetBlackboard`/`UnsetBlackboard` 节点以及
+  宿主的 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`
+  调用时发出 `BlackboardChanged` 事件；`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入/删除
+  不会产生事件（镜像也不会更新）。
 
 ## 5. 连接生命周期
 
@@ -102,7 +103,7 @@ tokio::spawn(server.run());
 - 仅只读；无交互控制、无录制回放、无断点/hook。
 - 无 TLS（`ws://`）。
 - 自定义类型黑板值仅上报类型名，不带值。
-- 黑板 `Removed` 事件目前不会由核心节点产生。
+- 直接通过 `blackboard_mut()` 修改黑板不会产生事件；请使用端口/节点或 `Tree` 的黑板变更方法。
 - 服务端不持久化事件历史；订阅者重连后需重新 `get_tree` / `get_blackboard` 获取快照。
 
 ## 7. 协议 v2：交互扩展（`protocol_v2`）
