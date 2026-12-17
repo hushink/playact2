@@ -6,7 +6,7 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "BehaviorTree.CPP v4 compatible XML loader for playact2"
+description = "BehaviorTree.CPP v4 compatible XML loader and writer for playact2"
 
 [dependencies]
 playact2 = { path = "../playact2" }

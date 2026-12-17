@@ -6,7 +6,7 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Optional JSON Lines event logger and statistics observer for playact2"
+description = "Event loggers (JSONL, stdout, minitrace, .btlog, optional SQLite), replay, and statistics observer for playact2"
 
 [features]
 default = []

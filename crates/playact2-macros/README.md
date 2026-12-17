@@ -1,0 +1,76 @@
+# playact2-macros
+
+`playact2` 的过程宏 crate，提供 `#[derive(BTNode)]`，根据结构体字段生成节点清单（`NodeManifest`）、`Default` 与 `FromPortValues` 实现。
+
+[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [使用指南](../../docs/usage.md)
+
+## 使用方式
+
+通常无需直接依赖本 crate：`playact2` 已重导出 `BTNode`，引入 `playact2` 后直接 `use playact2::BTNode;` 或 `use playact2::*;` 即可。只有直接引用过程宏 crate 时才需要：
+
+```toml
+[dependencies]
+playact2 = { path = "../playact2" }
+playact2-macros = { path = "../playact2-macros" }
+```
+
+```rust
+use playact2::*;
+
+#[derive(BTNode)]
+#[node(name = "MoveTo", kind = "action", description = "Move to a target")]
+struct MoveTo {
+    #[port(input, required = true, description = "Target id")]
+    target: Input<u32>,
+    #[port(output, default = "false")]
+    done: Output<bool>,
+}
+
+impl Node for MoveTo {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let target = self.target.get(ctx)?;
+        self.done.set(ctx, target > 0)?;
+        Ok(Status::Success)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+```
+
+支持完整的可运行示例见 `playact2`：
+
+```bash
+cargo run -p playact2 --example quick_start
+```
+
+## 属性
+
+容器属性 `#[node(...)]`：
+
+| 选项 | 说明 |
+|---|---|
+| `name = "..."` | 在工厂、XML 与配置中注册的节点名 |
+| `kind = "action\|condition\|control\|decorator"` | 节点类别 |
+| `description = "..."` | 写入 `TreeNodesModel` 的描述 |
+
+端口字段属性 `#[port(...)]`：
+
+| 选项 | 说明 |
+|---|---|
+| `input` / `output` / `inout` | 端口方向（三选一，必填） |
+| `required = true\|false` | 是否必填，默认 `true` |
+| `default = "..."` | 默认值 |
+| `description = "..."` | 端口描述 |
+| `convertible` | 允许字符串端口转换 |
+
+## 文档与许可
+
+使用示例见[使用指南](../../docs/usage.md)第 4 节；抽象契约见[核心抽象层文档](../../docs/design/milestone-1-abstractions.md)。
+
+Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。

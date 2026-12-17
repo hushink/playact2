@@ -1,0 +1,80 @@
+# playact2-monitor
+
+`playact2` 自有监控协议实现：WebSocket + JSON，单一协议（`protocol_version = 1`，不兼容 Groot2）同时提供树/黑板观测、交互控制、事件录制与审计回放。
+
+[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [监控协议设计文档](../../docs/design/monitoring-protocol.md)
+
+## 安装与快速开始
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用，并需要 Tokio 运行时：
+
+```toml
+[dependencies]
+playact2 = { path = "path/to/playact2/crates/playact2" }
+playact2-monitor = { path = "path/to/playact2/crates/playact2-monitor" }
+tokio = { version = "1", features = ["macros", "rt"] }
+```
+
+接入 `Monitor` 观察者、运行交互式宿主循环、录制事件并启动可优雅关闭的 WebSocket 服务：
+
+```rust
+use playact2::{Key, NodeState, TreeBuilder, always_success, seq, set_blackboard};
+use playact2_monitor::{Monitor, MonitorServer, MonitorServerConfig};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let monitor = Monitor::new();
+    let mut tree = TreeBuilder::new()
+        .with_observer(Box::new(monitor.observer()))
+        .build(
+            seq()
+                .child(set_blackboard("answer", "42"))
+                .child(always_success()),
+        )?;
+    tree.set_blackboard(&Key::<i32>::new("counter"), 1)?;
+
+    monitor.set_tree_snapshot(tree.tree_snapshot());
+    monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
+
+    monitor.start_recording();
+    if monitor.before_tick(&mut tree) {
+        assert_eq!(tree.tick_once()?, NodeState::Success);
+    }
+    monitor.stop_recording();
+
+    let server = MonitorServer::bind(MonitorServerConfig::loopback(0), monitor).await?;
+    let addr = server.local_addr()?;
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        server
+            .run_with_shutdown(async {
+                let _ = shutdown_rx.await;
+            })
+            .await
+    });
+    println!("monitor server listening on ws://{addr}");
+    let _ = shutdown_tx.send(());
+    handle.await??;
+    Ok(())
+}
+```
+
+在仓库根目录运行示例（打印监听地址后立即优雅关闭）：
+
+```bash
+cargo run -p playact2-monitor --example monitor_server
+```
+
+## 能力概览
+
+- **观测与快照**：树快照、黑板快照与状态事件流；`MonitorObserver` 作为树观察者接入，`Monitor::before_tick` 驱动交互式宿主循环。
+- **交互控制**：暂停/恢复/单步、事件断点与节点 tick 前/后断点、黑板 key 变更断点、在线黑板编辑/删除/清空、在线 `halt` 整树或节点。
+- **录制与回放**：`Replay` / `ReplayState` 离线回放与 JSON 持久化；`AuditRecording`（初始快照 + 带 `elapsed_us`/`tick_duration_us` 的事件 + 控制命令审计 `ControlAuditRecord`/`ControlAuditAction`）与 `AuditReplay`/`AuditReplayState`；协议提供 `get_audit_recording`、`set_event_timestamps` 与 `timestamped_event`。
+- **服务与安全**：`MonitorServer` 默认提供 loopback 配置，非 loopback 使用需 token；`MonitorServerConfig::with_tls_pem`/`with_tls_files` 启用 `wss://`；`with_heartbeat_interval` 心跳与 `with_handshake_timeout` 握手超时；`run_with_shutdown` 优雅关闭。
+- **扩展点**：`MonitorValueCodec`/`JsonValueCodec<T>` 为自定义黑板类型提供编解码；`Monitor::with_buffer_capacities` 配置广播缓冲，`set_recording_limit` 设置录制事件上限。
+
+## 相关文档与许可
+
+协议消息、Schema 与控制语义见[监控协议设计文档](../../docs/design/monitoring-protocol.md)，宿主接入步骤见[使用指南](../../docs/usage.md)第 13 节。
+
+Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。

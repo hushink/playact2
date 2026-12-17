@@ -1,0 +1,71 @@
+# playact2-script
+
+`playact2` 的脚本表达式引擎与节点 crate，提供类 BehaviorTree.CPP 脚本语法、黑板适配、脚本动作/条件节点、XML 前后置条件编译与可配置 `TestNode`。
+
+[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [脚本设计文档](../../docs/design/scripting.md) · [前后置条件](../../docs/design/conditions.md) · [TestNode](../../docs/design/test-node.md)
+
+## 安装与快速开始
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用：
+
+```toml
+[dependencies]
+playact2 = { path = "path/to/playact2/crates/playact2" }
+playact2-script = { path = "path/to/playact2/crates/playact2-script" }
+```
+
+在 `seq()` 中使用 `ScriptNode` 写入黑板、用 `ScriptConditionNode` 读取枚举常量与黑板变量：
+
+```rust
+use std::sync::Arc;
+
+use playact2::{Blackboard, Key, NodeState, TreeBuilder, node, seq};
+use playact2_script::{ScriptConditionNode, ScriptEnums, ScriptNode};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let enums = Arc::new(
+        ScriptEnums::new()
+            .with_enum("BATT", 1)
+            .with_enum("CONTROLLER", 2),
+    );
+
+    let mut bb = Blackboard::new();
+    bb.set(&Key::<i64>::new("count"), 4)?;
+    bb.set(&Key::<i64>::new("device"), 1)?;
+
+    let script =
+        ScriptNode::new("count += 1; label := 'count=' .. count")?.with_enums(Arc::clone(&enums));
+    let condition = ScriptConditionNode::new("device == BATT")?.with_enums(enums);
+
+    let mut tree = TreeBuilder::new()
+        .with_blackboard(bb)
+        .build(seq().child(node(script)).child(node(condition)))?;
+    assert_eq!(tree.tick_once()?, NodeState::Success);
+    assert_eq!(tree.blackboard().get(&Key::<i64>::new("count"))?, Some(5));
+    assert_eq!(
+        tree.blackboard().get(&Key::<String>::new("label"))?,
+        Some("count=5".to_string())
+    );
+    Ok(())
+}
+```
+
+在仓库根目录运行示例：
+
+```bash
+cargo run -p playact2-script --example script_nodes
+```
+
+## 能力概览
+
+- **表达式引擎**：字面量（整数、十六进制、浮点/指数、布尔、字符串转义）、`;` 语句序列、`:=` 创建或更新变量、`=` 与复合赋值（要求变量已存在）、算术/位运算/比较/逻辑/三元/`..` 拼接、`//` 与 `/* ... */` 注释、`@` 前缀标识符。
+- **函数与枚举**：内置 `abs`、`min`、`max`、`int`、`double`、`string`；`ScriptFunctions` / `ScriptEnv::call_function` 支持共享自定义函数；`ScriptEnums` 提供枚举常量表。
+- **节点与工厂集成**：`ScriptNode`、`ScriptConditionNode`、`PreconditionNode`、`TestNode`/`TestNodeConfig`；`ScriptFactoryExt` 便捷注册与 TestNode JSON 替换规则。脚本写入触发黑板观察者事件。
+- **前后置条件**：`ScriptConditionCompiler` 将 XML 条件属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）编译为 Guard/Hook；在 `playact2-xml` 中通过 `XmlLoader::with_script_conditions()` 启用。
+- **边界**：变量类型由黑板条目决定且保持不变；嵌套深度上限 128、运算符数上限 256。
+
+## 相关文档与许可
+
+完整语法与案例见[使用指南](../../docs/usage.md)第 12 节；XML 集成见[XML 加载器文档](../../docs/design/xml-loader.md)。
+
+Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
