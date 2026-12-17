@@ -194,13 +194,14 @@ while monitor.before_tick(&mut tree) {
 - 支持的值类型：`bool`、`i8`/`i16`/`i32`/`i64`、`u8`/`u16`/`u32`/`u64`、`f32`/`f64`、`string`。
 - `value_type` 省略时按黑板已有条目的类型推断；新 key 必须显式提供 `value_type`。
 - 自定义类型不支持在线编辑（返回失败结果，错误说明不支持的类型）。
-- 编辑通过 `tree.blackboard_mut().set` 写入（类型不匹配会失败）；成功后会更新监控镜像、
-  广播 `BlackboardChanged(Written)` 事件与 `command_result(ok=true)`。
-- 删除（`unset_blackboard`）：通过 `blackboard.unset` 删除任意类型条目；条目存在时广播
-  `BlackboardChanged(Removed)` 与 `command_result(ok=true)`；条目不存在时返回 `command_result(ok=false)`，
+- 编辑通过 `Tree::set_blackboard` 写入（类型不匹配会失败）；成功后会通知树上的其他观察者
+  `BlackboardChanged(Written)` 事件（已挂载 `Monitor::observer()` 时同步更新监控镜像）并返回 `command_result(ok=true)`。
+- 删除（`unset_blackboard`）：通过 `Tree::unset_blackboard` 删除任意类型条目并通知树观察者
+  `BlackboardChanged(Removed)`；条目存在时返回 `command_result(ok=true)`；条目不存在时返回 `command_result(ok=false)`，
   `error` 包含 `does not exist`，且不产生黑板事件。
-- 清空（`clear_blackboard`）：调用 `blackboard.clear` 清空全部条目并按排序后的 key 顺序为每个被移除条目
-  广播 `BlackboardChanged(Removed)`，随后返回 `command_result(ok=true, key="*")`；空黑板清空同样成功且不产生事件。
+- 清空（`clear_blackboard`）：调用 `Tree::clear_blackboard` 清空全部条目并按排序后的 key 顺序为每个被移除条目
+  通知树观察者 `BlackboardChanged(Removed)`，随后返回 `command_result(ok=true, key="*")`；空黑板清空同样成功且不产生事件。
+- 若未创建/挂载 `MonitorObserver`，排队命令仍会直接更新监控镜像（仅本监控实例可见，不通知其他观察者）。
 - 命令排入队列后由宿主线程在 `before_tick` / `apply_pending_commands` 中应用，因此是线程安全的
   （Tree 始终只在宿主线程访问）；当宿主暂停在节点前/后断点 hook 内时，hook 等待循环也会立即取出并应用
   排队中的编辑（通过节点上下文写入黑板并发出观察者事件与 `command_result`），无需先 `resume`/`step`。
@@ -212,7 +213,7 @@ while monitor.before_tick(&mut tree) {
 - 录制缓冲在内存中无上限（长时间录制需注意内存）；离线回放与状态重建见 7.9 节。
 - v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
 
-### 7.8 v2 测试覆盖（31 个新增测试）
+### 7.8 v2 测试覆盖（33 个新增测试）
 
 - `tests/protocol_v2.rs`（4）：v2 客户端/服务器消息往返与 JSON 标签、断点条件序列化、v2 schema 内容。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
@@ -227,6 +228,7 @@ while monitor.before_tick(&mut tree) {
 - `tests/hook_blackboard_edit.rs`（1）：暂停在节点断点 hook 内时在线黑板编辑立即应用并更新监控镜像。
 - `tests/blackboard_unset.rs`（2）：排队删除命令成功/缺失报错与快照更新、`unset_blackboard` 线格式与 schema。
 - `tests/blackboard_clear_command.rs`（2）：排队清空命令移除全部条目与结果、`clear_blackboard` 线格式与 schema。
+- `tests/observer_propagation.rs`（2）：在线编辑/删除/清空通知树上的其他观察者、未挂载监控观察者时仍更新监控镜像。
 
 ### 7.9 录制回放（离线状态重建）
 

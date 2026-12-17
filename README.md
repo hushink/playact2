@@ -183,7 +183,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **458 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目与类型化订阅及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建/JSON 持久化（含节点 tick 前/后断点暂停、断点暂停期间在线黑板编辑/删除/清空）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试。
+当前共 **460 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目与类型化订阅及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建/JSON 持久化（含节点 tick 前/后断点暂停、断点暂停期间在线黑板编辑/删除/清空并通知其他树观察者）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试。
 
 ## 许可与归属
 

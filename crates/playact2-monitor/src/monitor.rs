@@ -2,6 +2,7 @@
 //! 并承载交互控制（暂停/单步门控、断点、在线黑板编辑、录制）。
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use playact2::{
@@ -71,6 +72,7 @@ struct MonitorInner {
     control_events: broadcast::Sender<ControlNotification>,
     recording: Mutex<RecordingState>,
     installed_node_hooks: Mutex<BTreeSet<u32>>,
+    observer_attached: AtomicBool,
 }
 
 impl MonitorInner {
@@ -204,12 +206,14 @@ impl Monitor {
                 control_events,
                 recording: Mutex::new(RecordingState::default()),
                 installed_node_hooks: Mutex::new(BTreeSet::new()),
+                observer_attached: AtomicBool::new(false),
             }),
         }
     }
 
     /// 创建同步观察者（实现 `Observer`），交给 `TreeBuilder::with_observer`。
     pub fn observer(&self) -> MonitorObserver {
+        self.inner.observer_attached.store(true, Ordering::Relaxed);
         MonitorObserver {
             inner: Arc::clone(&self.inner),
         }
@@ -426,14 +430,22 @@ impl Monitor {
             let mut control = self.inner.control.lock().unwrap();
             control.pending_commands.drain(..).collect()
         };
+        let observer_attached = self.inner.observer_attached.load(Ordering::Relaxed);
         for command in commands {
-            let (request_id, key, result) =
-                execute_pending_command(tree.blackboard_mut(), &command);
-            match result {
-                Ok(events) => {
+            let (request_id, key, result) = if observer_attached {
+                execute_pending_command_on_tree(tree, &command)
+            } else {
+                let (request_id, key, result) =
+                    execute_pending_command(tree.blackboard_mut(), &command);
+                let result = result.map(|events| {
                     for event in events {
                         self.inner.handle_event(event);
                     }
+                });
+                (request_id, key, result)
+            };
+            match result {
+                Ok(()) => {
                     let _ = self
                         .inner
                         .control_events
@@ -834,4 +846,91 @@ where
         key,
         ValueView::new(parsed),
     )))
+}
+
+fn execute_pending_command_on_tree(
+    tree: &mut Tree,
+    command: &PendingBlackboardCommand,
+) -> (Option<String>, String, Result<(), String>) {
+    match command {
+        PendingBlackboardCommand::Set(command) => (
+            command.request_id.clone(),
+            command.key.clone(),
+            apply_edit_on_tree(tree, command),
+        ),
+        PendingBlackboardCommand::Unset { request_id, key } => (
+            request_id.clone(),
+            key.clone(),
+            if tree.unset_blackboard(key) {
+                Ok(())
+            } else {
+                Err(format!("blackboard key '{key}' does not exist"))
+            },
+        ),
+        PendingBlackboardCommand::Clear { request_id } => {
+            tree.clear_blackboard();
+            (request_id.clone(), "*".to_string(), Ok(()))
+        }
+    }
+}
+
+fn apply_edit_on_tree(tree: &mut Tree, command: &BlackboardEditCommand) -> Result<(), String> {
+    let type_name = match &command.value_type {
+        Some(name) => normalize_type(name)?.to_string(),
+        None => {
+            let view = tree.blackboard().get_view(&command.key).ok_or_else(|| {
+                "value_type is required when setting a new blackboard key".to_string()
+            })?;
+            infer_supported_type(view)
+                .ok_or_else(|| {
+                    format!(
+                        "cannot edit blackboard key '{}' of unsupported type '{}'",
+                        command.key,
+                        view.type_name()
+                    )
+                })?
+                .to_string()
+        }
+    };
+
+    macro_rules! dispatch {
+        ($($name:literal => $ty:ty),* $(,)?) => {
+            match type_name.as_str() {
+                $(
+                    $name => apply_typed_on_tree::<$ty>(tree, &command.key, &command.value, $name),
+                )*
+                other => Err(format!("unsupported value_type '{other}'")),
+            }
+        };
+    }
+    dispatch!(
+        "bool" => bool,
+        "i8" => i8,
+        "i16" => i16,
+        "i32" => i32,
+        "i64" => i64,
+        "u8" => u8,
+        "u16" => u16,
+        "u32" => u32,
+        "u64" => u64,
+        "f32" => f32,
+        "f64" => f64,
+        "string" => String,
+    )
+}
+
+fn apply_typed_on_tree<T>(
+    tree: &mut Tree,
+    key: &str,
+    value: &serde_json::Value,
+    type_name: &str,
+) -> Result<(), String>
+where
+    T: Clone + Send + Sync + 'static + serde::de::DeserializeOwned,
+{
+    let parsed: T = serde_json::from_value(value.clone())
+        .map_err(|err| format!("invalid value for {type_name}: {err}"))?;
+    let typed_key = Key::<T>::new(key.to_string());
+    tree.set_blackboard(&typed_key, parsed)
+        .map_err(|err| err.to_string())
 }
