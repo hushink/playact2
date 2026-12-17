@@ -4,16 +4,21 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::api::config::FromPortValues;
-use crate::api::error::{Error, LoaderError, RegistryError};
+use crate::api::config::{
+    FromPortValues, parse_port_literal, resolve_port_pointer, validate_ports,
+};
+use crate::api::error::{Error, LoaderError, PortError, RegistryError};
 use crate::api::guard::ConditionCompiler;
+use crate::api::key::Key;
 use crate::api::loader::{
     NodeDef, NodeModel, NodeModelKind, PortModel, PortModelDirection, PortValueDef, TreeDefinition,
 };
 use crate::api::manifest::{NodeKind, NodeManifest, NodeManifestInfo};
 use crate::api::node::{Node, NodeContext};
-use crate::api::port::PortDirection;
+use crate::api::observer::{BlackboardChange, ObserverEvent};
+use crate::api::port::{PortDirection, PortValue};
 use crate::api::status::Status;
+use crate::api::value::ValueView;
 
 type BuildFn = Arc<dyn Fn() -> Result<Box<dyn Node>, Error> + Send + Sync>;
 type PortsBuildFn = Arc<dyn Fn(&[PortValueDef]) -> Result<Box<dyn Node>, Error> + Send + Sync>;
@@ -408,6 +413,99 @@ impl Factory {
         )
     }
 
+    /// 以闭包注册带端口的 Action 节点；闭包通过 [`SimplePorts`] 读取输入/写入输出端口。
+    pub fn register_simple_action_with_ports<F>(
+        &mut self,
+        manifest: NodeManifestInfo,
+        tick: F,
+    ) -> Result<(), RegistryError>
+    where
+        F: for<'a> Fn(
+                &mut dyn NodeContext,
+                SimplePorts<'a>,
+            ) -> Result<Status, crate::api::NodeError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let manifest = NodeManifestInfo {
+            kind: NodeKind::Action,
+            ..manifest
+        };
+        let tick = Arc::new(tick);
+        self.register_ports_builder(manifest, move |ports| {
+            validate_ports(manifest, ports)?;
+            Ok(Box::new(SimpleLeafNodeWithPorts {
+                kind: NodeKind::Action,
+                tick: Arc::clone(&tick),
+                manifest,
+                ports: ports.to_vec(),
+            }) as Box<dyn Node>)
+        })
+    }
+
+    /// 以闭包注册带端口的 Condition 节点。
+    pub fn register_simple_condition_with_ports<F>(
+        &mut self,
+        manifest: NodeManifestInfo,
+        tick: F,
+    ) -> Result<(), RegistryError>
+    where
+        F: for<'a> Fn(
+                &mut dyn NodeContext,
+                SimplePorts<'a>,
+            ) -> Result<Status, crate::api::NodeError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let manifest = NodeManifestInfo {
+            kind: NodeKind::Condition,
+            ..manifest
+        };
+        let tick = Arc::new(tick);
+        self.register_ports_builder(manifest, move |ports| {
+            validate_ports(manifest, ports)?;
+            Ok(Box::new(SimpleLeafNodeWithPorts {
+                kind: NodeKind::Condition,
+                tick: Arc::clone(&tick),
+                manifest,
+                ports: ports.to_vec(),
+            }) as Box<dyn Node>)
+        })
+    }
+
+    /// 以闭包注册带端口的 Decorator 节点；闭包接收子节点状态与 [`SimplePorts`]。
+    pub fn register_simple_decorator_with_ports<F>(
+        &mut self,
+        manifest: NodeManifestInfo,
+        tick: F,
+    ) -> Result<(), RegistryError>
+    where
+        F: for<'a> Fn(
+                Status,
+                &mut dyn NodeContext,
+                SimplePorts<'a>,
+            ) -> Result<Status, crate::api::NodeError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let manifest = NodeManifestInfo {
+            kind: NodeKind::Decorator,
+            ..manifest
+        };
+        let tick = Arc::new(tick);
+        self.register_ports_builder(manifest, move |ports| {
+            validate_ports(manifest, ports)?;
+            Ok(Box::new(SimpleDecoratorNodeWithPorts {
+                tick: Arc::clone(&tick),
+                manifest,
+                ports: ports.to_vec(),
+            }) as Box<dyn Node>)
+        })
+    }
+
     fn wildcard_match(pattern: &str, text: &str) -> bool {
         let pattern: Vec<char> = pattern.chars().collect();
         let text: Vec<char> = text.chars().collect();
@@ -583,6 +681,183 @@ where
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, crate::api::NodeError> {
         let child_status: Status = ctx.tick_child(0)?.into();
         (self.tick)(child_status, ctx)
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), crate::api::NodeError> {
+        ctx.halt_child(0)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Decorator
+    }
+}
+
+/// 闭包简易节点可访问的端口视图（读取输入端口、写入输出端口）。
+#[derive(Debug, Clone, Copy)]
+pub struct SimplePorts<'a> {
+    manifest: NodeManifestInfo,
+    ports: &'a [PortValueDef],
+}
+
+impl<'a> SimplePorts<'a> {
+    pub fn manifest(&self) -> NodeManifestInfo {
+        self.manifest
+    }
+
+    /// 原始端口文本（未解析指针/字面量）。
+    pub fn raw(&self, name: &str) -> Option<&'a str> {
+        self.ports
+            .iter()
+            .find(|port| port.port == name)
+            .map(|port| port.value.as_str())
+    }
+
+    fn input_parts<T>(&self, name: &str) -> Result<(String, Option<T>), Error>
+    where
+        T: PortValue + Clone,
+    {
+        let port = self.manifest.port(name).ok_or_else(|| {
+            Error::from(PortError::UnknownPort {
+                port: name.to_string(),
+            })
+        })?;
+        let mut key_name = name.to_string();
+        let mut default = match port.default_value {
+            Some(raw) => Some(parse_port_literal::<T>(port, raw)?),
+            None => None,
+        };
+        if let Some(raw) = self.raw(name) {
+            if let Some(pointer) = resolve_port_pointer(raw, name) {
+                key_name = pointer.to_string();
+            } else {
+                default = Some(parse_port_literal::<T>(port, raw)?);
+            }
+        }
+        Ok((key_name, default))
+    }
+
+    /// 读取输入端口（与宏生成 `Input<T>::get` 相同规则：指针→黑板，字面量/默认→缺省值）。
+    pub fn get<T>(&self, ctx: &dyn NodeContext, name: &str) -> Result<T, Error>
+    where
+        T: PortValue + Clone,
+    {
+        let (key_name, default) = self.input_parts::<T>(name)?;
+        if let Some(value) = ctx.blackboard().get(&Key::<T>::new(key_name.clone()))? {
+            return Ok(value);
+        }
+        default.ok_or_else(|| Error::from(PortError::MissingValue { port: key_name }))
+    }
+
+    /// 读取可选输入端口；缺省且有默认/指针值时返回对应值，必填缺失返回 `MissingRequired`。
+    pub fn get_optional<T>(&self, ctx: &dyn NodeContext, name: &str) -> Result<Option<T>, Error>
+    where
+        T: PortValue + Clone,
+    {
+        let port = self.manifest.port(name).ok_or_else(|| {
+            Error::from(PortError::UnknownPort {
+                port: name.to_string(),
+            })
+        })?;
+        let (key_name, default) = self.input_parts::<T>(name)?;
+        if let Some(value) = ctx.blackboard().get(&Key::<T>::new(key_name))? {
+            return Ok(Some(value));
+        }
+        if let Some(default) = default {
+            return Ok(Some(default));
+        }
+        if port.required {
+            return Err(Error::from(PortError::MissingRequired {
+                port: name.to_string(),
+            }));
+        }
+        Ok(None)
+    }
+
+    /// 写入输出端口（必须为 `{key}` / `=` 指针），并发出 `BlackboardChanged` 事件。
+    pub fn set<T>(&self, ctx: &mut dyn NodeContext, name: &str, value: T) -> Result<(), Error>
+    where
+        T: PortValue + Clone,
+    {
+        if self.manifest.port(name).is_none() {
+            return Err(Error::from(PortError::UnknownPort {
+                port: name.to_string(),
+            }));
+        }
+        let raw = self.raw(name).ok_or_else(|| {
+            Error::from(PortError::MissingRequired {
+                port: name.to_string(),
+            })
+        })?;
+        let key_name = resolve_port_pointer(raw, name).ok_or_else(|| {
+            Error::from(PortError::LiteralNotAllowed {
+                port: name.to_string(),
+            })
+        })?;
+        ctx.blackboard_mut()
+            .set(&Key::<T>::new(key_name.to_string()), value.clone())?;
+        ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::written(
+            key_name,
+            ValueView::new(value),
+        )));
+        Ok(())
+    }
+}
+
+struct SimpleLeafNodeWithPorts<F> {
+    kind: NodeKind,
+    tick: Arc<F>,
+    manifest: NodeManifestInfo,
+    ports: Vec<PortValueDef>,
+}
+
+impl<F> Node for SimpleLeafNodeWithPorts<F>
+where
+    F: for<'a> Fn(&mut dyn NodeContext, SimplePorts<'a>) -> Result<Status, crate::api::NodeError>
+        + Send
+        + Sync
+        + 'static,
+{
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, crate::api::NodeError> {
+        let ports = SimplePorts {
+            manifest: self.manifest,
+            ports: &self.ports,
+        };
+        (self.tick)(ctx, ports)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), crate::api::NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        self.kind
+    }
+}
+
+struct SimpleDecoratorNodeWithPorts<F> {
+    tick: Arc<F>,
+    manifest: NodeManifestInfo,
+    ports: Vec<PortValueDef>,
+}
+
+impl<F> Node for SimpleDecoratorNodeWithPorts<F>
+where
+    F: for<'a> Fn(
+            Status,
+            &mut dyn NodeContext,
+            SimplePorts<'a>,
+        ) -> Result<Status, crate::api::NodeError>
+        + Send
+        + Sync
+        + 'static,
+{
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, crate::api::NodeError> {
+        let child_status: Status = ctx.tick_child(0)?.into();
+        let ports = SimplePorts {
+            manifest: self.manifest,
+            ports: &self.ports,
+        };
+        (self.tick)(child_status, ctx, ports)
     }
 
     fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), crate::api::NodeError> {

@@ -28,7 +28,7 @@ pub use observer::{
     Observer, ObserverEvent, ObserverId, TreeSnapshot,
 };
 pub use port::{InOut, Input, Output, PortDirection, PortValue};
-pub use registry::{Factory, NodeRegistration, RegisterOptions};
+pub use registry::{Factory, NodeRegistration, RegisterOptions, SimplePorts};
 pub use status::{NodeState, Status, TickOutcome};
 pub use value::ValueView;
 

@@ -129,6 +129,10 @@
   - `register_simple_condition(name, Fn(&mut dyn NodeContext) -> Result<Status, NodeError>)`（`NodeKind::Condition`，无端口）；
   - `register_simple_decorator(name, Fn(Status, &mut dyn NodeContext) -> Result<Status, NodeError>)`（`NodeKind::Decorator`；引擎先 tick 唯一子节点并把其结果传入闭包，halt 时中止子节点）；
   - 闭包要求 `Send + Sync + 'static`，可通过 `NodeContext` 读写黑板、时钟与子节点；`halt` 对 action/condition 为空操作。
+- 带端口闭包节点：`register_simple_action_with_ports` / `register_simple_condition_with_ports` / `register_simple_decorator_with_ports` 接收 `NodeManifestInfo`，闭包额外获得 `SimplePorts`：
+  - `SimplePorts::get<T>` / `get_optional<T>` 按与宏生成 `Input<T>` 相同规则解析端口（`{key}`/`=` 指针读黑板，字面量/manifest 默认值作为缺省）；
+  - `SimplePorts::set<T>` 写入输出端口（必须 `{key}`/`=` 指针）并发出 `BlackboardChanged` 观察者事件；`raw(name)` 返回原始端口文本；
+  - 节点构建时执行 `validate_ports`（未知/缺失必填端口报错）。
 - 重名默认返回 `RegistryError::DuplicateName`；`allow_replace = true` 才替换。
 - 查询：`manifest(name) -> Option<NodeManifestInfo>`、`node_models() -> Vec<NodeModel>`（由全部已注册 manifest 生成 `TreeNodesModel` 模型，按注册名排序）、`contains(name)`、`build(name) -> Result<Box<dyn Node>, Error>`（未知返回 `RegistryError::UnknownNode`）。
 - 节点替换规则：`add_node_substitution(filter, |def, path| ...)`、`add_node_type_substitution(filter, target_name)`、`clear_node_substitutions()`；
@@ -247,6 +251,7 @@
 - `cargo test`（含 doc-test）全绿。
 - 契约测试覆盖：状态机与 halt 传播、端口语义、黑板类型校验、注册表/manifest、Observer 事件、guard/hook、Executor/Clock 注入、加载 IR/转换。
 - `crates/playact2/tests/simple_nodes.rs`（4 个）：闭包注册 Action/Condition/Decorator 的 manifest 类型与执行、装饰器接收子节点状态、子节点数校验与闭包错误传播。
+- `crates/playact2/tests/simple_nodes_ports.rs`（4 个）：带端口闭包 Action/Condition/Decorator 读取字面量/指针输入、写入输出指针并发事件、端口校验与错误传播。
 - `crates/playact2/tests/node_error_conversions.rs`（3 个）：`BlackboardError`/`PortError` 转换为 `NodeError`（含 source 链）及闭包内 `?` 直接传播黑板错误。
 - `crates/playact2/tests/instantiate_tree_with.rs`（2 个）：`Factory::instantiate_tree_with` 注入 `ManualClock`（驱动 `Sleep`）与 `Observer`。
 - `crates/playact2/tests/builtin_port_pointers.rs`（5 个）：`Sleep`/`Delay`/`Timeout`/`Repeat`/`RetryUntilSuccessful`/`Parallel`/`ParallelAll`/`RunOnce`/`Loop* if_empty`/`Finally halt_timeout_msec` 参数端口通过 `{key}` 黑板指针读取。
