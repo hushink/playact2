@@ -131,6 +131,26 @@ XML 中的前置/后置条件属性（`_failureIf`、`_successIf`、`_skipIf`、
 由 `ScriptConditionCompiler` 编译为 `Guard`/`Hook`：通过 `Factory::set_condition_compiler(Arc::new(ScriptConditionCompiler))` 注入，
 并使用 `XmlLoader::new().with_script_conditions()` 启用加载（默认仍拒绝以保持向后兼容）；详见 [前后置条件](conditions.md)。
 
+### 便捷工厂扩展：`ScriptFactoryExt`
+
+```rust
+use std::sync::Arc;
+use playact2::Factory;
+use playact2_script::{ScriptEnums, ScriptFactoryExt};
+
+let enums = Arc::new(ScriptEnums::new().with_enum("BLUE", 3).with_enum("DANGER", 2));
+let mut factory = Factory::new();
+factory.register_builtins()?;
+factory.register_script_nodes(Some(Arc::clone(&enums)))?;      // 注册 Script/ScriptCondition/Precondition/TestNode 并共享枚举
+factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML 条件脚本使用同一枚举表
+```
+
+- `register_script_nodes(enums: Option<Arc<ScriptEnums>>)`：通过 `register_ports_builder` 注册四个节点（重名默认报错）；
+  提供 `enums` 时所有节点通过 `.with_enums` 共享同一枚举表。
+- `set_script_condition_compiler(enums: Option<Arc<ScriptEnums>>)`：`Some` 使用 `ScriptConditionCompilerWithEnums`，
+  `None` 使用无枚举的 `ScriptConditionCompiler`。
+- 适用于从 XML/配置加载的 `<Script>`、`<ScriptCondition>`、`<Precondition>`、`<TestNode>` 与条件属性脚本检索同一批枚举常量。
+
 ## 与上游 BehaviorTree.CPP 脚本的差异
 
 - 布尔固定以 `Int(0/1)` 表示，没有独立的 `Any` 类型擦除层。
@@ -151,4 +171,5 @@ cargo test -p playact2-script
 覆盖字面量/非法字面量、赋值与类型不可变、算术/优先级/溢出/数值字符串转换、位运算、比较、逻辑短路、三元、`..` 格式化、
 深度与运算符限制、顶层 API、`BlackboardEnv` 类型映射与错误，`Script`/`ScriptCondition` 节点在树中的执行与错误传播，
 以及 `Precondition` 的 manifest/端口校验、`else` 状态、续跑期间不重算条件、完成后重算、halt 清理与黑板副作用；
-`ScriptEnums` 枚举常量求值/赋值类型保留/变量遮蔽/未知标识符、脚本节点与 `Precondition` 的 `.with_enums`、带枚举表的条件编译器。
+`ScriptEnums` 枚举常量求值/赋值类型保留/变量遮蔽/未知标识符、脚本节点与 `Precondition` 的 `.with_enums`、带枚举表的条件编译器、
+`ScriptFactoryExt` 批量注册与条件编译器切换（`playact2-xml` 侧另有 XML 节点/条件共享枚举的端到端测试 `tests/xml_enums.rs`）。
