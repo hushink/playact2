@@ -2,7 +2,7 @@
 
 use playact2::{Blackboard, BlackboardError, Key, ValueView};
 
-use crate::{ScriptEnums, ScriptError, ScriptValue};
+use crate::{ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
 /// 脚本变量环境：按名称读写变量（对应黑板块/枚举表等宿主容器）。
 pub trait ScriptEnv {
@@ -36,6 +36,7 @@ pub trait ScriptEnv {
 pub struct BlackboardEnv<'a> {
     blackboard: &'a mut Blackboard,
     enums: Option<&'a ScriptEnums>,
+    functions: Option<std::sync::Arc<ScriptFunctions>>,
 }
 
 impl<'a> BlackboardEnv<'a> {
@@ -43,6 +44,7 @@ impl<'a> BlackboardEnv<'a> {
         Self {
             blackboard,
             enums: None,
+            functions: None,
         }
     }
 
@@ -51,7 +53,14 @@ impl<'a> BlackboardEnv<'a> {
         Self {
             blackboard,
             enums: Some(enums),
+            functions: None,
         }
+    }
+
+    /// 绑定共享自定义函数表（内置函数名优先）。
+    pub fn with_functions(mut self, functions: std::sync::Arc<ScriptFunctions>) -> Self {
+        self.functions = Some(functions);
+        self
     }
 }
 
@@ -156,6 +165,16 @@ impl ScriptEnv for BlackboardEnv<'_> {
 
     fn get_enum(&self, name: &str) -> Option<i64> {
         self.enums.and_then(|enums| enums.get(name))
+    }
+
+    fn call_function(
+        &mut self,
+        name: &str,
+        args: &[ScriptValue],
+    ) -> Option<Result<ScriptValue, ScriptError>> {
+        self.functions
+            .as_ref()
+            .and_then(|functions| functions.call(name, args))
     }
 
     fn set(&mut self, name: &str, value: &ScriptValue) -> Result<(), ScriptError> {

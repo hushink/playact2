@@ -8,17 +8,21 @@ use playact2::{
     required_port_value, validate_ports,
 };
 
-use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptValue};
+use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
 fn run_script(
     script: &Script,
     ctx: &mut dyn NodeContext,
     enums: Option<&ScriptEnums>,
+    functions: Option<&Arc<ScriptFunctions>>,
 ) -> Result<ScriptValue, NodeError> {
     let mut env = match enums {
         Some(enums) => BlackboardEnv::with_enums(ctx.blackboard_mut(), enums),
         None => BlackboardEnv::new(ctx.blackboard_mut()),
     };
+    if let Some(functions) = functions {
+        env = env.with_functions(Arc::clone(functions));
+    }
     script
         .eval(&mut env)
         .map_err(|error| NodeError::new(format!("script error: {error}")))
@@ -47,6 +51,7 @@ fn parse_else_status(raw: &str) -> Result<Status, String> {
 pub struct ScriptNode {
     script: Script,
     enums: Option<Arc<ScriptEnums>>,
+    functions: Option<Arc<ScriptFunctions>>,
 }
 
 impl ScriptNode {
@@ -55,6 +60,7 @@ impl ScriptNode {
         Ok(Self {
             script: Script::parse(source)?,
             enums: None,
+            functions: None,
         })
     }
 
@@ -63,6 +69,7 @@ impl ScriptNode {
         Self {
             script,
             enums: None,
+            functions: None,
         }
     }
 
@@ -71,11 +78,22 @@ impl ScriptNode {
         self.enums = Some(enums);
         self
     }
+
+    /// 绑定共享自定义函数表。
+    pub fn with_functions(mut self, functions: Arc<ScriptFunctions>) -> Self {
+        self.functions = Some(functions);
+        self
+    }
 }
 
 impl Node for ScriptNode {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        run_script(&self.script, ctx, self.enums.as_deref())?;
+        run_script(
+            &self.script,
+            ctx,
+            self.enums.as_deref(),
+            self.functions.as_ref(),
+        )?;
         Ok(Status::Success)
     }
 
@@ -112,6 +130,7 @@ impl FromPortValues for ScriptNode {
 pub struct ScriptConditionNode {
     script: Script,
     enums: Option<Arc<ScriptEnums>>,
+    functions: Option<Arc<ScriptFunctions>>,
 }
 
 impl ScriptConditionNode {
@@ -120,6 +139,7 @@ impl ScriptConditionNode {
         Ok(Self {
             script: Script::parse(source)?,
             enums: None,
+            functions: None,
         })
     }
 
@@ -128,6 +148,7 @@ impl ScriptConditionNode {
         Self {
             script,
             enums: None,
+            functions: None,
         }
     }
 
@@ -136,11 +157,22 @@ impl ScriptConditionNode {
         self.enums = Some(enums);
         self
     }
+
+    /// 绑定共享自定义函数表。
+    pub fn with_functions(mut self, functions: Arc<ScriptFunctions>) -> Self {
+        self.functions = Some(functions);
+        self
+    }
 }
 
 impl Node for ScriptConditionNode {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        let value = run_script(&self.script, ctx, self.enums.as_deref())?;
+        let value = run_script(
+            &self.script,
+            ctx,
+            self.enums.as_deref(),
+            self.functions.as_ref(),
+        )?;
         Ok(if value.truthy() {
             Status::Success
         } else {
@@ -184,6 +216,7 @@ pub struct PreconditionNode {
     else_status: Status,
     still_executing_child: bool,
     enums: Option<Arc<ScriptEnums>>,
+    functions: Option<Arc<ScriptFunctions>>,
 }
 
 impl PreconditionNode {
@@ -199,6 +232,7 @@ impl PreconditionNode {
             else_status,
             still_executing_child: false,
             enums: None,
+            functions: None,
         })
     }
 
@@ -209,12 +243,19 @@ impl PreconditionNode {
             else_status,
             still_executing_child: false,
             enums: None,
+            functions: None,
         }
     }
 
     /// 绑定枚举常量表。
     pub fn with_enums(mut self, enums: Arc<ScriptEnums>) -> Self {
         self.enums = Some(enums);
+        self
+    }
+
+    /// 绑定共享自定义函数表。
+    pub fn with_functions(mut self, functions: Arc<ScriptFunctions>) -> Self {
+        self.functions = Some(functions);
         self
     }
 }
@@ -227,7 +268,12 @@ impl Node for PreconditionNode {
             return Ok(Status::from(outcome));
         }
 
-        let condition = run_script(&self.script, ctx, self.enums.as_deref())?;
+        let condition = run_script(
+            &self.script,
+            ctx,
+            self.enums.as_deref(),
+            self.functions.as_ref(),
+        )?;
         if !condition.truthy() {
             return Ok(self.else_status);
         }
