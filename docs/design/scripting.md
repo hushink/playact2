@@ -176,7 +176,7 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML 条件�
 
 - 布尔固定以 `Int(0/1)` 表示，没有独立的 `Any` 类型擦除层。
 - 支持内置函数调用（`abs`/`min`/`max`/`int`/`double`/`string`）与通过 `ScriptEnv::call_function` 提供宿主自定义函数；不支持脚本内函数声明、类型声明等高级语法，只支持上述表达式子集（含 `//` 与 `/* ... */` 注释）。
-- 标识符仍以字母/下划线开头（不支持上游允许的 `@` 前缀，现有契约测试固定 `@bad` 为解析错误）。
+- 标识符与上游一致：起始字符可为字母、下划线或 `@`（后续字符为字母/数字/下划线），标识符文本包含 `@`（如 `@value` 作为完整变量名查找/写入黑板）。
 - 枚举常量表通过 `ScriptEnums` / `ScriptEnv::get_enum` 提供（变量优先于枚举）；注意枚举值返回 `Int(i64)`，写入已存在的 `i32`/`bool` 黑板条目时按现有条目类型写回，新条目按 `i64` 创建（与上游 C++ `int` 不同）。
 - 字符串支持常见反斜杠转义序列（`\\ \' \" \n \r \t \0`、`\xNN` 与 `\u{...}`），也仍可用另一种引号嵌入（与上游测试用法一致）。
 - `+` 的字符串规则收敛为：双方均为字符串时拼接，否则按数值转换（含数值字符串）。
@@ -196,5 +196,6 @@ cargo test -p playact2-script
 顶层 API、`BlackboardEnv` 类型映射与错误，`Script`/`ScriptCondition` 节点在树中的执行与错误传播，
 以及 `Precondition` 的 manifest/端口校验、`else` 状态、续跑期间不重算条件、完成后重算、halt 清理与黑板副作用；
 `blackboard_events.rs`（4 个测试）：`Script`/`ScriptCondition`/`Precondition`/`TestNode` 脚本写入发出 `BlackboardChanged` 事件（含保留已有条目类型）与 `BlackboardEnv::take_changes`；
+`at_identifiers.rs`（2 个测试）：`@` 前缀标识符解析、求值/黑板写入使用完整名称，未找到时返回求值错误；
 `ScriptEnums` 枚举常量求值/赋值类型保留/变量遮蔽/未知标识符、脚本节点与 `Precondition` 的 `.with_enums`、带枚举表的条件编译器、
 `ScriptFactoryExt` 批量注册与条件编译器切换（`playact2-xml` 侧另有 XML 节点/条件共享枚举的端到端测试 `tests/xml_enums.rs`）。

@@ -83,7 +83,7 @@ fn invalid_literals_are_parse_errors() {
         Script::parse("\"mismatch'"),
         Err(ScriptError::Parse(_))
     ));
-    assert!(matches!(Script::parse("@bad"), Err(ScriptError::Parse(_))));
+    assert!(matches!(Script::parse("$bad"), Err(ScriptError::Parse(_))));
     assert!(matches!(Script::parse(""), Err(ScriptError::Parse(_))));
     assert!(matches!(
         Script::parse("   ;  "),

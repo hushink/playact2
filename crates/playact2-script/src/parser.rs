@@ -228,7 +228,7 @@ impl<'a> Lexer<'a> {
             b'?' => self.single(Token::Question),
             b'\'' | b'"' => self.lex_string(byte),
             b'0'..=b'9' => self.lex_number(),
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.lex_ident(),
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'@' => self.lex_ident(),
             _ => self.lex_operator(),
         }
     }
@@ -311,6 +311,7 @@ impl<'a> Lexer<'a> {
 
     fn lex_ident(&mut self) -> Result<Token, ScriptError> {
         let start = self.pos;
+        self.pos += 1;
         while self
             .peek_byte()
             .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
