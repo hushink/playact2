@@ -44,6 +44,7 @@
   - `set(&Key<T>, T) -> Result<(), BlackboardError>`：同 key 已存不同类型时返回 `TypeMismatch`，不覆盖。
   - `remove(&Key<T>) -> Result<Option<T>, BlackboardError>`：类型不匹配时返回错误且不移除。
   - `contains(&str)`、`get_view(&str) -> Option<&ValueView>`、`snapshot() -> BlackboardSnapshot`（按 key 排序，确定性）。
+  - `clear() -> Vec<String>`：清空全部条目并按 key 排序返回被移除的条目名；每个条目触发订阅回调（`None`）。
   - `subscribe_entry(|key: &str, value: Option<&ValueView>| ...) -> BlackboardSubscription`：订阅全部条目变更，`set`/`copy_entry` 目标给 `Some(最新值视图)`，`remove`/`unset` 给 `None`；失败的写入/删除/复制（类型不匹配或源不存在）不触发；回调在写线程同步调用，按订阅顺序执行，释放/`unsubscribe()` 后不再触发。回调覆盖所有写入路径，包括 `blackboard_mut()` 直接修改与端口/节点写入。
   - `subscribe_key(&Key<T>, |Option<&T>| ...) -> BlackboardSubscription`：基于 `subscribe_entry` 的类型化便利包装，仅对同名 key 触发，写入值可 downcast 为 `T` 时给 `Some(&T)`，删除或类型不匹配给 `None`。
   - `Blackboard::clone()` 克隆条目与写入序号但不复制订阅；`Debug` 仅输出条目与序号。
@@ -144,7 +145,7 @@
   - `tick_until_complete(&mut self) -> Result<NodeState, Error>`：循环调用内部 tick 步骤直到根节点状态不再是 `Running`；**不内置 sleep/节流**，循环节奏由调用方控制。
   - `halt(&mut self) -> Result<(), Error>`：中止整棵树（根节点按 4.3 处理，控制/装饰节点向运行中的子节点传播）。
   - 只读/注入访问：`root_id()`、`node_count()`、`node_id(full_path)`、`state(id)`、`full_path(id)`、`blackboard()`、`blackboard_mut()`、`tree_snapshot()`、`blackboard_snapshot()`。
-  - 带事件通知的黑板变更（供宿主/工具在 tick 外同步观察者与监控镜像）：`set_blackboard(&Key<T>, T)`、`remove_blackboard(&Key<T>)`、`unset_blackboard(&str)`、`copy_blackboard_entry(source, target)`。成功变更时发出 `BlackboardChanged(Written/Removed)`；类型不匹配/条目不存在时不发事件。
+  - 带事件通知的黑板变更（供宿主/工具在 tick 外同步观察者与监控镜像）：`set_blackboard(&Key<T>, T)`、`remove_blackboard(&Key<T>)`、`unset_blackboard(&str)`、`copy_blackboard_entry(source, target)`、`clear_blackboard() -> Vec<String>`。成功变更时发出 `BlackboardChanged(Written/Removed)`；类型不匹配/条目不存在时不发事件；`clear_blackboard` 按排序后的 key 逐个发出 `Removed`。
 - **Rust 原生类型安全构建**（`runtime/builder.rs`）：
   - `NodeBuilder::new(node)` / 自由函数 `node(node)`：包装节点实例；`.named(...)`、`.child(...)`、`.with_guard(Box<dyn Guard>)`、`.with_hook(Box<dyn Hook>)`。
   - `TreeBuilder::new()`：`.with_observer(Box<dyn Observer>)`、`.with_clock(Box<dyn Clock>)`、`.with_executor(Box<dyn Executor>)`、`.with_blackboard(Blackboard)`；`.build(root_builder) -> Result<Tree, Error>` 内部调用 `Node::validate_children` 做结构校验（路径前缀 `node '<full_path>': ...`）。

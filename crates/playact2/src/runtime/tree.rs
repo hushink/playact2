@@ -49,6 +49,19 @@ impl Tree {
         &self.slots[id.raw() as usize].full_path
     }
 
+    /// 清空黑板全部条目，按排序后的 key 顺序为每个条目发出 `BlackboardChanged(Removed)` 事件，
+    /// 返回被移除的 key 列表。
+    pub fn clear_blackboard(&mut self) -> Vec<String> {
+        let keys = self.blackboard.clear();
+        for key in &keys {
+            emit(
+                &mut self.observers,
+                &ObserverEvent::BlackboardChanged(BlackboardChange::removed(key.clone())),
+            );
+        }
+        keys
+    }
+
     /// 只读访问黑板。
     pub fn blackboard(&self) -> &Blackboard {
         &self.blackboard

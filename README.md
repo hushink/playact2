@@ -14,7 +14,7 @@
 - **v1 核心节点（16 个）**：`Sequence`、`Fallback`、`ReactiveSequence`、`ReactiveFallback`、`Parallel`、`IfThenElse`、`WhileDoElse`、`Inverter`、`ForceSuccess`、`ForceFailure`、`RetryUntilSuccessful`、`Repeat`、`SubTree`、`AlwaysSuccess`、`AlwaysFailure`、`Sleep`（附组合器函数 `seq()`、`fallback()`、`repeat(n)` 等）。
 - **高级节点（5 个）**：`Timeout`、`Delay`、`RunOnce`、`KeepRunningUntilFailure`、`TryCatch`（全部支持 manifest/注册/XML 实例化）。
 - **扩展控制节点**：`ParallelAll`、`Switch2`..`Switch6`、`SequenceWithMemory`、`Finally`（全部支持 manifest/注册/XML 实例化）。
-- **黑板操作与更新检测**：`SetBlackboard`、`UnsetBlackboard`、`WasEntryUpdated`、`SkipUnlessUpdated`、`WaitValueUpdate`；黑板为条目维护写入序号、支持类型安全复制/删除与 `subscribe_entry`/`subscribe_key` 条目变更订阅（写/删/复制回调，所有写入路径均触发）。
+- **黑板操作与更新检测**：`SetBlackboard`、`UnsetBlackboard`、`WasEntryUpdated`、`SkipUnlessUpdated`、`WaitValueUpdate`；黑板为条目维护写入序号、支持类型安全复制/删除/清空与 `subscribe_entry`/`subscribe_key` 条目变更订阅（写/删/复制/清空回调，所有写入路径均触发）。
 - **Loop 节点族**：`LoopInt`、`LoopBool`、`LoopDouble`、`LoopString` 支持静态分号队列、黑板 `Vec<T>` 复制、`SharedQueue<T>` 原地消费与 `String` 动态队列。
 - **队列消费节点**：泛型 `PopFromQueue<T>`、`QueueSize<T>`、`ConsumeQueue<T>`（配合 `SharedQueue<T>`，使用 `Factory::register_ports_as::<T>(name)` 自定义名称注册）。
 - **BT.CPP v4 兼容 XML**：`XmlLoader` 读取（`BTCPP_format="4"`、`<include>`、`<SubTree>` 端口重映射展开、`<TreeNodesModel>` 模型/端口/`MetadataFields` 元数据解析、子树默认端口重映射与可选严格必填端口校验、`load_models`、忽略 `_description`/`_fullpath`/`_uid` 元数据属性）与 `XmlWriter` 写出（子树边界提取/去重/改名、`TreeNodesModel` 与 `MetadataFields` 写出、`Factory::node_models()` + `write_nodes_model_xml` 生成模型文档、转义）。
@@ -183,7 +183,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **450 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目与类型化订阅及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建（含节点 tick 前/后断点暂停、断点暂停期间在线黑板编辑与在线删除）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试。
+当前共 **452 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目与类型化订阅及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建（含节点 tick 前/后断点暂停、断点暂停期间在线黑板编辑与在线删除）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试。
 
 ## 许可与归属
 

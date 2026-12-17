@@ -229,6 +229,16 @@ impl Blackboard {
         existed
     }
 
+    /// 清空全部条目并按 key 排序返回被移除的条目名；每个条目都会触发订阅回调（`None`）。
+    pub fn clear(&mut self) -> Vec<String> {
+        let mut keys: Vec<String> = self.entries.drain().map(|(key, _)| key).collect();
+        keys.sort();
+        for key in &keys {
+            self.notify_listeners(key);
+        }
+        keys
+    }
+
     /// 将 `source` 的值连同类型复制到 `target`。
     ///
     /// `source` 不存在返回 `Ok(false)`；`target` 已存在但类型不同返回
