@@ -85,7 +85,8 @@ tokio::spawn(server.run());
 - 注意：核心在端口 `Output`/`InOut::set` 写入、`SetBlackboard`/`UnsetBlackboard` 节点以及
   宿主的 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`
   调用时发出 `BlackboardChanged` 事件；`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入/删除
-  不会产生事件（镜像也不会更新）。
+  不会产生事件（镜像也不会更新）；若只需本进程内感知任意写入（含 `blackboard_mut()`），可使用
+  `Blackboard::subscribe_entry` 条目订阅。
 
 ## 5. 连接生命周期
 

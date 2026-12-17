@@ -1,6 +1,8 @@
 //! 类型化黑板：`String -> ValueView`，值域为任意 `Clone + Send + Sync + 'static` Rust 类型。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::sync::{Arc, Mutex};
 
 use crate::api::error::BlackboardError;
 use crate::api::key::Key;
@@ -13,16 +15,107 @@ struct Entry {
     sequence_id: u64,
 }
 
+type ListenerCallback = Box<dyn FnMut(&str, Option<&ValueView>) + Send + 'static>;
+
+#[derive(Default)]
+struct ListenerStore {
+    next_id: usize,
+    listeners: BTreeMap<usize, Arc<Mutex<ListenerCallback>>>,
+}
+
+/// 黑板条目订阅句柄；Drop 或 [`BlackboardSubscription::unsubscribe`] 时取消订阅。
+pub struct BlackboardSubscription {
+    store: Arc<Mutex<ListenerStore>>,
+    id: usize,
+}
+
+impl BlackboardSubscription {
+    /// 取消订阅（等价于 drop）。
+    pub fn unsubscribe(self) {}
+}
+
+impl Drop for BlackboardSubscription {
+    fn drop(&mut self) {
+        let mut store = self.store.lock().unwrap_or_else(|err| err.into_inner());
+        store.listeners.remove(&self.id);
+    }
+}
+
+impl fmt::Debug for BlackboardSubscription {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BlackboardSubscription")
+            .field("id", &self.id)
+            .finish()
+    }
+}
+
 /// 类型擦除的键值存储。
-#[derive(Debug, Default, Clone)]
+#[derive(Default)]
 pub struct Blackboard {
     entries: HashMap<String, Entry>,
     next_sequence: u64,
+    listeners: Arc<Mutex<ListenerStore>>,
+}
+
+impl Clone for Blackboard {
+    /// 克隆条目与写入序号；订阅回调不会复制到新实例。
+    fn clone(&self) -> Self {
+        Self {
+            entries: self.entries.clone(),
+            next_sequence: self.next_sequence,
+            listeners: Arc::new(Mutex::new(ListenerStore::default())),
+        }
+    }
+}
+
+impl fmt::Debug for Blackboard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Blackboard")
+            .field("entries", &self.entries)
+            .field("next_sequence", &self.next_sequence)
+            .finish()
+    }
 }
 
 impl Blackboard {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 订阅黑板上的条目变更（写入/删除/复制）。
+    ///
+    /// 回调在写入线程同步调用，参数为 `(key, latest_value)`：写入/复制目标为 `Some(view)`，
+    /// 删除为 `None`；类型不匹配等失败操作不触发回调。
+    pub fn subscribe_entry<F>(&self, callback: F) -> BlackboardSubscription
+    where
+        F: FnMut(&str, Option<&ValueView>) + Send + 'static,
+    {
+        let mut store = self.listeners.lock().unwrap_or_else(|err| err.into_inner());
+        store.next_id += 1;
+        let id = store.next_id;
+        store
+            .listeners
+            .insert(id, Arc::new(Mutex::new(Box::new(callback))));
+        drop(store);
+        BlackboardSubscription {
+            store: Arc::clone(&self.listeners),
+            id,
+        }
+    }
+
+    fn notify_listeners(&self, key: &str) {
+        let snapshot: Vec<Arc<Mutex<ListenerCallback>>> = {
+            let store = self.listeners.lock().unwrap_or_else(|err| err.into_inner());
+            store.listeners.values().cloned().collect()
+        };
+        if snapshot.is_empty() {
+            return;
+        }
+        let view = self.entries.get(key).map(|entry| &entry.view);
+        for callback in snapshot {
+            let mut callback = callback.lock().unwrap_or_else(|err| err.into_inner());
+            callback(key, view);
+        }
     }
 
     /// 读取并 clone 值；不存在返回 `Ok(None)`，类型不匹配返回 `TypeMismatch`。
@@ -66,6 +159,7 @@ impl Blackboard {
                 sequence_id,
             },
         );
+        self.notify_listeners(key.name());
         Ok(())
     }
 
@@ -83,10 +177,14 @@ impl Blackboard {
                 actual: existing.view.type_name(),
             });
         }
-        Ok(self
+        let removed = self
             .entries
             .remove(key.name())
-            .and_then(|entry| entry.view.downcast_ref::<T>().cloned()))
+            .and_then(|entry| entry.view.downcast_ref::<T>().cloned());
+        if removed.is_some() {
+            self.notify_listeners(key.name());
+        }
+        Ok(removed)
     }
 
     /// 是否存在该名称的条目。
@@ -108,7 +206,11 @@ impl Blackboard {
 
     /// 移除任意类型的条目；返回条目此前是否存在。
     pub fn unset(&mut self, key: &str) -> bool {
-        self.entries.remove(key).is_some()
+        let existed = self.entries.remove(key).is_some();
+        if existed {
+            self.notify_listeners(key);
+        }
+        existed
     }
 
     /// 将 `source` 的值连同类型复制到 `target`。
@@ -136,6 +238,7 @@ impl Blackboard {
                 sequence_id,
             },
         );
+        self.notify_listeners(target);
         Ok(true)
     }
 

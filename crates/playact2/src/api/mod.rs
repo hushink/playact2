@@ -1,4 +1,4 @@
-pub use blackboard::{Blackboard, BlackboardSnapshot};
+pub use blackboard::{Blackboard, BlackboardSnapshot, BlackboardSubscription};
 pub use clock::{Clock, SystemClock};
 pub use config::{
     FromPortValues, optional_port_value, parse_port_literal, port_value, required_port_value,

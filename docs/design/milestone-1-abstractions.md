@@ -44,6 +44,8 @@
   - `set(&Key<T>, T) -> Result<(), BlackboardError>`：同 key 已存不同类型时返回 `TypeMismatch`，不覆盖。
   - `remove(&Key<T>) -> Result<Option<T>, BlackboardError>`：类型不匹配时返回错误且不移除。
   - `contains(&str)`、`get_view(&str) -> Option<&ValueView>`、`snapshot() -> BlackboardSnapshot`（按 key 排序，确定性）。
+  - `subscribe_entry(|key: &str, value: Option<&ValueView>| ...) -> BlackboardSubscription`：订阅全部条目变更，`set`/`copy_entry` 目标给 `Some(最新值视图)`，`remove`/`unset` 给 `None`；失败的写入/删除/复制（类型不匹配或源不存在）不触发；回调在写线程同步调用，按订阅顺序执行，释放/`unsubscribe()` 后不再触发。回调覆盖所有写入路径，包括 `blackboard_mut()` 直接修改与端口/节点写入。
+  - `Blackboard::clone()` 克隆条目与写入序号但不复制订阅；`Debug` 仅输出条目与序号。
   - 类型检查是运行时兜底（动态/重映射边界）；Rust 原生路径由 `Key<T>` 编译期保证。
 
 ### 2.4 端口：`Input<T>` / `Output<T>` / `InOut<T>`
