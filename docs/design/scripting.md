@@ -167,6 +167,8 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML 条件�
   `None` 使用无枚举的 `ScriptConditionCompiler`。
 - `set_script_condition_compiler_with_functions(enums, functions)`：可同时绑定共享 `ScriptFunctions`；
   无枚举但有函数时使用空枚举表的 `ScriptConditionCompilerWithEnums`。
+- `load_test_node_substitutions_with_functions(json, enums, functions)`：加载 JSON 替换规则时为生成的 `TestNode`
+  同时共享枚举表与自定义函数表（`load_test_node_substitutions_with_enums` 等价于仅提供枚举）。
 - 适用于从 XML/配置加载的 `<Script>`、`<ScriptCondition>`、`<Precondition>`、`<TestNode>` 与条件属性脚本检索同一批枚举常量/自定义函数。
 
 ## 与上游 BehaviorTree.CPP 脚本的差异
@@ -188,7 +190,7 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML 条件�
 cargo test -p playact2-script
 ```
 
-覆盖字面量/非法字面量、字符串转义、赋值与类型不可变、`//`/`/* ... */` 注释与 `%=`/`&=`/`|=`/`^=` 复合赋值、内置函数（`abs`/`min`/`max`/`int`/`double`/`string` 与错误/解析错误）与 `ScriptEnv::call_function` / `ScriptFunctions` 自定义函数扩展（环境、脚本节点、TestNode、条件编译器与 `ScriptFactoryExt` 注册）、算术/优先级（含位运算与比较、逻辑/算术结合性）/溢出/数值字符串转换、位运算、比较（含浮点容差与链式比较）、
+覆盖字面量/非法字面量、字符串转义、赋值与类型不可变、`//`/`/* ... */` 注释与 `%=`/`&=`/`|=`/`^=` 复合赋值、内置函数（`abs`/`min`/`max`/`int`/`double`/`string` 与错误/解析错误）与 `ScriptEnv::call_function` / `ScriptFunctions` 自定义函数扩展（环境、脚本节点、TestNode、条件编译器、`ScriptFactoryExt` 注册与 TestNode JSON 替换规则）、算术/优先级（含位运算与比较、逻辑/算术结合性）/溢出/数值字符串转换、位运算、比较（含浮点容差与链式比较）、
 逻辑短路、三元、按位取反 `~`、`..` 格式化（含科学计数法）、深度与运算符限制、上游兼容回归（结合性、负数比较、换行、词法边界、大输入不崩溃）、
 顶层 API、`BlackboardEnv` 类型映射与错误，`Script`/`ScriptCondition` 节点在树中的执行与错误传播，
 以及 `Precondition` 的 manifest/端口校验、`else` 状态、续跑期间不重算条件、完成后重算、halt 清理与黑板副作用；

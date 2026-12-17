@@ -6,7 +6,7 @@ use std::sync::Arc;
 use playact2::{Error, Factory, LoaderError, Node, NodeDef, Status};
 use serde_json::Value;
 
-use crate::{ScriptEnums, TestNode, TestNodeConfig};
+use crate::{ScriptEnums, ScriptFunctions, TestNode, TestNodeConfig};
 
 #[derive(Debug, Clone)]
 enum Rule {
@@ -18,6 +18,7 @@ pub(crate) fn install_test_node_substitutions(
     factory: &mut Factory,
     json: &str,
     enums: Option<Arc<ScriptEnums>>,
+    functions: Option<Arc<ScriptFunctions>>,
 ) -> Result<(), LoaderError> {
     let rules = parse_rules(json)?;
     for (filter, rule) in rules {
@@ -25,6 +26,7 @@ pub(crate) fn install_test_node_substitutions(
             Rule::NodeType(target) => factory.add_node_type_substitution(filter, target),
             Rule::TestNode(config) => {
                 let enums = enums.clone();
+                let functions = functions.clone();
                 factory.add_node_substitution(filter, move |_def: &NodeDef, _path: &str| {
                     let mut node = TestNode::new(config.clone()).map_err(|err| {
                         Error::from(LoaderError::new(format!(
@@ -33,6 +35,9 @@ pub(crate) fn install_test_node_substitutions(
                     })?;
                     if let Some(enums) = &enums {
                         node = node.with_enums(Arc::clone(enums));
+                    }
+                    if let Some(functions) = &functions {
+                        node = node.with_functions(Arc::clone(functions));
                     }
                     Ok(Box::new(node) as Box<dyn Node>)
                 });

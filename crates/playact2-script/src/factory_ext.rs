@@ -50,6 +50,15 @@ pub trait ScriptFactoryExt {
         json: &str,
         enums: Arc<ScriptEnums>,
     ) -> Result<(), LoaderError>;
+
+    /// 同 [`ScriptFactoryExt::load_test_node_substitutions`]，并让替换生成的 `TestNode`
+    /// 共享枚举表与/或自定义函数表。
+    fn load_test_node_substitutions_with_functions(
+        &mut self,
+        json: &str,
+        enums: Option<Arc<ScriptEnums>>,
+        functions: Option<Arc<ScriptFunctions>>,
+    ) -> Result<(), LoaderError>;
 }
 
 trait ScriptNodeOptions: Sized {
@@ -158,7 +167,7 @@ impl ScriptFactoryExt for Factory {
     }
 
     fn load_test_node_substitutions(&mut self, json: &str) -> Result<(), LoaderError> {
-        crate::substitution::install_test_node_substitutions(self, json, None)
+        crate::substitution::install_test_node_substitutions(self, json, None, None)
     }
 
     fn load_test_node_substitutions_with_enums(
@@ -166,6 +175,15 @@ impl ScriptFactoryExt for Factory {
         json: &str,
         enums: Arc<ScriptEnums>,
     ) -> Result<(), LoaderError> {
-        crate::substitution::install_test_node_substitutions(self, json, Some(enums))
+        crate::substitution::install_test_node_substitutions(self, json, Some(enums), None)
+    }
+
+    fn load_test_node_substitutions_with_functions(
+        &mut self,
+        json: &str,
+        enums: Option<Arc<ScriptEnums>>,
+        functions: Option<Arc<ScriptFunctions>>,
+    ) -> Result<(), LoaderError> {
+        crate::substitution::install_test_node_substitutions(self, json, enums, functions)
     }
 }
