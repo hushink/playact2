@@ -84,6 +84,9 @@ tokio::spawn(server.run());
 - `Monitor::observer()` 实现 `Observer`：在 tick 线程内同步更新镜像状态（节点状态、黑板）并通过
   `tokio::sync::broadcast`（容量 1024）转发事件；慢客户端触发 `events_lagged` 错误消息。
 - 快照：`tree_snapshot()` / `blackboard_snapshot()` 返回由初始快照 + 后续事件维护的只读视图。
+- 关闭：`MonitorServer::run_with_shutdown(shutdown_future)` 在 `shutdown` future 完成时返回 `Ok(())`
+  并释放监听套接字、不再接受新连接（`run()` 等价于永不完成的 shutdown；已在处理的连接任务不强杀）。
+  测试 `tests/server_shutdown.rs`（2）：关闭后任务结束且端口释放、已就绪 shutdown 立即返回。
 - 注意：核心在端口 `Output`/`InOut::set` 写入、`SetBlackboard`/`UnsetBlackboard` 节点以及
   宿主的 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`
   调用时发出 `BlackboardChanged` 事件；`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入/删除
