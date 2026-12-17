@@ -153,6 +153,14 @@ fn lex(source: &str) -> Result<Vec<Token>, ScriptError> {
     }
 }
 
+fn hex_value(byte: u8) -> Option<u32> {
+    if byte.is_ascii_hexdigit() {
+        (byte as char).to_digit(16)
+    } else {
+        None
+    }
+}
+
 struct Lexer<'a> {
     source: &'a str,
     bytes: &'a [u8],
@@ -344,6 +352,68 @@ impl<'a> Lexer<'a> {
                     b'r' => '\r',
                     b't' => '\t',
                     b'0' => '\0',
+                    b'x' => {
+                        let high = self.byte_at(1).and_then(hex_value);
+                        let low = self.byte_at(2).and_then(hex_value);
+                        let (Some(high), Some(low)) = (high, low) else {
+                            return Err(ScriptError::parse(format!(
+                                "invalid hex escape sequence at byte {escape_pos}"
+                            )));
+                        };
+                        result.push(
+                            char::from_u32((high << 4) | low)
+                                .expect("byte value is a valid Unicode scalar"),
+                        );
+                        self.pos += 3;
+                        chunk_start = self.pos;
+                        continue;
+                    }
+                    b'u' => {
+                        if self.byte_at(1) != Some(b'{') {
+                            return Err(ScriptError::parse(format!(
+                                "invalid unicode escape sequence at byte {escape_pos}"
+                            )));
+                        }
+                        let mut offset = 2;
+                        let mut code: u32 = 0;
+                        let mut digits = 0usize;
+                        let ch = loop {
+                            let Some(byte) = self.byte_at(offset) else {
+                                return Err(ScriptError::parse(format!(
+                                    "unterminated unicode escape sequence at byte {escape_pos}"
+                                )));
+                            };
+                            if byte == b'}' {
+                                break char::from_u32(code).ok_or_else(|| {
+                                    ScriptError::parse(format!(
+                                        "invalid unicode escape sequence at byte {escape_pos}"
+                                    ))
+                                })?;
+                            }
+                            let Some(value) = hex_value(byte) else {
+                                return Err(ScriptError::parse(format!(
+                                    "invalid unicode escape sequence at byte {escape_pos}"
+                                )));
+                            };
+                            digits += 1;
+                            if digits > 6 {
+                                return Err(ScriptError::parse(format!(
+                                    "invalid unicode escape sequence at byte {escape_pos}"
+                                )));
+                            }
+                            code = (code << 4) | value;
+                            offset += 1;
+                        };
+                        if digits == 0 {
+                            return Err(ScriptError::parse(format!(
+                                "invalid unicode escape sequence at byte {escape_pos}"
+                            )));
+                        }
+                        result.push(ch);
+                        self.pos += offset + 1;
+                        chunk_start = self.pos;
+                        continue;
+                    }
                     other => {
                         return Err(ScriptError::parse(format!(
                             "invalid escape sequence '\\{}' at byte {escape_pos}",
