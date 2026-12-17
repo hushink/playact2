@@ -500,51 +500,18 @@ impl Parser {
     }
 
     fn parse_and(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_bit_or(depth)?;
+        let mut left = self.parse_comparison(depth)?;
         while matches!(self.peek(), Token::AndAnd) {
             self.bump();
             self.count_op()?;
-            let right = self.parse_bit_or(depth)?;
+            let right = self.parse_comparison(depth)?;
             left = Expr::Binary(BinaryOp::And, Box::new(left), Box::new(right));
         }
         Ok(left)
     }
 
-    fn parse_bit_or(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_bit_xor(depth)?;
-        while matches!(self.peek(), Token::Pipe) {
-            self.bump();
-            self.count_op()?;
-            let right = self.parse_bit_xor(depth)?;
-            left = Expr::Binary(BinaryOp::BitOr, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn parse_bit_xor(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_bit_and(depth)?;
-        while matches!(self.peek(), Token::Caret) {
-            self.bump();
-            self.count_op()?;
-            let right = self.parse_bit_and(depth)?;
-            left = Expr::Binary(BinaryOp::BitXor, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn parse_bit_and(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_comparison(depth)?;
-        while matches!(self.peek(), Token::Amp) {
-            self.bump();
-            self.count_op()?;
-            let right = self.parse_comparison(depth)?;
-            left = Expr::Binary(BinaryOp::BitAnd, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
     fn parse_comparison(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut operands = vec![self.parse_concat(depth)?];
+        let mut operands = vec![self.parse_bit_or(depth)?];
         let mut ops = Vec::new();
         loop {
             let op = match self.peek() {
@@ -559,7 +526,7 @@ impl Parser {
             self.bump();
             self.count_op()?;
             ops.push(op);
-            operands.push(self.parse_concat(depth)?);
+            operands.push(self.parse_bit_or(depth)?);
         }
         if ops.len() <= 1 {
             let mut operands = operands.into_iter();
@@ -575,6 +542,33 @@ impl Parser {
         } else {
             Ok(Expr::CompareChain(operands, ops))
         }
+    }
+
+    fn parse_bit_or(&mut self, depth: usize) -> Result<Expr, ScriptError> {
+        let mut left = self.parse_bit_and(depth)?;
+        loop {
+            let op = match self.peek() {
+                Token::Pipe => BinaryOp::BitOr,
+                Token::Caret => BinaryOp::BitXor,
+                _ => break,
+            };
+            self.bump();
+            self.count_op()?;
+            let right = self.parse_bit_and(depth)?;
+            left = Expr::Binary(op, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_bit_and(&mut self, depth: usize) -> Result<Expr, ScriptError> {
+        let mut left = self.parse_concat(depth)?;
+        while matches!(self.peek(), Token::Amp) {
+            self.bump();
+            self.count_op()?;
+            let right = self.parse_concat(depth)?;
+            left = Expr::Binary(BinaryOp::BitAnd, Box::new(left), Box::new(right));
+        }
+        Ok(left)
     }
 
     fn parse_concat(&mut self, depth: usize) -> Result<Expr, ScriptError> {
