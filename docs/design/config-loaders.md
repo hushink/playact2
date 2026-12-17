@@ -138,6 +138,7 @@ use playact2_config::{
 };
 
 let loader = ConfigLoader::new(ConfigFormat::Yaml);
+let validated = ConfigLoader::new(ConfigFormat::Json).with_validator(MyValidator); // 自定义文本校验
 let def = loader.load(yaml_text)?;          // 或 loader.load_text(..) / loader.load_file(path)
 let json = ConfigWriter::new(ConfigFormat::Json).write(&def)?;
 
@@ -154,6 +155,8 @@ write_tree_document_file(&doc, "trees.yaml")?;
 
 - `ConfigFormat::{Json, Yaml, Toml, Ron}` 与 `from_extension(&str)`。
 - `ConfigLoader::new(format)`、`format()`、`load_text(&str)`、`load_file(path)`、`load_document(&str)`、`load_document_file(path)`，并实现 `TreeLoader<Source = str>`。
+- `ConfigLoader::with_validator` 可注入 `ConfigValidator`（`validate(&self, text: &str) -> Result<(), LoaderError>`）：
+  在解析前对原始配置文本调用一次，返回错误时中止加载（对 `load_text` / `load_file` / `load_document` / `load_document_file` 与 `TreeLoader::load` 均生效）。
 - `ConfigWriter::new(format)`、`format()`、`write(&TreeDefinition)`、`write_file(&TreeDefinition, path)`、`write_document(&TreeDocument)`、`write_document_file(&TreeDocument, path)`。
 - `TreeDocument { main, subtrees }`：`new`、`with_subtree`、`register_subtrees(&mut Factory)`。
 - 自由函数 `load_tree_file` / `write_tree_file` / `load_tree_document_file` / `write_tree_document_file` 按扩展名推断格式；不支持或缺失扩展名返回 `LoaderError`。
@@ -186,3 +189,6 @@ write_tree_document_file(&doc, "trees.yaml")?;
 四格式单树与多树文档模型往返、空 ID/重复模型/空端口/重复端口/未知字段与非法枚举值校验。
 `crates/playact2-config/tests/model_metadata.rs`（2 个）：模型 `metadata` 解析与四格式单树/多树文档往返、
 非字符串 metadata 值拒绝与写出重复 metadata key 报错。
+
+`crates/playact2-config/tests/validator.rs`（2 个）：自定义 `ConfigValidator` 在解析前收到原始文本且加载成功；
+校验失败错误在 `load_text` / `load_document` 中原样传播。

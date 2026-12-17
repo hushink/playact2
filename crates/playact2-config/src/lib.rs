@@ -17,11 +17,13 @@
 //! - `name` 可选（`NodeDef::instance_name`）；`ports` 为字符串到字符串的映射（保留顺序）；
 //!   `children` 可选。
 //! - 端口值必须为字符串；保留属性（`_failureIf` 等）作为普通端口键写入 `ports` 即可。
+//! - 可通过 [`ConfigLoader::with_validator`] 注入 [`ConfigValidator`]，在解析前校验原始文本。
 
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use playact2::{
     Factory, LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
@@ -576,19 +578,46 @@ fn render_config(format: ConfigFormat, config: &TreeConfig) -> Result<String, Lo
     }
 }
 
+/// 可插拔配置文本校验器：在解析前对原始配置文本调用（可接入 JSON Schema 等外部校验）。
+pub trait ConfigValidator: Send + Sync {
+    fn validate(&self, text: &str) -> Result<(), LoaderError>;
+}
+
 /// 配置加载器：实现 `TreeLoader<Source = str>` 与按文件加载。
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct ConfigLoader {
     format: ConfigFormat,
+    validator: Option<Arc<dyn ConfigValidator>>,
+}
+
+impl fmt::Debug for ConfigLoader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConfigLoader")
+            .field("format", &self.format)
+            .field("validator", &self.validator.is_some())
+            .finish()
+    }
 }
 
 impl ConfigLoader {
     pub fn new(format: ConfigFormat) -> Self {
-        Self { format }
+        Self {
+            format,
+            validator: None,
+        }
     }
 
     pub fn format(&self) -> ConfigFormat {
         self.format
+    }
+
+    /// 绑定配置文本校验器；在解析前调用，返回错误时中止加载。
+    pub fn with_validator<V>(mut self, validator: V) -> Self
+    where
+        V: ConfigValidator + 'static,
+    {
+        self.validator = Some(Arc::new(validator));
+        self
     }
 
     /// 解析文本为 `TreeDefinition`（要求文档不含 `subtrees`）。
@@ -605,6 +634,9 @@ impl ConfigLoader {
 
     /// 解析文本为多树文档（主树 + 可选子树定义）。
     pub fn load_document(&self, text: &str) -> Result<TreeDocument, LoaderError> {
+        if let Some(validator) = &self.validator {
+            validator.validate(text)?;
+        }
         let config = parse_config(self.format, text)?;
         config_to_document(config)
     }
