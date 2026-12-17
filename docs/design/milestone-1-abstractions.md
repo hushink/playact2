@@ -107,7 +107,8 @@
 
 ### 2.9 时间与执行：`Clock` / `Executor`
 
-- `Clock: Send + Sync { fn now(&self) -> Instant; }`；`SystemClock` 返回 `Instant::now()`。测试用假时钟实现该 trait。
+- `Clock: Send + Sync { fn now(&self) -> Instant; }`；`SystemClock` 返回 `Instant::now()`。
+- `ManualClock`：手动推进的测试时钟（`new`/`advance(Duration)`/`set_elapsed(Duration)`/`elapsed()`）；`Clone` 共享同一状态，`now()` 返回创建时刻 + 已推进偏移，可用于确定性测试 `Sleep`/`Delay`/`TestNode` 延迟等。
 - `CancelToken`：`Arc<AtomicBool>`，`cancel()` / `is_cancelled()`（协作式取消）。
 - `Task: Send + Sync { fn cancel(&self); fn is_finished(&self) -> bool; }`。
 - `Executor: Send + Sync { fn spawn(&self, task: Box<dyn FnOnce(CancelToken) + Send + 'static>) -> Result<Box<dyn Task>, NodeError>; }`。

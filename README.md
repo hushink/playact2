@@ -9,7 +9,7 @@
 
 - **类型安全**：`Key<T>` 类型化黑板键、`Input<T>` / `Output<T>` / `InOut<T>` 强类型端口、`Status`/`NodeState` 区分、`compile_fail` 契约测试（doc-test）。
 - **接口抽象先行**：核心契约集中在 `playact2::api`（`Node`、`NodeContext`、`Observer`、`Guard`/`Hook`、`Clock`、`Executor`、`Blackboard`、`Factory`、`TreeLoader` 等）。
-- **运行时**：arena + `NodeId` 存储；`Tree::tick_once` / `tick_until_complete` / `halt`；可注入 `Clock`、`Executor`、`Observer` 与运行期 `add_guard`/`add_hook`/`clear_guards`/`clear_hooks`；`Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` 在变更时发出黑板观察者事件；`AsyncNodeAdapter` 把 `AsyncActionNode` 包装为普通 `Node`（start/poll/cancel 生命周期）；结构化快照。
+- **运行时**：arena + `NodeId` 存储；`Tree::tick_once` / `tick_until_complete` / `halt`；可注入 `Clock`（含确定性 `ManualClock`）、`Executor`、`Observer` 与运行期 `add_guard`/`add_hook`/`clear_guards`/`clear_hooks`；`Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` 在变更时发出黑板观察者事件；`AsyncNodeAdapter` 把 `AsyncActionNode` 包装为普通 `Node`（start/poll/cancel 生命周期）；结构化快照。
 - **过程宏**：`#[derive(BTNode)]` 声明端口、生成 `NodeManifest`、`Default` 与 `FromPortValues`。
 - **v1 核心节点（16 个）**：`Sequence`、`Fallback`、`ReactiveSequence`、`ReactiveFallback`、`Parallel`、`IfThenElse`、`WhileDoElse`、`Inverter`、`ForceSuccess`、`ForceFailure`、`RetryUntilSuccessful`、`Repeat`、`SubTree`、`AlwaysSuccess`、`AlwaysFailure`、`Sleep`（附组合器函数 `seq()`、`fallback()`、`repeat(n)` 等）。
 - **高级节点（5 个）**：`Timeout`、`Delay`、`RunOnce`、`KeepRunningUntilFailure`、`TryCatch`（全部支持 manifest/注册/XML 实例化）。
@@ -183,7 +183,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **439 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目订阅与更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据、模型生成、严格端口校验、子树默认端口重映射与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型元数据往返）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建（含节点 tick 前/后断点暂停、断点暂停期间在线黑板编辑与在线删除）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点。
+当前共 **441 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目订阅与更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据、模型生成、严格端口校验、子树默认端口重映射与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型元数据往返）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建（含节点 tick 前/后断点暂停、断点暂停期间在线黑板编辑与在线删除）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock` 支持确定性时间测试。
 
 ## 许可与归属
 
