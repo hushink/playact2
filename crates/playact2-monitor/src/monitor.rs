@@ -294,8 +294,14 @@ pub struct Monitor {
 
 impl Monitor {
     pub fn new() -> Self {
-        let (events, _) = broadcast::channel(EVENT_BUFFER_CAPACITY);
-        let (control_events, _) = broadcast::channel(CONTROL_BUFFER_CAPACITY);
+        Self::with_buffer_capacities(EVENT_BUFFER_CAPACITY, CONTROL_BUFFER_CAPACITY)
+    }
+
+    /// 使用自定义广播缓冲容量创建监控（事件流与事件/控制通知；容量至少为 1，默认 1024/256）。
+    /// 慢客户端超过容量时会收到 `Lagged`/`events_lagged`/`control_lagged`。
+    pub fn with_buffer_capacities(event_capacity: usize, control_capacity: usize) -> Self {
+        let (events, _) = broadcast::channel(event_capacity.max(1));
+        let (control_events, _) = broadcast::channel(control_capacity.max(1));
         Self {
             inner: Arc::new(MonitorInner {
                 state: Mutex::new(MonitorState::default()),

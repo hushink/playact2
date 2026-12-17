@@ -82,7 +82,8 @@ tokio::spawn(server.run());
 ```
 
 - `Monitor::observer()` 实现 `Observer`：在 tick 线程内同步更新镜像状态（节点状态、黑板）并通过
-  `tokio::sync::broadcast`（容量 1024）转发事件；慢客户端触发 `events_lagged` 错误消息。
+  `tokio::sync::broadcast`（默认容量 1024）转发事件；慢客户端触发 `events_lagged` 错误消息。
+  可通过 `Monitor::with_buffer_capacities(event_capacity, control_capacity)` 自定义事件流/控制通知缓冲容量（默认 1024/256，0 会被钳制为 1）。
 - 快照：`tree_snapshot()` / `blackboard_snapshot()` 返回由初始快照 + 后续事件维护的只读视图。
 - 关闭：`MonitorServer::run_with_shutdown(shutdown_future)` 在 `shutdown` future 完成时返回 `Ok(())`
   并释放监听套接字、不再接受新连接（`run()` 等价于永不完成的 shutdown；已在处理的连接任务不强杀）。
@@ -228,7 +229,7 @@ while monitor.before_tick(&mut tree) {
   离线回放与状态重建见 7.9 节。
 - v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
 
-### 7.8 v2 测试覆盖（46 个新增测试）
+### 7.8 v2 测试覆盖（48 个新增测试）
 
 - `tests/protocol_v2.rs`（4）：v2 客户端/服务器消息往返与 JSON 标签、断点条件序列化、v2 schema 内容。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
@@ -249,6 +250,7 @@ while monitor.before_tick(&mut tree) {
 - `tests/blackboard_breakpoint.rs`（3）：指定 key 黑板变更断点暂停与通知、任意 key 匹配写入/删除、`blackboard_changed` 条件与 `blackboard_breakpoint_hit` 线格式及 schema。
 - `tests/server_v2_extensions.rs`（2）：WebSocket 端到端 `halt` 命令（单步运行后中止并看到快照回到 `Idle`）、WebSocket 端到端黑板变更断点命中消息与控制状态暂停。
 - `tests/recording_limit.rs`（2）：`set_recording_limit` 上限截断与 `start_recording` 清空/`None` 取消上限、跨多个 tick 达上限后停止追加。
+- `tests/event_capacity.rs`（2）：自定义广播缓冲容量触发 `Lagged` 计数、容量 0 被钳制为 1。
 
 ### 7.9 录制回放（离线状态重建）
 
