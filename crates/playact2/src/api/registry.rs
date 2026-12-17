@@ -122,6 +122,11 @@ impl Factory {
         self.tree_definitions.get(id)
     }
 
+    /// 移除已注册的子树定义；返回是否存在并被移除。
+    pub fn unregister_tree_definition(&mut self, id: &str) -> bool {
+        self.tree_definitions.remove(id).is_some()
+    }
+
     /// 启用/禁用运行期 `SubTreeRef` 端口重映射（默认 false：带端口的 `SubTreeRef` 实例化时报错）。
     ///
     /// 启用后，`SubTreeRef` 上的普通端口作为子树内 `{port}` 指针的重映射（值为 `{name}` 时映射到
@@ -421,6 +426,11 @@ impl Factory {
     /// 是否已注册。
     pub fn contains(&self, name: &str) -> bool {
         self.entries.contains_key(name)
+    }
+
+    /// 移除已注册节点；返回是否存在并被移除。
+    pub fn unregister(&mut self, name: &str) -> bool {
+        self.entries.remove(name).is_some()
     }
 
     /// 按名称构建节点实例（空端口列表）；未注册返回 `RegistryError::UnknownNode`。
