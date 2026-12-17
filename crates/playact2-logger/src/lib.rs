@@ -15,6 +15,11 @@ use std::time::Instant;
 use playact2::{BlackboardChangeKind, NodeState, Observer, ObserverEvent, ValueView};
 use serde::{Deserialize, Serialize};
 
+mod replay;
+pub use replay::{
+    LogNodeError, LogReadError, LogReplay, LogReplayState, read_jsonl, read_jsonl_file,
+};
+
 // ---------------------------------------------------------------------------
 // JSON Lines 事件日志
 // ---------------------------------------------------------------------------

@@ -55,18 +55,44 @@ handle.reset();
 - `StatisticsHandle`：`stats()` 返回快照、`reset()` 清零。
 - `StatisticsObserver` 本身也可 `Clone`（共享同一统计）。
 
-## 3. 与核心/监控的关系
+## 3. JSONL 读取与离线回放
+
+```rust
+use playact2_logger::{LogReplay, read_jsonl, read_jsonl_file};
+
+let lines = read_jsonl_file("run.jsonl")?;        // 或 read_jsonl(reader) 跳过空行
+let mut replay = LogReplay::new(lines);           // 或 LogReplay::from_slice(&lines)
+replay.step();                                    // 应用一行，返回 Some(&LogLine)
+assert!(replay.seek(replay.event_count() / 2));   // 越界返回 false 且不改状态
+let state = replay.state();
+replay.rewind();
+replay.finish();
+```
+
+- `LogReadError::{Io(io::Error), Parse { line, message }}`：`Parse` 的行号为 1 起始并计入空行。
+- `LogReplayState` 字段：`tick_sequence`、`root_state`、`nodes: BTreeMap<u32, LogNodeState>`、
+  `blackboard: BTreeMap<String, LogValue>`（`written` 覆盖、`removed` 删除）、`errors: Vec<LogNodeError>`、
+  `events_applied`、`elapsed_us`（最近一条应用日志的耗时）。
+- `LogReplayState::apply_event` / `apply_line` / `from_events` / `from_lines` 可直接做无游标状态重建。
+- 回放只重建事件流状态，不重新执行树或发送网络命令。
+
+## 4. 与核心/监控的关系
 
 - 实现核心的同步 `Observer` trait；可与其他 Observer（如 `playact2-monitor::MonitorObserver`）同时安装
   （`TreeBuilder::with_observer` 可多次调用）。
 - 不引入额外阻塞或线程；在 tick 线程内同步执行。
-- 实时协议监控请使用 `playact2-monitor`；本 crate 不提供网络协议、录制回放或 SQLite 后端
+- 实时协议监控请使用 `playact2-monitor`；本 crate 提供离线 JSONL 读取/回放与统计，不提供网络协议或 SQLite 后端
   （重型 logger 如 SQLite/Minitrace 未移植，按此前约定放在可选项之外）。
 
-## 4. 测试覆盖（`crates/playact2-logger/tests/logger.rs`，7 个测试）
+## 5. 测试覆盖
+
+`crates/playact2-logger/tests/logger.rs`（7 个测试）：
 
 - 真实 `Tree` 上 JSONL 输出顺序与字段（tick 开始、黑板写入、状态转换、tick 结束）；
 - 错误事件、`Removed` 变更、不可序列化自定义类型值的日志表示；
 - `to_file` 写文件读回；
 - 写入错误记录到 `last_error`；
 - 统计观察者与真实 `Tree` 集成（Running→Success 累计、错误 tick、reset、句柄 Clone、序列化）。
+
+`crates/playact2-logger/tests/log_replay.rs`（4 个测试）：状态逐行重建、游标 `step`/`seek`/`rewind`/`finish`、
+`JsonlLogger` 输出读回并回放得到与 live tree 一致的最终节点/黑板状态、空行跳过与 IO/解析错误行号报告。
