@@ -10,6 +10,7 @@
 //! - `_autoremap` 在共享黑板模型下保持恒等映射，并跳过 `SubTree` 模型默认端口重映射；
 //! - 默认拒绝 `_failureIf` 等前后置条件脚本属性；通过 [`XmlLoader::with_script_conditions`]
 //!   启用后，这些保留属性按规范顺序保存在节点 `ports` 中，供 `Factory` + `ConditionCompiler` 编译。
+//! - `SubTree` 模型必填端口校验默认关闭；[`XmlLoader::with_strict_subtree_ports`] 启用缺失时报错。
 //!
 //! 写出（[`XmlWriter`] / [`write_xml`]）：把 `TreeDefinition` 序列化为 BT.CPP v4 兼容 XML，
 //! 展开后的 `SubTree` 边界会被提取为独立的 `<BehaviorTree>` 定义（同 ID 不同内容自动改名，
@@ -34,6 +35,7 @@ use playact2::{
 pub struct XmlLoader {
     base_dir: Option<PathBuf>,
     script_conditions: bool,
+    strict_subtree_ports: bool,
 }
 
 impl XmlLoader {
@@ -46,6 +48,7 @@ impl XmlLoader {
         Self {
             base_dir: Some(dir.into()),
             script_conditions: false,
+            strict_subtree_ports: false,
         }
     }
 
@@ -56,6 +59,13 @@ impl XmlLoader {
     /// `Factory::set_condition_compiler` 在实例化时编译。
     pub fn with_script_conditions(mut self) -> Self {
         self.script_conditions = true;
+        self
+    }
+
+    /// 启用 `SubTree` 模型必填端口校验：非 `_autoremap` 的 `<SubTree>` 使用时，模型声明中
+    /// 没有 `default` 且未显式重映射的端口会报错。默认关闭以保持既有的宽松（共享黑板）行为。
+    pub fn with_strict_subtree_ports(mut self) -> Self {
+        self.strict_subtree_ports = true;
         self
     }
 
@@ -71,7 +81,8 @@ impl XmlLoader {
         let text = fs::read_to_string(&canonical).map_err(|err| {
             LoaderError::new(format!("failed to read '{}': {err}", canonical.display()))
         })?;
-        let mut ctx = ParseContext::new(base_dir, self.script_conditions);
+        let mut ctx =
+            ParseContext::new(base_dir, self.script_conditions, self.strict_subtree_ports);
         ctx.visited.insert(canonical);
         let main = ctx.parse_document(&text, true)?;
         ctx.finish(main)
@@ -79,14 +90,19 @@ impl XmlLoader {
 
     fn load_text(&self, xml: &str) -> Result<TreeDefinition, LoaderError> {
         let base_dir = self.base_dir.clone();
-        let mut ctx = ParseContext::new(base_dir, self.script_conditions);
+        let mut ctx =
+            ParseContext::new(base_dir, self.script_conditions, self.strict_subtree_ports);
         let main = ctx.parse_document(xml, true)?;
         ctx.finish(main)
     }
 
     /// 仅提取文档（或仅模型文档）中的所有 `TreeNodesModel` 模型，不要求定义行为树。
     pub fn load_models(&self, xml: &str) -> Result<Vec<NodeModel>, LoaderError> {
-        let mut ctx = ParseContext::new(self.base_dir.clone(), self.script_conditions);
+        let mut ctx = ParseContext::new(
+            self.base_dir.clone(),
+            self.script_conditions,
+            self.strict_subtree_ports,
+        );
         ctx.parse_document(xml, true)?;
         Ok(ctx.models)
     }
@@ -106,16 +122,18 @@ struct ParseContext {
     visited: HashSet<PathBuf>,
     base_dir: Option<PathBuf>,
     script_conditions: bool,
+    strict_subtree_ports: bool,
 }
 
 impl ParseContext {
-    fn new(base_dir: Option<PathBuf>, script_conditions: bool) -> Self {
+    fn new(base_dir: Option<PathBuf>, script_conditions: bool, strict_subtree_ports: bool) -> Self {
         Self {
             trees: HashMap::new(),
             models: Vec::new(),
             visited: HashSet::new(),
             base_dir,
             script_conditions,
+            strict_subtree_ports,
         }
     }
 
@@ -445,6 +463,11 @@ impl ParseContext {
                         }
                         if let Some(default) = &model_port.default_value {
                             inner_remap.insert(model_port.name.clone(), substitute(default, remap));
+                        } else if self.strict_subtree_ports {
+                            return Err(LoaderError::new(format!(
+                                "subtree '{tree_id}' is missing mandatory port '{}' declared in <TreeNodesModel>",
+                                model_port.name
+                            )));
                         }
                     }
                 }

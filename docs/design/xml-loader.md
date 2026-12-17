@@ -12,6 +12,7 @@ use playact2_xml::{XmlLoader, XmlWriter, write_nodes_model_xml, write_xml};
 
 let loader = XmlLoader::new();
 let def = loader.load(xml_text)?;               // 文本（include 需基准目录）
+let strict = XmlLoader::new().with_strict_subtree_ports(); // 模型必填端口缺失报错（默认关闭）
 let def = XmlLoader::with_base_dir(dir).load(xml_text)?;
 let def = loader.load_file("path/to/tree.xml")?; // 文件（include 相对各自文件所在目录解析）
 let models = loader.load_models(xml_text)?;      // 仅提取 TreeNodesModel（支持完整树文档或无树模型文档）
@@ -46,7 +47,8 @@ let tree = factory.instantiate_tree(&def)?;
   - `<MetadataFields>` 被忽略（不保留）；未知模型元素/端口元素报错；
   - 同一文档内只允许一个 `<TreeNodesModel>`，多个 `<include>` 文件中的模型合并；
   - 模型默认端口重映射：展开非 `_autoremap` 的 `<SubTree>` 时，模型端口中未显式重映射且有 `default` 的端口按默认值参与重映射；显式属性优先；`default=""` 视为已声明默认值（替换为空字符串）；`inout_port` 同输入端处理；默认值中的 `{name}` 会与上层重映射复合；
-  - `_autoremap="true"`（或非 `false`/`0`）保持恒等映射并跳过模型默认端口；`_autoremap="false"`/`0` 照常应用默认值。
+  - `_autoremap="true"`（或非 `false`/`0`）保持恒等映射并跳过模型默认端口；`_autoremap="false"`/`0` 照常应用默认值；
+  - 默认加载（宽松）不检查无 `default` 端口是否重映射，未重映射的 `{port}` 保持原样；调用 `XmlLoader::with_strict_subtree_ports()` 后，非 `_autoremap` 子树中缺少 `default` 且未显式重映射的模型端口（input/output/inout）报错（错误信息包含子树 ID 与端口名）；`default=""` 与 `_autoremap="true"` 不报错。
 - `<include path="..."/>`：
   - 解析相对**包含它的文件所在目录**；
   - 用规范化路径去重，支持循环/自包含与重复 include（静默跳过已访问文件）；
@@ -85,7 +87,7 @@ let tree = factory.instantiate_tree(&def)?;
 - 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）以及其他 `_` 前缀保留属性：默认加载返回 `LoaderError`（向后兼容）；
   调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
 - `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
-- `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射，但不做必填端口（无 `default`）缺失校验（共享黑板下未重映射端口直接指向同名键）；不保留 `<MetadataFields>`。
+- `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用；不保留 `<MetadataFields>`。
 - 配置加载器（`playact2-config`）只承载树结构，不携带 `TreeDefinition.models`。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
 
@@ -130,3 +132,8 @@ let tree = factory.instantiate_tree(&def)?;
 - `Factory::node_models()` 从自定义/内置节点 manifest 生成模型（排序、四类 kind 映射、type/default/description）；
 - `write_nodes_model_xml` 与 `XmlWriter::write_node_models` 输出转义正确并经 `XmlLoader::load_models` 往返相等；
 - `load_models` 支持完整树文档、拒绝非法根/格式/多 `TreeNodesModel`/未知元素。
+
+`crates/playact2-xml/tests/xml_strict_model.rs`（3 个测试）：
+- 默认宽松加载不要求模型端口重映射；
+- 严格模式下缺失必填 input/output/inout 端口报错（含子树 ID 与端口名）；
+- 严格模式接受显式重映射、非空/空默认值以及 `_autoremap="true"`。
