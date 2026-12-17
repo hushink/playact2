@@ -27,6 +27,7 @@ let tree = factory.instantiate_tree(&def)?;
 
 - `Factory::register_tree_definition(TreeDefinition) -> Result<(), LoaderError>`：按 `def.id` 注册子树定义；重复 ID 返回错误。
 - `Factory::tree_definition(&self, id: &str) -> Option<&TreeDefinition>`：查询已注册定义。
+- `Factory::set_runtime_subtree_remapping(bool)`：启用/禁用运行期 `SubTreeRef` 端口重映射（默认禁用）。
 - `build_definition(&NodeDef)` / `instantiate_tree(&TreeDefinition)` 解析 `SubTreeRef`。
 
 ## 展开规则
@@ -42,6 +43,12 @@ SubTree(name="call", ports={ID="Sub"})
 - 包装节点实例名取 `SubTreeRef.instance_name`，缺省为 `tree_id`（与 XML 展开规则一致）。
 - 包装节点的子节点为子树定义根节点的递归构建结果；子树内部的 `SubTreeRef`、条件属性、节点端口等全部正常处理。
 - 子树定义可在同一棵树中被多次引用（每次引用独立构建包装节点与子树实例）。
+- **端口重映射（opt-in）**：调用 `Factory::set_runtime_subtree_remapping(true)` 后，`SubTreeRef` 上的普通端口作为子树内 `{port}` 指针的替换规则：
+  - 值为 `{name}` 指针时替换为映射值，其它值为字面量；
+  - 嵌套子树的重映射逐层复合（外层先作用于内层 `SubTreeRef` 的端口值）；
+  - 重映射只作用于属性端口（`ports`），不影响脚本条件属性脚本文本；
+  - `SubTreeRef` 上的条件属性（`_failureIf`、`_onSuccess` 等）保留并编译到 `SubTree` 包装节点上（需要 `Factory::set_condition_compiler`）。
+- 默认未启用重映射时，带端口的 `SubTreeRef` 仍返回错误（向后兼容）。
 
 ## 错误
 
@@ -49,13 +56,13 @@ SubTree(name="call", ports={ID="Sub"})
 |---|---|
 | 未注册的 `tree_id` | `unknown subtree '<id>'; register it with Factory::register_tree_definition` |
 | 递归引用（含自引用） | `recursive subtree reference detected: A -> B -> A` |
-| `SubTreeRef` 携带端口（运行时重映射） | `SubTreeRef '<id>' with port remapping is not supported at instantiation; expand/remap it in the loader` |
+| 默认禁用重映射时 `SubTreeRef` 携带端口 | `SubTreeRef '<id>' with port remapping is not supported at instantiation; expand/remap it in the loader or enable Factory::set_runtime_subtree_remapping` |
 | 重复注册同一 ID | `tree definition '<id>' is already registered` |
 
 ## 与上游/XML 加载器的关系
 
 - XML 加载器在加载期展开 `<SubTree>` 与端口重映射（`{port}` 替换），因此 XML 加载得到的 `TreeDefinition` 不包含 `SubTreeRef`；
-  运行时解析主要服务于配置格式与手动构建的 IR（不进行端口重映射）。
+  运行时解析主要服务于配置格式与手动构建的 IR（可选启用与 XML 同规则的端口重映射）。
 - 上游 `SubTreeNode` 通过独立子树 Blackboard 实现作用域；本项目沿用已批准的共享黑板模型，运行时引用与 XML 展开完全一致。
 - 缺少 `SubTree` 节点注册（未调用 `register_builtins` 且未手动注册）会在构建时返回未知节点错误。
 
@@ -63,3 +70,6 @@ SubTree(name="call", ports={ID="Sub"})
 
 `crates/playact2/tests/subtree_runtime.rs`（4 个）：注册子树解析为 `SubTree` 包装节点及路径/节点数、嵌套与重复引用执行、
 未知子树/重复注册/端口重映射/循环引用（含自引用）错误、根节点为 `SubTreeRef` 与 `build_definition` 直接构建。
+
+`crates/playact2/tests/subtree_runtime_remap.rs`（3 个）：重映射 opt-in 与字面量/指针替换端到端、经嵌套子树复合重映射、
+`SubTreeRef` 条件属性保留并编译到包装节点。

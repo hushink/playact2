@@ -1,8 +1,10 @@
 //! `TreeDefinition` → `NodeBuilder` / `Tree` 的实例化桥接（由 `Factory` 按 manifest 驱动）。
 
+use std::collections::HashMap;
+
 use crate::api::{
     Error, Factory, LoaderError, NodeDef, NodeDefKind, PortValueDef, PostconditionKind,
-    PreconditionKind, TreeDefinition,
+    PreconditionKind, TreeDefinition, is_condition_attribute,
 };
 use crate::runtime::builder::{NodeBuilder, TreeBuilder};
 use crate::runtime::tree::Tree;
@@ -13,15 +15,17 @@ impl Factory {
     /// - 端口列表中以下划线开头的保留条件属性（`_failureIf`、`_onSuccess` 等）会被剥离并按
     ///   规范顺序编译为 Guard/Hook（需要先通过 [`Factory::set_condition_compiler`] 注入编译器）。
     /// - `SubTreeRef` 按 `tree_id` 在已注册的子树定义（[`Factory::register_tree_definition`]）中查找，
-    ///   展开为 `SubTree` 包装节点 + 子树根；检测递归引用，拒绝带端口重映射的运行时引用。
+    ///   展开为 `SubTree` 包装节点 + 子树根；检测递归引用；端口重映射默认拒绝，启用
+    ///   [`Factory::set_runtime_subtree_remapping`] 后支持。
     pub fn build_definition(&self, def: &NodeDef) -> Result<NodeBuilder, Error> {
-        self.build_definition_inner(def, &mut Vec::new())
+        self.build_definition_inner(def, &mut Vec::new(), &HashMap::new())
     }
 
     fn build_definition_inner(
         &self,
         def: &NodeDef,
         stack: &mut Vec<String>,
+        remap: &HashMap<String, String>,
     ) -> Result<NodeBuilder, Error> {
         match &def.kind {
             NodeDefKind::Node { registration_name } => {
@@ -34,7 +38,10 @@ impl Factory {
                     } else if let Some(kind) = PostconditionKind::from_attribute_name(&port.port) {
                         postconditions.push((kind, port.value.clone()));
                     } else {
-                        regular_ports.push(port.clone());
+                        regular_ports.push(PortValueDef {
+                            port: port.port.clone(),
+                            value: substitute_port(&port.value, remap),
+                        });
                     }
                 }
 
@@ -72,7 +79,7 @@ impl Factory {
                 }
 
                 for child in &def.children {
-                    builder = builder.child(self.build_definition_inner(child, stack)?);
+                    builder = builder.child(self.build_definition_inner(child, stack, remap)?);
                 }
                 Ok(builder)
             }
@@ -86,10 +93,10 @@ impl Factory {
                     ))
                     .into());
                 }
-                if !def.ports.is_empty() {
+                if !def.ports.is_empty() && !self.runtime_subtree_remapping {
                     return Err(LoaderError::new(format!(
                         "SubTreeRef '{tree_id}' with port remapping is not supported at instantiation; \
-                         expand/remap it in the loader"
+                         expand/remap it in the loader or enable Factory::set_runtime_subtree_remapping"
                     ))
                     .into());
                 }
@@ -101,20 +108,40 @@ impl Factory {
                     .into());
                 };
 
+                let inner_remap: HashMap<String, String> = def
+                    .ports
+                    .iter()
+                    .filter(|port| !is_condition_attribute(&port.port))
+                    .map(|port| (port.port.clone(), substitute_port(&port.value, remap)))
+                    .collect();
                 stack.push(tree_id.clone());
-                let child_builder = self.build_definition_inner(&subtree.root, stack);
+                let child_builder = self.build_definition_inner(&subtree.root, stack, &inner_remap);
                 stack.pop();
                 let child_builder = child_builder?;
 
-                let wrapper_name = def.instance_name.clone().unwrap_or_else(|| tree_id.clone());
-                let wrapper_node = self.build_with_ports(
-                    "SubTree",
-                    &[PortValueDef {
-                        port: "ID".to_string(),
-                        value: tree_id.clone(),
-                    }],
-                )?;
-                Ok(NodeBuilder::from_boxed(wrapper_node, wrapper_name).child(child_builder))
+                let mut wrapper_ports = vec![PortValueDef {
+                    port: "ID".to_string(),
+                    value: tree_id.clone(),
+                }];
+                wrapper_ports.extend(
+                    def.ports
+                        .iter()
+                        .filter(|port| is_condition_attribute(&port.port))
+                        .cloned(),
+                );
+                let wrapper_def = NodeDef {
+                    kind: NodeDefKind::Node {
+                        registration_name: "SubTree".to_string(),
+                    },
+                    instance_name: Some(
+                        def.instance_name.clone().unwrap_or_else(|| tree_id.clone()),
+                    ),
+                    ports: wrapper_ports,
+                    children: Vec::new(),
+                };
+                let wrapper_builder =
+                    self.build_definition_inner(&wrapper_def, stack, &HashMap::new())?;
+                Ok(wrapper_builder.child(child_builder))
             }
         }
     }
@@ -124,4 +151,20 @@ impl Factory {
         let root = self.build_definition(&def.root)?;
         TreeBuilder::new().build(root)
     }
+}
+
+fn substitute_port(value: &str, remap: &HashMap<String, String>) -> String {
+    if remap.is_empty() {
+        return value.to_string();
+    }
+    let trimmed = value.trim();
+    if trimmed.len() >= 3 && trimmed.starts_with('{') && trimmed.ends_with('}') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        if inner != "="
+            && let Some(mapped) = remap.get(inner)
+        {
+            return mapped.clone();
+        }
+    }
+    value.to_string()
 }

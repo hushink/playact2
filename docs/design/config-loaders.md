@@ -136,7 +136,7 @@ write_tree_document_file(&doc, "trees.yaml")?;
   - `subtree` 节点带 `children`：`subtree '<id>' must not have children`。
 - `ports` 的键与值都必须是字符串（自定义反序列化拒绝数字/布尔等非字符串值）。
 - 写出时 `NodeDefKind::SubTreeRef` 若带子节点返回 `LoaderError`；其余字段按配置模型完整写出，四种格式往返相等（含端口顺序与空字段省略）。
-- 配置中的 `subtree` 引用的 `TreeDefinition` 可通过 `Factory::register_tree_definition` 注册后在实例化时解析（展开为 `SubTree` 包装节点 + 子树根，详见 [SubTreeRef 运行时解析](subtree-runtime.md)）；运行时引用不支持端口重映射（重映射请使用 XML 加载期展开）。
+- 配置中的 `subtree` 引用的 `TreeDefinition` 可通过 `Factory::register_tree_definition` 注册后在实例化时解析（展开为 `SubTree` 包装节点 + 子树根，详见 [SubTreeRef 运行时解析](subtree-runtime.md)）；运行时引用默认拒绝端口重映射，启用 `Factory::set_runtime_subtree_remapping(true)` 后支持 `{port}`/字面量重映射。
 
 ## 与上游差异
 

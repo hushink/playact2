@@ -63,6 +63,7 @@ pub struct Factory {
     entries: HashMap<String, NodeRegistration>,
     pub(crate) condition_compiler: Option<Arc<dyn ConditionCompiler>>,
     pub(crate) tree_definitions: HashMap<String, TreeDefinition>,
+    pub(crate) runtime_subtree_remapping: bool,
 }
 
 impl fmt::Debug for Factory {
@@ -74,6 +75,7 @@ impl fmt::Debug for Factory {
                 "tree_definitions",
                 &self.tree_definitions.keys().collect::<Vec<_>>(),
             )
+            .field("runtime_subtree_remapping", &self.runtime_subtree_remapping)
             .finish()
     }
 }
@@ -103,6 +105,14 @@ impl Factory {
     /// 查询已注册的子树定义。
     pub fn tree_definition(&self, id: &str) -> Option<&TreeDefinition> {
         self.tree_definitions.get(id)
+    }
+
+    /// 启用/禁用运行期 `SubTreeRef` 端口重映射（默认 false：带端口的 `SubTreeRef` 实例化时报错）。
+    ///
+    /// 启用后，`SubTreeRef` 上的普通端口作为子树内 `{port}` 指针的重映射（值为 `{name}` 时映射到
+    /// 指针，其它为字面量）；嵌套子树的重映射会逐层复合。脚本条件属性不参与重映射。
+    pub fn set_runtime_subtree_remapping(&mut self, enabled: bool) {
+        self.runtime_subtree_remapping = enabled;
     }
 
     /// 注册 `T`：名称与端口元数据来自 `T::MANIFEST`，实例由 `T::default()` 创建。
