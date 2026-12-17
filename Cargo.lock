@@ -294,6 +294,7 @@ name = "playact2-script"
 version = "0.0.1"
 dependencies = [
  "playact2",
+ "serde_json",
 ]
 
 [[package]]
