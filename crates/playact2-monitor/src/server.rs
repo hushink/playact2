@@ -13,8 +13,7 @@ use tokio_tungstenite::{WebSocketStream, accept_async};
 
 use crate::monitor::Monitor;
 use crate::protocol::{
-    CAPABILITIES, ClientEnvelope, ClientMessage, MonitorEvent, PROTOCOL_VERSION, ServerEnvelope,
-    ServerMessage,
+    CAPABILITIES, ClientEnvelope, ClientMessage, PROTOCOL_VERSION, ServerEnvelope, ServerMessage,
 };
 use crate::protocol_v2::{
     CAPABILITIES_V2, ClientEnvelopeV2, ClientMessageV2, PROTOCOL_VERSION_V2, ServerEnvelopeV2,
@@ -256,7 +255,7 @@ async fn serve_v1(
                     Ok(event) => {
                         let envelope = ServerEnvelope {
                             protocol_version: PROTOCOL_VERSION,
-                            message: ServerMessage::Event { event: MonitorEvent::from(event) },
+                            message: ServerMessage::Event { event: monitor.monitor_event(event) },
                         };
                         if send_message(&mut writer, envelope).await.is_err() {
                             break;
@@ -385,7 +384,7 @@ async fn serve_v2(
                     Ok(event) => {
                         let envelope = ServerEnvelopeV2 {
                             protocol_version: PROTOCOL_VERSION_V2,
-                            message: ServerMessageV2::Event { event: MonitorEvent::from(event) },
+                            message: ServerMessageV2::Event { event: monitor.monitor_event(event) },
                         };
                         if send_v2(&mut writer, envelope).await.is_err() {
                             break;

@@ -61,8 +61,10 @@
 
 - 始终包含 `type_name`。
 - `bool`、所有整数（i8..i64/u8..u64）、浮点（f32/f64）与 `String` 附带 JSON `value`。
-- 其它 Rust 类型 `value` 省略（`None`）：核心 `ValueView` 不要求 `Serialize`；如需展示自定义值，
-  可在后续协议版本加入值转换扩展点。
+- 可通过 `Monitor::register_value_codec` / `Monitor::register_json_value_codec::<T>()` 注册自定义
+  `MonitorValueCodec`（`JsonValueCodec<T>` 基于 `serde::Serialize`/`DeserializeOwned`），使自定义类型
+  在快照、实时事件流、录制与回放中附带 JSON `value`；未注册 codec 的自定义类型 `value` 省略（`None`）。
+- `Monitor::monitor_value` / `Monitor::monitor_event` 使用已注册 codec 做编码（服务器事件推送与录制均走此路径）。
 
 ## 4. 接入方式
 
@@ -103,7 +105,7 @@ tokio::spawn(server.run());
 
 - 仅只读；无交互控制、无录制回放、无断点/hook。
 - 无 TLS（`ws://`）。
-- 自定义类型黑板值仅上报类型名，不带值。
+- 未注册 `MonitorValueCodec` 的自定义类型黑板值仅上报类型名，不带值。
 - 直接通过 `blackboard_mut()` 修改黑板不会产生事件；请使用端口/节点或 `Tree` 的黑板变更方法。
 - 服务端不持久化事件历史；订阅者重连后需重新 `get_tree` / `get_blackboard` 获取快照。
 
@@ -191,9 +193,10 @@ while monitor.before_tick(&mut tree) {
 
 ### 7.6 在线黑板编辑语义
 
-- 支持的值类型：`bool`、`i8`/`i16`/`i32`/`i64`、`u8`/`u16`/`u32`/`u64`、`f32`/`f64`、`string`。
-- `value_type` 省略时按黑板已有条目的类型推断；新 key 必须显式提供 `value_type`。
-- 自定义类型不支持在线编辑（返回失败结果，错误说明不支持的类型）。
+- 支持的值类型：`bool`、`i8`/`i16`/`i32`/`i64`、`u8`/`u16`/`u32`/`u64`、`f32`/`f64`、`string`，
+  以及已注册 `MonitorValueCodec` 的自定义类型（`value_type` 与 codec 的 `type_name()` 匹配；`JsonValueCodec<T>` 为 `std::any::type_name::<T>()`）。
+- `value_type` 省略时按黑板已有条目的类型推断（内置原始类型或已注册 codec）；新 key 必须显式提供 `value_type`。
+- 未注册 codec 的自定义类型不支持在线编辑（返回失败结果，错误说明不支持的类型）。
 - 编辑通过 `Tree::set_blackboard` 写入（类型不匹配会失败）；成功后会通知树上的其他观察者
   `BlackboardChanged(Written)` 事件（已挂载 `Monitor::observer()` 时同步更新监控镜像）并返回 `command_result(ok=true)`。
 - 删除（`unset_blackboard`）：通过 `Tree::unset_blackboard` 删除任意类型条目并通知树观察者
@@ -213,7 +216,7 @@ while monitor.before_tick(&mut tree) {
 - 录制缓冲在内存中无上限（长时间录制需注意内存）；离线回放与状态重建见 7.9 节。
 - v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
 
-### 7.8 v2 测试覆盖（33 个新增测试）
+### 7.8 v2 测试覆盖（36 个新增测试）
 
 - `tests/protocol_v2.rs`（4）：v2 客户端/服务器消息往返与 JSON 标签、断点条件序列化、v2 schema 内容。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
@@ -229,6 +232,7 @@ while monitor.before_tick(&mut tree) {
 - `tests/blackboard_unset.rs`（2）：排队删除命令成功/缺失报错与快照更新、`unset_blackboard` 线格式与 schema。
 - `tests/blackboard_clear_command.rs`（2）：排队清空命令移除全部条目与结果、`clear_blackboard` 线格式与 schema。
 - `tests/observer_propagation.rs`（2）：在线编辑/删除/清空通知树上的其他观察者、未挂载监控观察者时仍更新监控镜像。
+- `tests/value_codec.rs`（3）：自定义 JSON codec 编码快照/事件/录制、在线编辑类型推断与显式 `value_type`/错误路径、节点 hook 暂停期间编辑自定义类型。
 
 ### 7.9 录制回放（离线状态重建）
 

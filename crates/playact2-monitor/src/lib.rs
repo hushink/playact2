@@ -15,10 +15,12 @@
 pub mod protocol;
 pub mod protocol_v2;
 
+mod codec;
 mod monitor;
 mod replay;
 mod server;
 
+pub use codec::{JsonValueCodec, MonitorValueCodec};
 pub use monitor::{Monitor, MonitorObserver};
 pub use protocol::*;
 pub use protocol_v2::*;

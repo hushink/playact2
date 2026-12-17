@@ -251,8 +251,11 @@ pub enum MonitorEvent {
     },
 }
 
-impl From<ObserverEvent> for MonitorEvent {
-    fn from(event: ObserverEvent) -> Self {
+impl MonitorEvent {
+    pub(crate) fn from_observer_with(
+        event: ObserverEvent,
+        mut monitor_value: impl FnMut(&ValueView) -> MonitorValue,
+    ) -> Self {
         match event {
             ObserverEvent::NodeStateChanged(change) => MonitorEvent::NodeStateChanged {
                 node: change.node.raw(),
@@ -274,7 +277,7 @@ impl From<ObserverEvent> for MonitorEvent {
                 key: change.key,
                 change: match change.kind {
                     BlackboardChangeKind::Written(view) => MonitorBlackboardChange::Written {
-                        value: MonitorValue::from_value_view(&view),
+                        value: monitor_value(&view),
                     },
                     BlackboardChangeKind::Removed => MonitorBlackboardChange::Removed,
                 },
@@ -284,6 +287,12 @@ impl From<ObserverEvent> for MonitorEvent {
                 message: error.message,
             },
         }
+    }
+}
+
+impl From<ObserverEvent> for MonitorEvent {
+    fn from(event: ObserverEvent) -> Self {
+        Self::from_observer_with(event, MonitorValue::from_value_view)
     }
 }
 

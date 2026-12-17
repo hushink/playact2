@@ -11,6 +11,7 @@ use playact2::{
 };
 use tokio::sync::broadcast;
 
+use crate::codec::{JsonValueCodec, MonitorValueCodec};
 use crate::protocol::{
     MonitorBlackboardEntry, MonitorBlackboardSnapshot, MonitorEvent, MonitorNodeState,
     MonitorTreeSnapshot, MonitorValue,
@@ -22,6 +23,8 @@ use crate::protocol_v2::{
 
 const EVENT_BUFFER_CAPACITY: usize = 1024;
 const CONTROL_BUFFER_CAPACITY: usize = 256;
+
+type CodecMap = BTreeMap<String, Arc<dyn MonitorValueCodec>>;
 
 #[derive(Default)]
 struct MonitorState {
@@ -73,6 +76,7 @@ struct MonitorInner {
     recording: Mutex<RecordingState>,
     installed_node_hooks: Mutex<BTreeSet<u32>>,
     observer_attached: AtomicBool,
+    codecs: Mutex<CodecMap>,
 }
 
 impl MonitorInner {
@@ -102,7 +106,8 @@ impl MonitorInner {
         {
             let mut recording = self.recording.lock().unwrap();
             if recording.active {
-                recording.events.push(MonitorEvent::from(event.clone()));
+                let converted = self.monitor_event(event.clone());
+                recording.events.push(converted);
             }
         }
 
@@ -181,6 +186,34 @@ impl MonitorInner {
         }
     }
 
+    fn codec_map(&self) -> CodecMap {
+        self.codecs.lock().unwrap().clone()
+    }
+
+    fn encode_value(&self, view: &ValueView) -> Option<serde_json::Value> {
+        let codecs = self.codecs.lock().unwrap();
+        if let Some(codec) = codecs.get(view.type_name())
+            && let Some(value) = codec.encode(view)
+        {
+            return Some(value);
+        }
+        codecs.values().find_map(|codec| codec.encode(view))
+    }
+
+    fn monitor_value(&self, view: &ValueView) -> MonitorValue {
+        if let Some(value) = self.encode_value(view) {
+            return MonitorValue {
+                type_name: view.type_name().to_string(),
+                value: Some(value),
+            };
+        }
+        MonitorValue::from_value_view(view)
+    }
+
+    fn monitor_event(&self, event: ObserverEvent) -> MonitorEvent {
+        MonitorEvent::from_observer_with(event, |view| self.monitor_value(view))
+    }
+
     fn broadcast_control_state(&self) {
         let state = self.control_state();
         let _ = self.control_events.send(ControlNotification::State(state));
@@ -207,8 +240,36 @@ impl Monitor {
                 recording: Mutex::new(RecordingState::default()),
                 installed_node_hooks: Mutex::new(BTreeSet::new()),
                 observer_attached: AtomicBool::new(false),
+                codecs: Mutex::new(BTreeMap::new()),
             }),
         }
+    }
+
+    /// 注册自定义黑板值的监控 JSON 编解码器；同一 `type_name` 重复注册会覆盖。
+    pub fn register_value_codec<C>(&self, codec: C)
+    where
+        C: MonitorValueCodec + 'static,
+    {
+        let mut codecs = self.inner.codecs.lock().unwrap();
+        codecs.insert(codec.type_name().to_string(), Arc::new(codec));
+    }
+
+    /// 为类型 `T` 注册基于 serde JSON 的编解码器（`value_type` 为 `std::any::type_name::<T>()`）。
+    pub fn register_json_value_codec<T>(&self)
+    where
+        T: Clone + Send + Sync + 'static + serde::Serialize + serde::de::DeserializeOwned,
+    {
+        self.register_value_codec(JsonValueCodec::<T>::new());
+    }
+
+    /// 使用已注册编解码器把黑板值编码为线上表示。
+    pub fn monitor_value(&self, view: &ValueView) -> MonitorValue {
+        self.inner.monitor_value(view)
+    }
+
+    /// 使用已注册编解码器把观察者事件转换为线上事件。
+    pub fn monitor_event(&self, event: ObserverEvent) -> MonitorEvent {
+        self.inner.monitor_event(event)
     }
 
     /// 创建同步观察者（实现 `Observer`），交给 `TreeBuilder::with_observer`。
@@ -256,7 +317,7 @@ impl Monitor {
             .iter()
             .map(|(key, view)| MonitorBlackboardEntry {
                 key: key.clone(),
-                value: MonitorValue::from_value_view(view),
+                value: self.inner.monitor_value(view),
             })
             .collect();
         MonitorBlackboardSnapshot { entries }
@@ -431,12 +492,13 @@ impl Monitor {
             control.pending_commands.drain(..).collect()
         };
         let observer_attached = self.inner.observer_attached.load(Ordering::Relaxed);
+        let codecs = self.inner.codec_map();
         for command in commands {
             let (request_id, key, result) = if observer_attached {
-                execute_pending_command_on_tree(tree, &command)
+                execute_pending_command_on_tree(tree, &command, &codecs)
             } else {
                 let (request_id, key, result) =
-                    execute_pending_command(tree.blackboard_mut(), &command);
+                    execute_pending_command(tree.blackboard_mut(), &command, &codecs);
                 let result = result.map(|events| {
                     for event in events {
                         self.inner.handle_event(event);
@@ -614,7 +676,9 @@ impl MonitorInner {
         ctx: &mut dyn NodeContext,
         command: PendingBlackboardCommand,
     ) {
-        let (request_id, key, result) = execute_pending_command(ctx.blackboard_mut(), &command);
+        let codecs = self.codec_map();
+        let (request_id, key, result) =
+            execute_pending_command(ctx.blackboard_mut(), &command, &codecs);
         match result {
             Ok(events) => {
                 for event in events {
@@ -698,12 +762,13 @@ impl Observer for MonitorObserver {
 fn execute_pending_command(
     blackboard: &mut Blackboard,
     command: &PendingBlackboardCommand,
+    codecs: &CodecMap,
 ) -> (Option<String>, String, Result<Vec<ObserverEvent>, String>) {
     match command {
         PendingBlackboardCommand::Set(command) => (
             command.request_id.clone(),
             command.key.clone(),
-            apply_edit(blackboard, command).map(|event| vec![event]),
+            apply_edit(blackboard, command, codecs).map(|event| vec![event]),
         ),
         PendingBlackboardCommand::Unset { request_id, key } => (
             request_id.clone(),
@@ -737,24 +802,14 @@ fn apply_unset(blackboard: &mut Blackboard, key: &str) -> Result<ObserverEvent, 
 fn apply_edit(
     blackboard: &mut Blackboard,
     command: &BlackboardEditCommand,
+    codecs: &CodecMap,
 ) -> Result<ObserverEvent, String> {
-    let type_name = match &command.value_type {
-        Some(name) => normalize_type(name)?.to_string(),
-        None => {
-            let view = blackboard.get_view(&command.key).ok_or_else(|| {
-                "value_type is required when setting a new blackboard key".to_string()
-            })?;
-            infer_supported_type(view)
-                .ok_or_else(|| {
-                    format!(
-                        "cannot edit blackboard key '{}' of unsupported type '{}'",
-                        command.key,
-                        view.type_name()
-                    )
-                })?
-                .to_string()
-        }
-    };
+    let type_name = resolve_edit_type(
+        command.value_type.as_deref(),
+        blackboard.get_view(&command.key),
+        &command.key,
+        codecs,
+    )?;
 
     macro_rules! dispatch {
         ($($name:literal => $ty:ty),* $(,)?) => {
@@ -762,7 +817,7 @@ fn apply_edit(
                 $(
                     $name => apply_typed::<$ty>(blackboard, &command.key, &command.value, $name),
                 )*
-                other => Err(format!("unsupported value_type '{other}'")),
+                other => apply_codec_in_blackboard(other, blackboard, command, codecs),
             }
         };
     }
@@ -780,6 +835,55 @@ fn apply_edit(
         "f64" => f64,
         "string" => String,
     )
+}
+
+fn resolve_edit_type(
+    explicit: Option<&str>,
+    view: Option<&ValueView>,
+    key: &str,
+    codecs: &CodecMap,
+) -> Result<String, String> {
+    match explicit {
+        Some(name) => {
+            if let Ok(primitive) = normalize_type(name) {
+                Ok(primitive.to_string())
+            } else if codecs.contains_key(name) {
+                Ok(name.to_string())
+            } else {
+                Err(format!("unsupported value_type '{name}'"))
+            }
+        }
+        None => {
+            let view = view.ok_or_else(|| {
+                "value_type is required when setting a new blackboard key".to_string()
+            })?;
+            if let Some(primitive) = infer_supported_type(view) {
+                return Ok(primitive.to_string());
+            }
+            if let Some(codec) = codecs.get(view.type_name()) {
+                return Ok(codec.type_name().to_string());
+            }
+            if let Some(codec) = codecs.values().find(|codec| codec.encode(view).is_some()) {
+                return Ok(codec.type_name().to_string());
+            }
+            Err(format!(
+                "cannot edit blackboard key '{key}' of unsupported type '{}'",
+                view.type_name()
+            ))
+        }
+    }
+}
+
+fn apply_codec_in_blackboard(
+    type_name: &str,
+    blackboard: &mut Blackboard,
+    command: &BlackboardEditCommand,
+    codecs: &CodecMap,
+) -> Result<ObserverEvent, String> {
+    let codec = codecs
+        .get(type_name)
+        .ok_or_else(|| format!("unsupported value_type '{type_name}'"))?;
+    codec.set_in_blackboard(blackboard, &command.key, &command.value)
 }
 
 fn normalize_type(name: &str) -> Result<&'static str, String> {
@@ -851,12 +955,13 @@ where
 fn execute_pending_command_on_tree(
     tree: &mut Tree,
     command: &PendingBlackboardCommand,
+    codecs: &CodecMap,
 ) -> (Option<String>, String, Result<(), String>) {
     match command {
         PendingBlackboardCommand::Set(command) => (
             command.request_id.clone(),
             command.key.clone(),
-            apply_edit_on_tree(tree, command),
+            apply_edit_on_tree(tree, command, codecs),
         ),
         PendingBlackboardCommand::Unset { request_id, key } => (
             request_id.clone(),
@@ -874,24 +979,17 @@ fn execute_pending_command_on_tree(
     }
 }
 
-fn apply_edit_on_tree(tree: &mut Tree, command: &BlackboardEditCommand) -> Result<(), String> {
-    let type_name = match &command.value_type {
-        Some(name) => normalize_type(name)?.to_string(),
-        None => {
-            let view = tree.blackboard().get_view(&command.key).ok_or_else(|| {
-                "value_type is required when setting a new blackboard key".to_string()
-            })?;
-            infer_supported_type(view)
-                .ok_or_else(|| {
-                    format!(
-                        "cannot edit blackboard key '{}' of unsupported type '{}'",
-                        command.key,
-                        view.type_name()
-                    )
-                })?
-                .to_string()
-        }
-    };
+fn apply_edit_on_tree(
+    tree: &mut Tree,
+    command: &BlackboardEditCommand,
+    codecs: &CodecMap,
+) -> Result<(), String> {
+    let type_name = resolve_edit_type(
+        command.value_type.as_deref(),
+        tree.blackboard().get_view(&command.key),
+        &command.key,
+        codecs,
+    )?;
 
     macro_rules! dispatch {
         ($($name:literal => $ty:ty),* $(,)?) => {
@@ -899,7 +997,7 @@ fn apply_edit_on_tree(tree: &mut Tree, command: &BlackboardEditCommand) -> Resul
                 $(
                     $name => apply_typed_on_tree::<$ty>(tree, &command.key, &command.value, $name),
                 )*
-                other => Err(format!("unsupported value_type '{other}'")),
+                other => apply_codec_on_tree(other, tree, command, codecs),
             }
         };
     }
@@ -917,6 +1015,18 @@ fn apply_edit_on_tree(tree: &mut Tree, command: &BlackboardEditCommand) -> Resul
         "f64" => f64,
         "string" => String,
     )
+}
+
+fn apply_codec_on_tree(
+    type_name: &str,
+    tree: &mut Tree,
+    command: &BlackboardEditCommand,
+    codecs: &CodecMap,
+) -> Result<(), String> {
+    let codec = codecs
+        .get(type_name)
+        .ok_or_else(|| format!("unsupported value_type '{type_name}'"))?;
+    codec.set_blackboard(tree, &command.key, &command.value)
 }
 
 fn apply_typed_on_tree<T>(
