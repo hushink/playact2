@@ -8,7 +8,7 @@ use playact2::{
     Status, validate_ports,
 };
 
-use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptValue};
+use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
 /// `TestNode` 的行为配置。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,11 +92,15 @@ fn eval_test_script(
     script: &Script,
     ctx: &mut dyn NodeContext,
     enums: Option<&ScriptEnums>,
+    functions: Option<&Arc<ScriptFunctions>>,
 ) -> Result<ScriptValue, NodeError> {
     let mut env = match enums {
         Some(enums) => BlackboardEnv::with_enums(ctx.blackboard_mut(), enums),
         None => BlackboardEnv::new(ctx.blackboard_mut()),
     };
+    if let Some(functions) = functions {
+        env = env.with_functions(Arc::clone(functions));
+    }
     script
         .eval(&mut env)
         .map_err(|error| NodeError::new(format!("script error: {error}")))
@@ -142,6 +146,7 @@ pub struct TestNode {
     failure: Option<Script>,
     post: Option<Script>,
     enums: Option<Arc<ScriptEnums>>,
+    functions: Option<Arc<ScriptFunctions>>,
     status_enums: Arc<ScriptEnums>,
     started_at: Option<Instant>,
 }
@@ -160,6 +165,7 @@ impl TestNode {
             failure,
             post,
             enums: None,
+            functions: None,
             status_enums: build_status_enums(None),
             started_at: None,
         })
@@ -172,9 +178,20 @@ impl TestNode {
         self
     }
 
+    /// 绑定共享自定义函数表。
+    pub fn with_functions(mut self, functions: Arc<ScriptFunctions>) -> Self {
+        self.functions = Some(functions);
+        self
+    }
+
     fn complete(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let status = if let Some(script) = &self.return_status {
-            let value = eval_test_script(script, ctx, Some(&self.status_enums))?;
+            let value = eval_test_script(
+                script,
+                ctx,
+                Some(&self.status_enums),
+                self.functions.as_ref(),
+            )?;
             script_value_to_status(&value).map_err(NodeError::new)?
         } else {
             self.config.return_status
@@ -183,15 +200,15 @@ impl TestNode {
         if status == Status::Success
             && let Some(script) = &self.success
         {
-            eval_test_script(script, ctx, self.enums.as_deref())?;
+            eval_test_script(script, ctx, self.enums.as_deref(), self.functions.as_ref())?;
         }
         if status == Status::Failure
             && let Some(script) = &self.failure
         {
-            eval_test_script(script, ctx, self.enums.as_deref())?;
+            eval_test_script(script, ctx, self.enums.as_deref(), self.functions.as_ref())?;
         }
         if let Some(script) = &self.post {
-            eval_test_script(script, ctx, self.enums.as_deref())?;
+            eval_test_script(script, ctx, self.enums.as_deref(), self.functions.as_ref())?;
         }
         Ok(status)
     }

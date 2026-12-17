@@ -1,6 +1,7 @@
 //! 可共享的宿主自定义函数表（供 `BlackboardEnv` 与脚本节点使用）。
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 
 use crate::{ScriptError, ScriptValue};
@@ -11,6 +12,14 @@ type ScriptFunction = Arc<dyn Fn(&[ScriptValue]) -> Result<ScriptValue, ScriptEr
 #[derive(Clone, Default)]
 pub struct ScriptFunctions {
     functions: HashMap<String, ScriptFunction>,
+}
+
+impl fmt::Debug for ScriptFunctions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScriptFunctions")
+            .field("len", &self.functions.len())
+            .finish()
+    }
 }
 
 impl ScriptFunctions {

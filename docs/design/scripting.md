@@ -33,7 +33,7 @@
 - `string(x)`：按 `..` 相同的格式化规则转换任意值为字符串。
 - 未知函数、参数个数不符（除零个参数外均要求固定 arity）、非法参数类型在求值时返回 `ScriptError::Eval`；缺少闭合括号或空参数尾随逗号等语法错误在解析时报错。
 - 环境自定义函数：`ScriptEnv::call_function(&mut self, name, args) -> Option<Result<ScriptValue, ScriptError>>`（默认返回 `None`）；未知函数名会回退调用该环境方法，内置函数名始终优先（环境不能覆盖 `abs`/`min`/`max`/`int`/`double`/`string`）。
-- 共享函数表 `ScriptFunctions`：`new()`、`with_function(name, |&[ScriptValue]| ...)`、`contains`/`len`/`is_empty`/`call`（同名注册覆盖旧函数，闭包需 `Fn + Send + Sync + 'static`）；`BlackboardEnv::with_functions(Arc<ScriptFunctions>)` 与 `ScriptNode`/`ScriptConditionNode`/`PreconditionNode` 的 `.with_functions(Arc<ScriptFunctions>)` 可绑定该表供黑板环境或节点脚本调用（`TestNode` 与条件编译器暂未接入）。
+- 共享函数表 `ScriptFunctions`：`new()`、`with_function(name, |&[ScriptValue]| ...)`、`contains`/`len`/`is_empty`/`call`（同名注册覆盖旧函数，闭包需 `Fn + Send + Sync + 'static`）；`BlackboardEnv::with_functions(Arc<ScriptFunctions>)`、`ScriptNode`/`ScriptConditionNode`/`PreconditionNode`/`TestNode` 的 `.with_functions(Arc<ScriptFunctions>)` 以及 `ScriptConditionCompilerWithEnums::with_functions(Arc<ScriptFunctions>)` 均可绑定该表（条件编译器基类 `ScriptConditionCompiler` 无可变配置仍使用无函数环境）。
 
 ### 运算符优先级（高 → 低）
 
@@ -185,7 +185,7 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML 条件�
 cargo test -p playact2-script
 ```
 
-覆盖字面量/非法字面量、字符串转义、赋值与类型不可变、`//`/`/* ... */` 注释与 `%=`/`&=`/`|=`/`^=` 复合赋值、内置函数（`abs`/`min`/`max`/`int`/`double`/`string` 与错误/解析错误）与 `ScriptEnv::call_function` / `ScriptFunctions` 自定义函数扩展（环境与脚本节点）、算术/优先级（含位运算与比较、逻辑/算术结合性）/溢出/数值字符串转换、位运算、比较（含浮点容差与链式比较）、
+覆盖字面量/非法字面量、字符串转义、赋值与类型不可变、`//`/`/* ... */` 注释与 `%=`/`&=`/`|=`/`^=` 复合赋值、内置函数（`abs`/`min`/`max`/`int`/`double`/`string` 与错误/解析错误）与 `ScriptEnv::call_function` / `ScriptFunctions` 自定义函数扩展（环境、脚本节点、TestNode 与条件编译器）、算术/优先级（含位运算与比较、逻辑/算术结合性）/溢出/数值字符串转换、位运算、比较（含浮点容差与链式比较）、
 逻辑短路、三元、按位取反 `~`、`..` 格式化（含科学计数法）、深度与运算符限制、上游兼容回归（结合性、负数比较、换行、词法边界、大输入不崩溃）、
 顶层 API、`BlackboardEnv` 类型映射与错误，`Script`/`ScriptCondition` 节点在树中的执行与错误传播，
 以及 `Precondition` 的 manifest/端口校验、`else` 状态、续跑期间不重算条件、完成后重算、halt 清理与黑板副作用；
