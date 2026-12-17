@@ -50,28 +50,26 @@ fn queued_blackboard_unset_removes_entry_and_reports_result() {
 
 #[test]
 fn unset_blackboard_message_wire_format_and_schema() {
-    let envelope = ClientEnvelopeV2 {
-        protocol_version: PROTOCOL_VERSION_V2,
-        message: ClientMessageV2::UnsetBlackboard {
+    let envelope = ClientEnvelope {
+        message: ClientMessage::UnsetBlackboard {
             request_id: Some("r1".into()),
             key: "temp".into(),
         },
     };
     let value = serde_json::to_value(&envelope).unwrap();
-    assert_eq!(value["protocol_version"], 2);
     assert_eq!(value["message"]["type"], "unset_blackboard");
     assert_eq!(value["message"]["request_id"], "r1");
     assert_eq!(value["message"]["key"], "temp");
-    let back: ClientEnvelopeV2 = serde_json::from_value(value).unwrap();
+    let back: ClientEnvelope = serde_json::from_value(value).unwrap();
     assert_eq!(back, envelope);
     assert_eq!(
-        serde_json::to_value(ClientMessageV2::UnsetBlackboard {
+        serde_json::to_value(ClientMessage::UnsetBlackboard {
             request_id: None,
             key: "k".into(),
         })
         .unwrap(),
         json!({"type": "unset_blackboard", "key": "k"})
     );
-    let schema = protocol_schema_v2().to_string();
+    let schema = protocol_schema().to_string();
     assert!(schema.contains("unset_blackboard"), "{schema}");
 }

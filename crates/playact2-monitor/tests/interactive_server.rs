@@ -89,11 +89,8 @@ async fn connect(addr: SocketAddr) -> Client {
     connect_async(format!("ws://{addr}")).await.unwrap().0
 }
 
-async fn send_v2(ws: &mut Client, message: ClientMessageV2) {
-    let envelope = ClientEnvelopeV2 {
-        protocol_version: PROTOCOL_VERSION_V2,
-        message,
-    };
+async fn send_v2(ws: &mut Client, message: ClientMessage) {
+    let envelope = ClientEnvelope { message };
     let text = serde_json::to_string(&envelope).unwrap();
     ws.send(Message::text(text)).await.unwrap();
 }
@@ -102,7 +99,7 @@ async fn send_raw(ws: &mut Client, text: &str) {
     ws.send(Message::text(text.to_string())).await.unwrap();
 }
 
-async fn recv_v2(ws: &mut Client) -> ServerEnvelopeV2 {
+async fn recv_v2(ws: &mut Client) -> ServerEnvelope {
     loop {
         let msg = timeout(Duration::from_secs(3), ws.next())
             .await
@@ -110,9 +107,8 @@ async fn recv_v2(ws: &mut Client) -> ServerEnvelopeV2 {
             .expect("connection closed")
             .expect("websocket error");
         if let Message::Text(text) = msg {
-            let envelope: ServerEnvelopeV2 =
-                serde_json::from_str(&text.to_string()).expect("valid v2 envelope");
-            assert_eq!(envelope.protocol_version, PROTOCOL_VERSION_V2);
+            let envelope: ServerEnvelope =
+                serde_json::from_str(&text.to_string()).expect("valid envelope");
             return envelope;
         }
     }
@@ -120,8 +116,8 @@ async fn recv_v2(ws: &mut Client) -> ServerEnvelopeV2 {
 
 async fn wait_v2(
     ws: &mut Client,
-    mut predicate: impl FnMut(&ServerMessageV2) -> bool,
-) -> ServerMessageV2 {
+    mut predicate: impl FnMut(&ServerMessage) -> bool,
+) -> ServerMessage {
     loop {
         let envelope = recv_v2(ws).await;
         if predicate(&envelope.message) {
@@ -131,13 +127,13 @@ async fn wait_v2(
 }
 
 async fn get_blackboard(ws: &mut Client) -> MonitorBlackboardSnapshot {
-    send_v2(ws, ClientMessageV2::GetBlackboard).await;
+    send_v2(ws, ClientMessage::GetBlackboard).await;
     match wait_v2(ws, |message| {
-        matches!(message, ServerMessageV2::BlackboardSnapshot { .. })
+        matches!(message, ServerMessage::BlackboardSnapshot { .. })
     })
     .await
     {
-        ServerMessageV2::BlackboardSnapshot { blackboard } => blackboard,
+        ServerMessage::BlackboardSnapshot { blackboard } => blackboard,
         _ => unreachable!(),
     }
 }
@@ -179,13 +175,13 @@ async fn v2_handshake_snapshots_and_capabilities() {
     let server = TestServer::start(monitor, None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
     let welcome = wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     match welcome {
-        ServerMessageV2::Welcome { capabilities, .. } => {
+        ServerMessage::Welcome { capabilities, .. } => {
             for capability in [
                 "interactive",
                 "control",
@@ -203,11 +199,11 @@ async fn v2_handshake_snapshots_and_capabilities() {
     }
 
     let state = wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { .. })
+        matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
     match state {
-        ServerMessageV2::ControlState {
+        ServerMessage::ControlState {
             paused,
             pending_steps,
             recording,
@@ -221,13 +217,13 @@ async fn v2_handshake_snapshots_and_capabilities() {
         _ => unreachable!(),
     }
 
-    send_v2(&mut ws, ClientMessageV2::GetTree).await;
+    send_v2(&mut ws, ClientMessage::GetTree).await;
     match wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::TreeSnapshot { .. })
+        matches!(message, ServerMessage::TreeSnapshot { .. })
     })
     .await
     {
-        ServerMessageV2::TreeSnapshot { tree } => {
+        ServerMessage::TreeSnapshot { tree } => {
             assert_eq!(tree.nodes.len(), 1);
             assert_eq!(tree.nodes[0].name, "AlwaysSuccess");
         }
@@ -259,23 +255,23 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     let server = TestServer::start(monitor.clone(), None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     let state = wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { .. })
+        matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
     assert!(matches!(
         state,
-        ServerMessageV2::ControlState { paused: true, .. }
+        ServerMessage::ControlState { paused: true, .. }
     ));
     assert_eq!(host.ticks.load(Ordering::SeqCst), 0);
 
     // 单步：恰好一次 tick
-    send_v2(&mut ws, ClientMessageV2::Step).await;
+    send_v2(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, 1).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
@@ -285,7 +281,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     // 暂停期间在线修改黑板（类型推断为 u64）
     send_v2(
         &mut ws,
-        ClientMessageV2::SetBlackboard {
+        ClientMessage::SetBlackboard {
             request_id: Some("r1".into()),
             key: "ticks".into(),
             value: json!(100),
@@ -294,11 +290,11 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     )
     .await;
     let result = wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::CommandResult { .. })
+        matches!(message, ServerMessage::CommandResult { .. })
     })
     .await;
     match result {
-        ServerMessageV2::CommandResult {
+        ServerMessage::CommandResult {
             request_id,
             key,
             ok,
@@ -317,7 +313,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     // 编辑失败：新 key 未指定类型
     send_v2(
         &mut ws,
-        ClientMessageV2::SetBlackboard {
+        ClientMessage::SetBlackboard {
             request_id: Some("r2".into()),
             key: "missing".into(),
             value: json!(1),
@@ -328,7 +324,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     let result = wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::CommandResult {
+            ServerMessage::CommandResult {
                 request_id: Some(id),
                 ..
             } if id == "r2"
@@ -336,7 +332,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     })
     .await;
     match result {
-        ServerMessageV2::CommandResult { ok, error, .. } => {
+        ServerMessage::CommandResult { ok, error, .. } => {
             assert!(!ok);
             assert!(
                 error
@@ -348,17 +344,17 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     }
 
     // 恢复运行
-    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    send_v2(&mut ws, ClientMessage::Resume).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { paused: false, .. })
+        matches!(message, ServerMessage::ControlState { paused: false, .. })
     })
     .await;
     wait_ticks(&host.ticks, 3).await;
 
     // 再次暂停后 tick 停止
-    send_v2(&mut ws, ClientMessageV2::Pause).await;
+    send_v2(&mut ws, ClientMessage::Pause).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+        matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -380,19 +376,19 @@ async fn v2_breakpoint_pauses_and_notifies() {
     let server = TestServer::start(monitor.clone(), None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+        matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
 
     send_v2(
         &mut ws,
-        ClientMessageV2::AddBreakpoint {
+        ClientMessage::AddBreakpoint {
             id: "bp".into(),
             condition: BreakpointCondition::NodeState {
                 node: 0,
@@ -404,23 +400,23 @@ async fn v2_breakpoint_pauses_and_notifies() {
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.len() == 1
+            ServerMessage::ControlState { breakpoints, .. } if breakpoints.len() == 1
         )
     })
     .await;
 
-    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    send_v2(&mut ws, ClientMessage::Resume).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { paused: false, .. })
+        matches!(message, ServerMessage::ControlState { paused: false, .. })
     })
     .await;
 
     let hit = wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::BreakpointHit { .. })
+        matches!(message, ServerMessage::BreakpointHit { .. })
     })
     .await;
     match hit {
-        ServerMessageV2::BreakpointHit { id, node, message } => {
+        ServerMessage::BreakpointHit { id, node, message } => {
             assert_eq!(id, "bp");
             assert_eq!(node, 0);
             assert!(message.contains("Success"), "{message}");
@@ -428,37 +424,33 @@ async fn v2_breakpoint_pauses_and_notifies() {
         _ => unreachable!(),
     }
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+        matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
 
     // 删除断点后继续运行
-    send_v2(
-        &mut ws,
-        ClientMessageV2::RemoveBreakpoint { id: "bp".into() },
-    )
-    .await;
+    send_v2(&mut ws, ClientMessage::RemoveBreakpoint { id: "bp".into() }).await;
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.is_empty()
+            ServerMessage::ControlState { breakpoints, .. } if breakpoints.is_empty()
         )
     })
     .await;
 
     send_v2(
         &mut ws,
-        ClientMessageV2::RemoveBreakpoint { id: "nope".into() },
+        ClientMessage::RemoveBreakpoint { id: "nope".into() },
     )
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Error { code, .. } if code == "unknown_breakpoint")
+        matches!(message, ServerMessage::Error { code, .. } if code == "unknown_breakpoint")
     })
     .await;
 
-    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    send_v2(&mut ws, ClientMessage::Resume).await;
     wait_ticks(&host.ticks, 2).await;
 
     monitor.request_shutdown();
@@ -478,31 +470,31 @@ async fn v2_recording_commands() {
     let server = TestServer::start(monitor, None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { .. })
+        matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
-    send_v2(&mut ws, ClientMessageV2::GetRecording).await;
+    send_v2(&mut ws, ClientMessage::GetRecording).await;
     match wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Recording { .. })
+        matches!(message, ServerMessage::Recording { .. })
     })
     .await
     {
-        ServerMessageV2::Recording { events } => assert!(events.is_empty()),
+        ServerMessage::Recording { events } => assert!(events.is_empty()),
         _ => unreachable!(),
     }
 
-    send_v2(&mut ws, ClientMessageV2::StartRecording).await;
+    send_v2(&mut ws, ClientMessage::StartRecording).await;
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::ControlState {
+            ServerMessage::ControlState {
                 recording: true,
                 ..
             }
@@ -512,11 +504,11 @@ async fn v2_recording_commands() {
 
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 
-    send_v2(&mut ws, ClientMessageV2::StopRecording).await;
+    send_v2(&mut ws, ClientMessage::StopRecording).await;
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::ControlState {
+            ServerMessage::ControlState {
                 recording: false,
                 ..
             }
@@ -524,13 +516,13 @@ async fn v2_recording_commands() {
     })
     .await;
 
-    send_v2(&mut ws, ClientMessageV2::GetRecording).await;
+    send_v2(&mut ws, ClientMessage::GetRecording).await;
     match wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Recording { .. })
+        matches!(message, ServerMessage::Recording { .. })
     })
     .await
     {
-        ServerMessageV2::Recording { events } => {
+        ServerMessage::Recording { events } => {
             assert_eq!(events.len(), 3);
             assert_eq!(events[0], MonitorEvent::TreeTickStarted { sequence: 1 });
             assert!(events.iter().any(|e| matches!(
@@ -570,19 +562,19 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
     wait_ticks(&host.ticks, 1).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { .. })
+        matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
     send_v2(
         &mut ws,
-        ClientMessageV2::AddBreakpoint {
+        ClientMessage::AddBreakpoint {
             id: "nbp".into(),
             condition: BreakpointCondition::NodeBeforeTick { node: 0 },
         },
@@ -591,7 +583,7 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.len() == 1
+            ServerMessage::ControlState { breakpoints, .. } if breakpoints.len() == 1
         )
     })
     .await;
@@ -599,12 +591,12 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
     let hit = wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::BreakpointHit { id, .. } if id == "nbp"
+            ServerMessage::BreakpointHit { id, .. } if id == "nbp"
         )
     })
     .await;
     match hit {
-        ServerMessageV2::BreakpointHit { id, node, message } => {
+        ServerMessage::BreakpointHit { id, node, message } => {
             assert_eq!(id, "nbp");
             assert_eq!(node, 0);
             assert!(message.contains("before tick"), "{message}");
@@ -612,7 +604,7 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
         _ => unreachable!(),
     }
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+        matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
     let paused_ticks = host.ticks.load(Ordering::SeqCst);
@@ -620,22 +612,22 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks);
 
     // 单步恰好完成一次 tick，随后仍在 tick 边界暂停。
-    send_v2(&mut ws, ClientMessageV2::Step).await;
+    send_v2(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, paused_ticks + 1).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks + 1);
 
     // 恢复后下一次 tick 再次命中节点断点（在节点执行前暂停）。
-    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    send_v2(&mut ws, ClientMessage::Resume).await;
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::BreakpointHit { id, .. } if id == "nbp"
+            ServerMessage::BreakpointHit { id, .. } if id == "nbp"
         )
     })
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+        matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
     let second_hit_ticks = host.ticks.load(Ordering::SeqCst);
@@ -645,17 +637,17 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
 
     send_v2(
         &mut ws,
-        ClientMessageV2::RemoveBreakpoint { id: "nbp".into() },
+        ClientMessage::RemoveBreakpoint { id: "nbp".into() },
     )
     .await;
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.is_empty()
+            ServerMessage::ControlState { breakpoints, .. } if breakpoints.is_empty()
         )
     })
     .await;
-    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    send_v2(&mut ws, ClientMessage::Resume).await;
     wait_ticks(&host.ticks, second_hit_ticks + 2).await;
 
     monitor.request_shutdown();
@@ -677,19 +669,19 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
     wait_ticks(&host.ticks, 1).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { .. })
+        matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
     send_v2(
         &mut ws,
-        ClientMessageV2::AddBreakpoint {
+        ClientMessage::AddBreakpoint {
             id: "nap".into(),
             condition: BreakpointCondition::NodeAfterTick { node: 0 },
         },
@@ -698,7 +690,7 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.len() == 1
+            ServerMessage::ControlState { breakpoints, .. } if breakpoints.len() == 1
         )
     })
     .await;
@@ -706,12 +698,12 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
     let hit = wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::BreakpointHit { id, .. } if id == "nap"
+            ServerMessage::BreakpointHit { id, .. } if id == "nap"
         )
     })
     .await;
     match hit {
-        ServerMessageV2::BreakpointHit { id, node, message } => {
+        ServerMessage::BreakpointHit { id, node, message } => {
             assert_eq!(id, "nap");
             assert_eq!(node, 0);
             assert!(message.contains("after tick"), "{message}");
@@ -719,31 +711,31 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
         _ => unreachable!(),
     }
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+        matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
     let paused_ticks = host.ticks.load(Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks);
 
-    send_v2(&mut ws, ClientMessageV2::Step).await;
+    send_v2(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, paused_ticks + 1).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks + 1);
 
     send_v2(
         &mut ws,
-        ClientMessageV2::RemoveBreakpoint { id: "nap".into() },
+        ClientMessage::RemoveBreakpoint { id: "nap".into() },
     )
     .await;
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.is_empty()
+            ServerMessage::ControlState { breakpoints, .. } if breakpoints.is_empty()
         )
     })
     .await;
-    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    send_v2(&mut ws, ClientMessage::Resume).await;
     wait_ticks(&host.ticks, paused_ticks + 3).await;
 
     monitor.request_shutdown();
@@ -766,19 +758,19 @@ async fn v2_unset_blackboard_command() {
     let server = TestServer::start(monitor.clone(), None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { .. })
+        matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
     send_v2(
         &mut ws,
-        ClientMessageV2::UnsetBlackboard {
+        ClientMessage::UnsetBlackboard {
             request_id: Some("r1".into()),
             key: "temp".into(),
         },
@@ -798,7 +790,7 @@ async fn v2_unset_blackboard_command() {
     let result = wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::CommandResult {
+            ServerMessage::CommandResult {
                 request_id: Some(id),
                 ..
             } if id == "r1"
@@ -806,7 +798,7 @@ async fn v2_unset_blackboard_command() {
     })
     .await;
     match result {
-        ServerMessageV2::CommandResult { key, ok, error, .. } => {
+        ServerMessage::CommandResult { key, ok, error, .. } => {
             assert_eq!(key, "temp");
             assert!(ok, "unset failed: {error:?}");
         }
@@ -835,19 +827,19 @@ async fn v2_clear_blackboard_command() {
     let server = TestServer::start(monitor.clone(), None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { .. })
+        matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
     send_v2(
         &mut ws,
-        ClientMessageV2::ClearBlackboard {
+        ClientMessage::ClearBlackboard {
             request_id: Some("clear1".into()),
         },
     )
@@ -865,7 +857,7 @@ async fn v2_clear_blackboard_command() {
     let result = wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::CommandResult {
+            ServerMessage::CommandResult {
                 request_id: Some(id),
                 ..
             } if id == "clear1"
@@ -873,7 +865,7 @@ async fn v2_clear_blackboard_command() {
     })
     .await;
     match result {
-        ServerMessageV2::CommandResult { key, ok, error, .. } => {
+        ServerMessage::CommandResult { key, ok, error, .. } => {
             assert_eq!(key, "*");
             assert!(ok, "clear failed: {error:?}");
         }
@@ -891,48 +883,49 @@ async fn v2_auth_and_error_handling() {
     let server = TestServer::start(monitor, Some("secret".into())).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
     match wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Error { .. })
+        matches!(message, ServerMessage::Error { .. })
     })
     .await
     {
-        ServerMessageV2::Error { code, .. } => assert_eq!(code, "unauthorized"),
+        ServerMessage::Error { code, .. } => assert_eq!(code, "unauthorized"),
         _ => unreachable!(),
     }
 
     let mut ws = connect(server.addr).await;
     send_v2(
         &mut ws,
-        ClientMessageV2::Hello {
+        ClientMessage::Hello {
             token: Some("secret".into()),
         },
     )
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { .. })
+        matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
     send_raw(&mut ws, "{not json").await;
+    wait_v2(
+        &mut ws,
+        |message| matches!(message, ServerMessage::Error { code, .. } if code == "invalid_message"),
+    )
+    .await;
+
+    send_v2(&mut ws, ClientMessage::GetTree).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Error { code, .. } if code == "invalid_message")
+        matches!(message, ServerMessage::Error { code, .. } if code == "snapshot_unavailable")
     })
     .await;
 
-    send_v2(&mut ws, ClientMessageV2::GetTree).await;
+    send_v2(&mut ws, ClientMessage::GetBlackboard).await;
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::Error { code, .. } if code == "snapshot_unavailable")
-    })
-    .await;
-
-    send_v2(&mut ws, ClientMessageV2::GetBlackboard).await;
-    wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::BlackboardSnapshot { .. })
+        matches!(message, ServerMessage::BlackboardSnapshot { .. })
     })
     .await;
 

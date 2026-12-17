@@ -9,13 +9,12 @@ use playact2_monitor::*;
 #[test]
 fn client_envelope_round_trip_and_json_shape() {
     let env = ClientEnvelope {
-        protocol_version: PROTOCOL_VERSION,
         message: ClientMessage::Hello {
             token: Some("secret".into()),
         },
     };
     let json = serde_json::to_value(&env).unwrap();
-    assert_eq!(json["protocol_version"], 1);
+    assert!(json.get("protocol_version").is_none());
     assert_eq!(json["message"]["type"], "hello");
     assert_eq!(json["message"]["token"], "secret");
     let back: ClientEnvelope = serde_json::from_value(json).unwrap();
@@ -26,7 +25,6 @@ fn client_envelope_round_trip_and_json_shape() {
         (ClientMessage::GetBlackboard, "get_blackboard"),
     ] {
         let env = ClientEnvelope {
-            protocol_version: PROTOCOL_VERSION,
             message: message.clone(),
         };
         let json = serde_json::to_value(&env).unwrap();
@@ -82,17 +80,15 @@ fn server_messages_round_trip_and_json_shape() {
 
     for message in &messages {
         let env = ServerEnvelope {
-            protocol_version: PROTOCOL_VERSION,
             message: message.clone(),
         };
         let json = serde_json::to_value(&env).unwrap();
-        assert_eq!(json["protocol_version"], 1);
+        assert!(json.get("protocol_version").is_none());
         let back: ServerEnvelope = serde_json::from_value(json).unwrap();
         assert_eq!(&back.message, message);
     }
 
     let welcome = serde_json::to_value(ServerEnvelope {
-        protocol_version: PROTOCOL_VERSION,
         message: ServerMessage::Welcome {
             server_version: "0.0.1".into(),
             capabilities: vec![],
@@ -102,7 +98,6 @@ fn server_messages_round_trip_and_json_shape() {
     assert_eq!(welcome["message"]["type"], "welcome");
 
     let event = serde_json::to_value(ServerEnvelope {
-        protocol_version: PROTOCOL_VERSION,
         message: ServerMessage::Event {
             event: MonitorEvent::BlackboardChanged {
                 key: "x".into(),
@@ -266,9 +261,9 @@ fn core_observer_events_convert_to_wire_events() {
 }
 
 #[test]
-fn protocol_schema_is_versioned_and_covers_messages() {
+fn protocol_schema_covers_messages() {
     let schema = protocol_schema();
-    assert_eq!(schema["protocol_version"], 1);
+    assert!(schema.get("capabilities").is_some());
     assert!(schema.get("client").is_some());
     assert!(schema.get("server").is_some());
     let text = schema.to_string();
@@ -277,11 +272,18 @@ fn protocol_schema_is_versioned_and_covers_messages() {
         "missing $schema in {text}"
     );
     for needle in [
-        "protocol_version",
         "hello",
         "get_tree",
         "get_blackboard",
+        "pause",
+        "add_breakpoint",
+        "set_blackboard",
+        "get_recording",
         "welcome",
+        "control_state",
+        "breakpoint_hit",
+        "command_result",
+        "recording",
         "tree_snapshot",
         "blackboard_snapshot",
         "node_state_changed",

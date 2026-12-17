@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use playact2_monitor::{
-    ClientEnvelope, ClientMessage, Monitor, MonitorServer, MonitorServerConfig, PROTOCOL_VERSION,
+    ClientEnvelope, ClientMessage, Monitor, MonitorServer, MonitorServerConfig,
 };
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -20,18 +20,19 @@ async fn shutdown_aborts_active_client_connections() {
 
     let (mut ws, _) = connect_async(format!("ws://{addr}")).await.unwrap();
     let hello = ClientEnvelope {
-        protocol_version: PROTOCOL_VERSION,
         message: ClientMessage::Hello { token: None },
     };
     ws.send(Message::text(serde_json::to_string(&hello).unwrap()))
         .await
         .unwrap();
-    let first = tokio::time::timeout(Duration::from_secs(3), ws.next())
-        .await
-        .expect("timeout waiting for welcome")
-        .expect("connection closed before welcome")
-        .expect("welcome error");
-    assert!(matches!(first, Message::Text(_)));
+    for label in ["welcome", "control_state"] {
+        let next = tokio::time::timeout(Duration::from_secs(3), ws.next())
+            .await
+            .unwrap_or_else(|_| panic!("timeout waiting for {label}"))
+            .unwrap_or_else(|| panic!("connection closed before {label}"))
+            .unwrap_or_else(|_| panic!("{label} error"));
+        assert!(matches!(next, Message::Text(_)));
+    }
 
     shutdown_tx.send(()).unwrap();
     let result = tokio::time::timeout(Duration::from_secs(3), handle)

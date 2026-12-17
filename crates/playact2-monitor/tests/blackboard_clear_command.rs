@@ -49,21 +49,20 @@ fn queued_clear_removes_all_entries_and_reports_result() {
 
 #[test]
 fn clear_blackboard_message_wire_format_and_schema() {
-    let envelope = ClientEnvelopeV2 {
-        protocol_version: PROTOCOL_VERSION_V2,
-        message: ClientMessageV2::ClearBlackboard {
+    let envelope = ClientEnvelope {
+        message: ClientMessage::ClearBlackboard {
             request_id: Some("r1".into()),
         },
     };
     let value = serde_json::to_value(&envelope).unwrap();
     assert_eq!(value["message"]["type"], "clear_blackboard");
     assert_eq!(value["message"]["request_id"], "r1");
-    let back: ClientEnvelopeV2 = serde_json::from_value(value).unwrap();
+    let back: ClientEnvelope = serde_json::from_value(value).unwrap();
     assert_eq!(back, envelope);
     assert_eq!(
-        serde_json::to_value(ClientMessageV2::ClearBlackboard { request_id: None }).unwrap(),
+        serde_json::to_value(ClientMessage::ClearBlackboard { request_id: None }).unwrap(),
         json!({"type": "clear_blackboard"})
     );
-    let schema = protocol_schema_v2().to_string();
+    let schema = protocol_schema().to_string();
     assert!(schema.contains("clear_blackboard"), "{schema}");
 }

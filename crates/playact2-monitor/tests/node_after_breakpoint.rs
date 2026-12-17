@@ -117,6 +117,6 @@ fn node_after_tick_breakpoint_wire_format_and_schema() {
     );
     let back: BreakpointCondition = serde_json::from_value(value).unwrap();
     assert_eq!(back, condition);
-    let schema = protocol_schema_v2().to_string();
+    let schema = protocol_schema().to_string();
     assert!(schema.contains("node_after_tick"), "{schema}");
 }

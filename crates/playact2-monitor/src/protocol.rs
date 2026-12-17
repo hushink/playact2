@@ -1,4 +1,4 @@
-//! 自有监控协议 v1 的线格式类型与 JSON Schema 契约（WebSocket 文本帧 + JSON）。
+//! playact2 自有监控协议的线格式类型与 JSON Schema 契约（WebSocket 文本帧 + JSON）。
 
 use playact2::{
     BlackboardChangeKind, BlackboardSnapshot, NodeKind, NodeState, ObserverEvent, TreeSnapshot,
@@ -8,21 +8,22 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前协议版本。
-pub const PROTOCOL_VERSION: u32 = 1;
-
 /// 服务器在 `Welcome` 中声明的能力。
 pub const CAPABILITIES: &[&str] = &[
     "tree_snapshot",
     "state_stream",
     "blackboard_snapshot",
     "blackboard_changes",
+    "interactive",
+    "control",
+    "breakpoints",
+    "blackboard_edit",
+    "recording",
 ];
 
-/// 客户端 → 服务器 envelope（每条消息携带协议版本）。
+/// 客户端 → 服务器 envelope。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClientEnvelope {
-    pub protocol_version: u32,
     pub message: ClientMessage,
 }
 
@@ -39,12 +40,133 @@ pub enum ClientMessage {
     GetTree,
     /// 请求黑板只读快照。
     GetBlackboard,
+    /// 暂停：下一次宿主 `before_tick` 阻塞（不中断正在进行的 tick）。
+    Pause,
+    /// 恢复运行并清空未消费的单步许可。
+    Resume,
+    /// 单步：允许一次 tick（未暂停时先暂停再允许一次）。
+    Step,
+    /// 添加/更新断点。
+    AddBreakpoint {
+        id: String,
+        condition: BreakpointCondition,
+    },
+    /// 删除断点；不存在返回 `unknown_breakpoint` 错误。
+    RemoveBreakpoint {
+        id: String,
+    },
+    /// 在线修改黑板值（在宿主 tick 之间或节点 hook 暂停时应用）。
+    SetBlackboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        key: String,
+        value: Value,
+        /// 目标类型：`bool`/`i8`..`i64`/`u8`..`u64`/`f32`/`f64`/`string`；
+        /// 省略时按已有条目的类型推断（新 key 必须显式指定）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value_type: Option<String>,
+    },
+    /// 在线删除黑板条目（在宿主 tick 边界或节点 hook 暂停等待时应用）。
+    UnsetBlackboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        key: String,
+    },
+    /// 在线清空黑板全部条目（`command_result.key` 固定为 `"*"`）。
+    ClearBlackboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
+    /// 在线中止整棵树或指定节点（在宿主 tick 边界应用；`node` 省略表示整棵树）。
+    /// `command_result.key` 为 `"*"`（整棵树）或节点编号。
+    Halt {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+    },
+    StartRecording,
+    StopRecording,
+    GetRecording,
 }
 
-/// 服务器 → 客户端 envelope（每条消息携带协议版本）。
+/// 断点触发条件（事件断点在观察者事件到达时求值；`node_before_tick` 由运行期 hook 在节点 tick 前求值）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BreakpointCondition {
+    /// 指定节点进入指定状态（命中后暂停下一次 tick）。
+    NodeState { node: u32, state: MonitorNodeState },
+    /// 节点执行出错（`node` 省略表示任意节点）。
+    NodeError {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+    },
+    /// 指定节点即将 tick 前暂停（需宿主通过 `Monitor::before_tick` 驱动以挂载 hook）。
+    NodeBeforeTick { node: u32 },
+    /// 指定节点 tick 返回后（`after_tick` hook 阶段、状态更新前）暂停。
+    NodeAfterTick { node: u32 },
+    /// 黑板条目变更（`key` 省略表示任意 key）；命中后暂停下一次 tick。
+    BlackboardChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
+}
+
+/// 断点定义。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BreakpointInfo {
+    pub id: String,
+    pub condition: BreakpointCondition,
+}
+
+/// 控制状态快照。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ControlStateInfo {
+    pub paused: bool,
+    pub pending_steps: u32,
+    pub recording: bool,
+    pub breakpoints: Vec<BreakpointInfo>,
+}
+
+/// 断点命中通知。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BreakpointHitInfo {
+    pub id: String,
+    pub node: u32,
+    pub message: String,
+}
+
+/// 黑板变更断点命中通知。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BlackboardBreakpointHitInfo {
+    pub id: String,
+    pub key: String,
+    pub message: String,
+}
+
+/// 在线黑板编辑/中止结果通知。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CommandResultInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    pub key: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// 控制面通知（用于 `Monitor::subscribe_control` 与服务器的消息转换）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ControlNotification {
+    State(ControlStateInfo),
+    BreakpointHit(BreakpointHitInfo),
+    BlackboardBreakpointHit(BlackboardBreakpointHitInfo),
+    CommandResult(CommandResultInfo),
+}
+
+/// 服务器 → 客户端 envelope。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ServerEnvelope {
-    pub protocol_version: u32,
     pub message: ServerMessage,
 }
 
@@ -65,8 +187,69 @@ pub enum ServerMessage {
     },
     /// 实时观察者事件。
     Event { event: MonitorEvent },
+    /// 控制状态。
+    ControlState {
+        paused: bool,
+        pending_steps: u32,
+        recording: bool,
+        breakpoints: Vec<BreakpointInfo>,
+    },
+    /// 断点命中通知。
+    BreakpointHit {
+        id: String,
+        node: u32,
+        message: String,
+    },
+    /// 黑板变更断点命中通知。
+    BlackboardBreakpointHit {
+        id: String,
+        key: String,
+        message: String,
+    },
+    /// 在线黑板编辑/中止结果。
+    CommandResult {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        key: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// 录制事件列表。
+    Recording { events: Vec<MonitorEvent> },
     /// 错误（code 为稳定的机器可读标识）。
     Error { code: String, message: String },
+}
+
+impl ServerMessage {
+    pub(crate) fn from_control(notification: ControlNotification) -> Self {
+        match notification {
+            ControlNotification::State(state) => ServerMessage::ControlState {
+                paused: state.paused,
+                pending_steps: state.pending_steps,
+                recording: state.recording,
+                breakpoints: state.breakpoints,
+            },
+            ControlNotification::BreakpointHit(hit) => ServerMessage::BreakpointHit {
+                id: hit.id,
+                node: hit.node,
+                message: hit.message,
+            },
+            ControlNotification::BlackboardBreakpointHit(hit) => {
+                ServerMessage::BlackboardBreakpointHit {
+                    id: hit.id,
+                    key: hit.key,
+                    message: hit.message,
+                }
+            }
+            ControlNotification::CommandResult(result) => ServerMessage::CommandResult {
+                request_id: result.request_id,
+                key: result.key,
+                ok: result.ok,
+                error: result.error,
+            },
+        }
+    }
 }
 
 /// 节点的线上分类枚举。
@@ -296,12 +479,12 @@ impl From<ObserverEvent> for MonitorEvent {
     }
 }
 
-/// 生成协议 v1 的版本化 JSON Schema 契约（client + server 两部分）。
+/// 生成协议的 JSON Schema 契约（能力列表 + client + server）。
 pub fn protocol_schema() -> Value {
     let client = schemars::schema_for!(ClientEnvelope).to_value();
     let server = schemars::schema_for!(ServerEnvelope).to_value();
     serde_json::json!({
-        "protocol_version": PROTOCOL_VERSION,
+        "capabilities": CAPABILITIES,
         "client": client,
         "server": server,
     })

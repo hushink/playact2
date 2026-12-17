@@ -1,7 +1,7 @@
 //! playact2 自有监控协议（WebSocket + JSON + JSON Schema）。
 //!
-//! - v1：只读观测（快照、状态事件流、黑板只读）。
-//! - v2：在 v1 基础上增加交互控制（暂停/恢复/单步、事件断点、在线黑板编辑、事件录制）。
+//! 单一协议同时提供只读观测（快照、状态事件流、黑板快照）与交互控制
+//! （暂停/恢复/单步、事件与节点断点、在线黑板编辑、在线 halt、事件录制）。
 //!
 //! 用法概览：
 //! 1. `let monitor = Monitor::new();`
@@ -13,7 +13,6 @@
 //! 5. `MonitorServer::bind(config, monitor).await?.run().await`
 
 pub mod protocol;
-pub mod protocol_v2;
 
 mod codec;
 mod monitor;
@@ -23,6 +22,5 @@ mod server;
 pub use codec::{JsonValueCodec, MonitorValueCodec};
 pub use monitor::{Monitor, MonitorObserver};
 pub use protocol::*;
-pub use protocol_v2::*;
 pub use replay::{Replay, ReplayNodeError, ReplayState};
 pub use server::{MonitorError, MonitorServer, MonitorServerConfig};

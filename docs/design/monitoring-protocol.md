@@ -1,17 +1,18 @@
-# 自有监控协议 v1（playact2-monitor）
+# 自有监控协议（playact2-monitor）
 
 > 独立可选 crate：`crates/playact2-monitor`。不兼容 Groot2 线协议。
 > 核心库零依赖（不依赖 ZMQ / WebSocket / serde）；本 crate 依赖
-> `serde`、`serde_json`、`schemars`、`tokio`、`tokio-tungstenite`、`futures-util`。
+> `serde`、`serde_json`、`schemars`、`tokio`、`tokio-tungstenite`、`futures-util`，
+> 可选 TLS 依赖 `rustls`/`tokio-rustls`/`rustls-pemfile`。
 
 ## 1. 范围
 
-- 只读观测：树结构/状态快照、节点状态变化流、黑板只读快照/变化。
-- 消息版本化（每条 envelope 携带 `protocol_version`，当前为 `1`，扩展位已预留）。
-- 传输：WebSocket 文本帧 + JSON。
-- 契约：`protocol_schema()` 返回由 `schemars` 生成的版本化 JSON Schema
-  （`{"protocol_version": 1, "client": <schema>, "server": <schema>}`）。
-- 后续版本再考虑交互能力（暂停/单步、hook/断点、在线改黑板、录制回放）；v1 无写操作。
+- 单一协议（开发阶段不区分协议版本，消息中不带 `protocol_version`）：
+  - 观测：树结构/状态快照、节点状态变化流、黑板快照/变化；
+  - 交互控制：暂停/恢复/单步、事件与节点断点、在线黑板编辑（写入/删除/清空）、在线 `halt`、事件录制与离线回放。
+- 传输：WebSocket 文本帧 + JSON；可选 TLS（`wss://`）。
+- 契约：`protocol_schema()` 返回由 `schemars` 生成的 JSON Schema
+  （`{"capabilities": [...], "client": <schema>, "server": <schema>}`）。
 
 ## 2. 安全模型
 
@@ -20,14 +21,17 @@
 - 只使用 `MonitorServerConfig::loopback(port)` 时监听 `127.0.0.1`，无 token。
 - 客户端在 `hello` 消息中携带 `token`；需要鉴权时，缺失或错误 token 返回
   `error(code = "unauthorized")` 并关闭连接。token 比较为常量时间。
-- v1 是明文 `ws://`，适合本机/受信网络调试；不要把非 loopback 监听暴露到不可信网络。
+- 默认明文 `ws://`，适合本机/受信网络调试；通过
+  `MonitorServerConfig::with_tls_pem(cert_pem, key_pem)` 或 `with_tls_files(cert_path, key_path)`
+  启用 TLS（`wss://`，rustls + ring）。PEM 在 `MonitorServer::bind` 时解析校验（证书缺失/私钥缺失/不匹配返回
+  `MonitorError::Tls`）；TLS 握手在连接任务中执行，失败仅关闭该连接，协议与会话流程不变。
 
 ## 3. 接线格式
 
 所有消息都是 envelope：
 
 ```json
-{ "protocol_version": 1, "message": { ... } }
+{ "message": { ... } }
 ```
 
 ### 3.1 客户端 → 服务器（`ClientMessage`）
@@ -37,16 +41,33 @@
 | `hello` | `token: Option<String>` | 必须是第一条消息；非 loopback 需 token |
 | `get_tree` | — | 请求 `TreeSnapshot` |
 | `get_blackboard` | — | 请求 `BlackboardSnapshot` |
+| `pause` | — | 暂停：下一次宿主 `before_tick` 阻塞（不中断正在进行的 tick） |
+| `resume` | — | 恢复运行并清空未消费的单步许可 |
+| `step` | — | 单步：允许一次 tick（未暂停时先暂停再允许一次） |
+| `add_breakpoint` | `id`, `condition` | 添加/更新断点：`condition` 为 `{kind:"node_state", node, state}`、`{kind:"node_error", node?}`、`{kind:"node_before_tick", node}`、`{kind:"node_after_tick", node}` 或 `{kind:"blackboard_changed", key?}`（省略 `key` 匹配任意黑板变更） |
+| `remove_breakpoint` | `id` | 删除断点；不存在返回 `unknown_breakpoint` 错误 |
+| `set_blackboard` | `request_id?`, `key`, `value`, `value_type?` | 在线修改黑板值（在宿主 tick 之间或节点 hook 暂停等待时应用） |
+| `unset_blackboard` | `request_id?`, `key` | 在线删除黑板条目（应用时机同上） |
+| `clear_blackboard` | `request_id?` | 在线清空黑板全部条目（应用时机同上；`command_result.key` 为 `"*"`） |
+| `halt` | `request_id?`, `node?` | 在线中止整棵树（省略 `node`，结果 key 为 `"*"`）或指定节点（结果 key 为节点编号，节点越界报错）；在宿主 tick 边界应用 |
+| `start_recording` | — | 清空并开始录制观察者事件 |
+| `stop_recording` | — | 停止录制（保留已录制事件） |
+| `get_recording` | — | 取回已录制事件列表 |
 
 ### 3.2 服务器 → 客户端（`ServerMessage`）
 
 | type | 字段 | 说明 |
 |---|---|---|
-| `welcome` | `server_version`, `capabilities: [String]` | 握手成功；capabilities 当前为 `tree_snapshot`、`state_stream`、`blackboard_snapshot`、`blackboard_changes` |
+| `welcome` | `server_version`, `capabilities: [String]` | 握手成功；capabilities 为 `tree_snapshot`、`state_stream`、`blackboard_snapshot`、`blackboard_changes`、`interactive`、`control`、`breakpoints`、`blackboard_edit`、`recording` |
 | `tree_snapshot` | `tree: MonitorTreeSnapshot` | `{root: u32, nodes: [{id, name, full_path, kind, state, children}]}` |
 | `blackboard_snapshot` | `blackboard: {entries: [{key, value}]}` | 按 key 排序；`value: {type_name, value?: any}` |
 | `event` | `event: MonitorEvent` | 握手成功后自动推送的实时事件流 |
-| `error` | `code`, `message` | 稳定 code：`invalid_message`、`unsupported_protocol_version`、`hello_expected`、`unauthorized`、`unexpected_message`、`snapshot_unavailable`、`events_lagged` |
+| `control_state` | `paused`, `pending_steps`, `recording`, `breakpoints: [{id, condition}]` | 握手后立即发送并在控制状态变化时广播 |
+| `breakpoint_hit` | `id`, `node`, `message` | 断点命中通知（同时控制状态置为暂停） |
+| `blackboard_breakpoint_hit` | `id`, `key`, `message` | 黑板变更断点命中通知（`key` 为实际发生变更的条目名；同时控制状态置为暂停） |
+| `command_result` | `request_id?`, `key`, `ok`, `error?` | 在线黑板编辑/中止结果 |
+| `recording` | `events: [MonitorEvent]` | 回应 `get_recording` |
+| `error` | `code`, `message` | 稳定 code：`invalid_message`、`hello_expected`、`unauthorized`、`unexpected_message`、`snapshot_unavailable`、`events_lagged`、`unknown_breakpoint`、`control_lagged` |
 
 `event.type` 取值：
 - `tree_tick_started { sequence }`
@@ -84,14 +105,9 @@ tokio::spawn(server.run());
 - `Monitor::observer()` 实现 `Observer`：在 tick 线程内同步更新镜像状态（节点状态、黑板）并通过
   `tokio::sync::broadcast`（默认容量 1024）转发事件；慢客户端触发 `events_lagged` 错误消息。
   可通过 `Monitor::with_buffer_capacities(event_capacity, control_capacity)` 自定义事件流/控制通知缓冲容量（默认 1024/256，0 会被钳制为 1）。
-- TLS（`wss://`）：`MonitorServerConfig::with_tls_pem(cert_pem, key_pem)` 或 `with_tls_files(cert_path, key_path)`
-  启用 TLS（rustls + ring）；PEM 在 `MonitorServer::bind` 时解析校验（证书缺失/私钥缺失/不匹配返回 `MonitorError::Tls`），
-  TLS 握手在连接任务中执行，失败仅关闭该连接，v1/v2 协议与会话流程不变。
 - 快照：`tree_snapshot()` / `blackboard_snapshot()` 返回由初始快照 + 后续事件维护的只读视图。
 - 关闭：`MonitorServer::run_with_shutdown(shutdown_future)` 在 `shutdown` future 完成时返回 `Ok(())`
   并释放监听套接字、不再接受新连接，同时中止并回收所有活动连接任务（`run()` 等价于永不完成的 shutdown）。
-  测试 `tests/server_shutdown.rs`（2）：关闭后任务结束且端口释放、已就绪 shutdown 立即返回；
-  `tests/server_shutdown_connections.rs`（1）：关闭时活动客户端连接被中止/关闭。
 - 注意：核心在端口 `Output`/`InOut::set` 写入、`SetBlackboard`/`UnsetBlackboard` 节点、
   `playact2-script` 的脚本节点/条件脚本写入以及宿主的 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`
   调用时发出 `BlackboardChanged` 事件；`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入/删除
@@ -100,67 +116,15 @@ tokio::spawn(server.run());
 
 ## 5. 连接生命周期
 
-1. 客户端连接 WebSocket。
-2. 服务器等待第一条文本消息：解析失败 → `invalid_message` 并关闭；版本不符 →
-   `unsupported_protocol_version` 并关闭；非 `hello` → `hello_expected` 并关闭；
+1. 客户端连接 WebSocket（明文 `ws://` 或启用 TLS 后的 `wss://`）。
+2. 服务器等待第一条文本消息：解析失败 → `invalid_message` 并关闭；非 `hello` → `hello_expected` 并关闭；
    需要 token 但校验失败 → `unauthorized` 并关闭。
-3. 服务器先订阅事件广播再发送 `welcome`（避免丢失握手后立即发生的事件）。
-4. 之后并行处理客户端请求（`get_tree` / `get_blackboard`）与事件推送；非法 JSON 返回
-   `invalid_message` 但保持连接；未知请求类型同样通过 `invalid_message` 报告。
+3. 服务器先订阅事件广播与控制通知，再发送 `welcome` 与初始 `control_state`（避免丢失握手后立即发生的事件）。
+4. 之后并行处理客户端请求与事件/控制通知推送；非法 JSON 返回 `invalid_message` 但保持连接；
+   未知请求类型同样通过 `invalid_message` 报告。
 5. 客户端关闭或传输错误时连接任务结束。
 
-## 6. 已知限制（v1）
-
-- 仅只读；无交互控制、无录制回放、无断点/hook。
-- 未注册 `MonitorValueCodec` 的自定义类型黑板值仅上报类型名，不带值。
-- 直接通过 `blackboard_mut()` 修改黑板不会产生事件；请使用端口/节点或 `Tree` 的黑板变更方法。
-- 服务端不持久化事件历史；订阅者重连后需重新 `get_tree` / `get_blackboard` 获取快照。
-
-## 7. 协议 v2：交互扩展（`protocol_v2`）
-
-服务器同时支持 v1 与 v2：根据首条消息 envelope 中的 `protocol_version`（8 位无符号整数）
-路由到 v1（只读，行为完全不变）或 v2（交互）连接；其他版本返回 `unsupported_protocol_version`。
-v2 使用独立线格式类型 `ClientEnvelopeV2` / `ServerEnvelopeV2`，`protocol_schema_v2()` 生成版本化 JSON Schema
-（含 `protocol_version: 2`、`capabilities`、client/server schema）。
-
-### 7.1 新增能力（Welcome.capabilities）
-
-`tree_snapshot`、`state_stream`、`blackboard_snapshot`、`blackboard_changes` 之外追加：
-`interactive`、`control`、`breakpoints`、`blackboard_edit`、`recording`。
-
-### 7.2 新增客户端消息（`ClientMessageV2`）
-
-| type | 字段 | 说明 |
-|---|---|---|
-| `pause` | — | 暂停：下一次宿主 `before_tick` 阻塞（不中断正在进行的 tick） |
-| `resume` | — | 恢复运行并清空未消费的单步许可 |
-| `step` | — | 单步：允许一次 tick（未暂停时先暂停再允许一次） |
-| `add_breakpoint` | `id`, `condition` | 添加/更新断点：`condition` 为 `{kind:"node_state", node, state}`、`{kind:"node_error", node?}`、`{kind:"node_before_tick", node}`、`{kind:"node_after_tick", node}` 或 `{kind:"blackboard_changed", key?}`（省略 `key` 匹配任意黑板变更） |
-| `remove_breakpoint` | `id` | 删除断点；不存在返回 `unknown_breakpoint` 错误 |
-| `set_blackboard` | `request_id?`, `key`, `value`, `value_type?` | 在线修改黑板值（在宿主 tick 之间或节点 hook 暂停等待时应用） |
-| `unset_blackboard` | `request_id?`, `key` | 在线删除黑板条目（应用时机同上） |
-| `clear_blackboard` | `request_id?` | 在线清空黑板全部条目（应用时机同上；`command_result.key` 为 `"*"`） |
-| `halt` | `request_id?`, `node?` | 在线中止整棵树（省略 `node`，结果 key 为 `"*"`）或指定节点（结果 key 为节点编号，节点越界报错）；在宿主 tick 边界应用 |
-| `start_recording` | — | 清空并开始录制观察者事件 |
-| `stop_recording` | — | 停止录制（保留已录制事件） |
-| `get_recording` | — | 取回已录制事件列表 |
-
-以及 v1 的 `hello`、`get_tree`、`get_blackboard`。
-
-### 7.3 新增服务器消息（`ServerMessageV2`）
-
-| type | 字段 | 说明 |
-|---|---|---|
-| `control_state` | `paused`, `pending_steps`, `recording`, `breakpoints: [{id, condition}]` | 握手后立即发送并在控制状态变化时广播 |
-| `breakpoint_hit` | `id`, `node`, `message` | 断点命中通知（同时控制状态置为暂停） |
-| `blackboard_breakpoint_hit` | `id`, `key`, `message` | 黑板变更断点命中通知（`key` 为实际发生变更的条目名；同时控制状态置为暂停） |
-| `command_result` | `request_id?`, `key`, `ok`, `error?` | 在线黑板编辑结果 |
-| `recording` | `events: [MonitorEvent]` | 回应 `get_recording` |
-
-以及 `welcome`、`tree_snapshot`、`blackboard_snapshot`、`event`、`error`。
-错误 code 追加：`unknown_breakpoint`、`control_lagged`。
-
-### 7.4 宿主 tick 循环集成
+## 6. 宿主 tick 循环集成
 
 ```rust
 while monitor.before_tick(&mut tree) {
@@ -177,7 +141,7 @@ while monitor.before_tick(&mut tree) {
 - 不使用交互控制时无需改变宿主代码（`MonitorObserver` 仍可独立工作），只是暂停/单步不会生效。
 - `pause`/`step` 在 tick 边界生效；一个正在执行的 tick 不会被中断。
 
-### 7.5 断点语义
+## 7. 断点语义
 
 事件断点在 `MonitorObserver` 收到观察者事件时求值：
 - `node_state`：匹配 `NodeStateChanged` 的节点与**新状态**；
@@ -201,7 +165,7 @@ while monitor.before_tick(&mut tree) {
 - 同一节点重复命中多个断点 id 时全部上报；不存在的节点 id 会被忽略（不挂 hook、不暂停）。
 - hook 在每棵树/节点上只安装一次；`Monitor` 与单棵树配合使用。`request_shutdown()` 会唤醒阻塞中的 hook。
 
-### 7.6 在线黑板编辑语义
+## 8. 在线黑板编辑语义
 
 - 支持的值类型：`bool`、`i8`/`i16`/`i32`/`i64`、`u8`/`u16`/`u32`/`u64`、`f32`/`f64`、`string`，
   以及已注册 `MonitorValueCodec` 的自定义类型（`value_type` 与 codec 的 `type_name()` 匹配；`JsonValueCodec<T>` 为 `std::any::type_name::<T>()`）。
@@ -224,21 +188,25 @@ while monitor.before_tick(&mut tree) {
   （Tree 始终只在宿主线程访问）；当宿主暂停在节点前/后断点 hook 内时，hook 等待循环也会立即取出并应用
   排队中的编辑（通过节点上下文写入黑板并发出观察者事件与 `command_result`），无需先 `resume`/`step`。
 
-### 7.7 录制与限制
+## 9. 录制与限制
 
 - `start_recording` 清空缓冲区并记录后续 `ObserverEvent`（转成 `MonitorEvent`）；`stop_recording` 保留内容；
   `get_recording` 返回副本。
 - 录制缓冲默认在内存中无上限（长时间录制需注意内存）；可通过 `Monitor::set_recording_limit(Some(n))` 设置事件上限
   （达到上限后后续事件不再追加，直到下一次 `start_recording` 清空；`None` 恢复不限制，对已录制事件不截断）。
-  离线回放与状态重建见 7.9 节。
-- 与 v1 相同的安全模型（非 loopback 强制非空 token）；TLS 配置对 v1/v2 同时生效（同一监听端口 `wss://`）。
+  离线回放与状态重建见第 11 节。
+- 已知限制：未注册 `MonitorValueCodec` 的自定义类型黑板值仅上报类型名，不带值；
+  直接通过 `blackboard_mut()` 修改黑板不会产生事件，请使用端口/节点或 `Tree` 的黑板变更方法；
+  服务端不持久化事件历史，订阅者重连后需重新 `get_tree` / `get_blackboard` 获取快照。
 
-### 7.8 v2 测试覆盖（49 个新增测试）
+## 10. 测试覆盖
 
-- `tests/protocol_v2.rs`（4）：v2 客户端/服务器消息往返与 JSON 标签、断点条件序列化、v2 schema 内容。
+- `tests/protocol.rs`（7）：客户端/服务器 envelope 与消息往返（无 `protocol_version` 字段）、核心快照/事件转换、JSON Schema 内容、服务器配置鉴权校验。
+- `tests/protocol_v2.rs`（4）：合并后的交互消息类型与标签、断点条件序列化、Schema 覆盖交互消息。
+- `tests/server.rs`（6）：握手与快照请求、状态事件流、握手错误（非 hello/非法 JSON）、token 鉴权、非法消息保持连接、无快照错误。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
   状态断点与错误断点暂停通知、黑板类型推断/显式类型/错误路径、录制开始/停止/清空。
-- `tests/interactive_server.rs`（9）：v2 握手与能力/快照、暂停-单步-恢复-在线编辑端到端、
+- `tests/interactive_server.rs`（9）：握手与能力/快照、暂停-单步-恢复-在线编辑端到端、
   在线删除黑板条目端到端、在线清空黑板端到端、事件断点命中暂停与删除/继续、节点 tick 前断点端到端、
   节点 tick 后断点端到端、录制命令端到端、鉴权与错误处理。
 - `tests/node_breakpoint.rs`（4）：节点前断点执行前阻塞与单步/恢复、运行中新增断点生效、
@@ -256,9 +224,11 @@ while monitor.before_tick(&mut tree) {
 - `tests/recording_limit.rs`（2）：`set_recording_limit` 上限截断与 `start_recording` 清空/`None` 取消上限、跨多个 tick 达上限后停止追加。
 - `tests/event_capacity.rs`（2）：自定义广播缓冲容量触发 `Lagged` 计数、容量 0 被钳制为 1。
 - `tests/observer_propagation_untracked.rs`（1）：创建过 `Monitor::observer()` 但未挂载到树时，在线编辑仍通知其他树观察者并同步监控镜像。
-- `tests/tls_server.rs`（3）：自签名证书 `with_tls_pem` 的 `wss://` 握手与 v1 welcome、非法 PEM 返回 `MonitorError::Tls`、`with_tls_files` 从文件加载及缺失文件报错。
+- `tests/tls_server.rs`（3）：自签名证书 `with_tls_pem` 的 `wss://` 握手与 welcome、非法 PEM 返回 `MonitorError::Tls`、`with_tls_files` 从文件加载及缺失文件报错。
+- `tests/server_shutdown.rs`（2）：关闭后任务结束且端口释放、已就绪 shutdown 立即返回；
+  `tests/server_shutdown_connections.rs`（1）：关闭时活动客户端连接被中止/关闭。
 
-### 7.9 录制回放（离线状态重建）
+## 11. 录制回放（离线状态重建）
 
 `playact2-monitor` 提供 `Replay` / `ReplayState`，把录制或导出的 `MonitorEvent` 序列回放为可逐步检查的状态：
 

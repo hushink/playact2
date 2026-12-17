@@ -35,12 +35,20 @@ async fn connect(addr: SocketAddr) -> Client {
 }
 
 async fn send_client(ws: &mut Client, message: ClientMessage) {
-    let envelope = ClientEnvelope {
-        protocol_version: PROTOCOL_VERSION,
-        message,
-    };
+    let envelope = ClientEnvelope { message };
     let text = serde_json::to_string(&envelope).unwrap();
     ws.send(Message::text(text)).await.unwrap();
+}
+
+async fn complete_handshake(ws: &mut Client) {
+    send_client(ws, ClientMessage::Hello { token: None }).await;
+    let welcome = recv_server(ws).await.unwrap();
+    assert!(matches!(welcome.message, ServerMessage::Welcome { .. }));
+    let control = recv_server(ws).await.unwrap();
+    assert!(matches!(
+        control.message,
+        ServerMessage::ControlState { .. }
+    ));
 }
 
 async fn send_raw(ws: &mut Client, text: &str) {
@@ -84,7 +92,6 @@ async fn handshake_then_tree_and_blackboard_snapshot_requests() {
     let mut ws = connect(server.addr).await;
     send_client(&mut ws, ClientMessage::Hello { token: None }).await;
     let welcome = recv_server(&mut ws).await.unwrap();
-    assert_eq!(welcome.protocol_version, PROTOCOL_VERSION);
     match welcome.message {
         ServerMessage::Welcome {
             server_version,
@@ -94,6 +101,22 @@ async fn handshake_then_tree_and_blackboard_snapshot_requests() {
             assert!(capabilities.contains(&"tree_snapshot".to_string()));
             assert!(capabilities.contains(&"state_stream".to_string()));
             assert!(capabilities.contains(&"blackboard_snapshot".to_string()));
+            assert!(capabilities.contains(&"interactive".to_string()));
+        }
+        other => panic!("unexpected message: {other:?}"),
+    }
+    let control = recv_server(&mut ws).await.unwrap();
+    match control.message {
+        ServerMessage::ControlState {
+            paused,
+            pending_steps,
+            recording,
+            breakpoints,
+        } => {
+            assert!(!paused);
+            assert_eq!(pending_steps, 0);
+            assert!(!recording);
+            assert!(breakpoints.is_empty());
         }
         other => panic!("unexpected message: {other:?}"),
     }
@@ -134,9 +157,7 @@ async fn state_stream_pushes_observer_events_in_order() {
     let server = TestServer::start(monitor, None).await;
 
     let mut ws = connect(server.addr).await;
-    send_client(&mut ws, ClientMessage::Hello { token: None }).await;
-    let welcome = recv_server(&mut ws).await.unwrap();
-    assert!(matches!(welcome.message, ServerMessage::Welcome { .. }));
+    complete_handshake(&mut ws).await;
 
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 
@@ -174,26 +195,21 @@ async fn handshake_validation_errors_reject_bad_connections() {
     let monitor = Monitor::new();
     let server = TestServer::start(monitor, None).await;
 
-    // 协议版本不匹配
-    let mut ws = connect(server.addr).await;
-    let bad_version = ClientEnvelope {
-        protocol_version: 99,
-        message: ClientMessage::Hello { token: None },
-    };
-    send_raw(&mut ws, &serde_json::to_string(&bad_version).unwrap()).await;
-    let reply = recv_server(&mut ws).await.unwrap();
-    assert_eq!(reply.protocol_version, PROTOCOL_VERSION);
-    match reply.message {
-        ServerMessage::Error { code, .. } => assert_eq!(code, "unsupported_protocol_version"),
-        other => panic!("unexpected message: {other:?}"),
-    }
-
     // 第一条消息不是 hello
     let mut ws = connect(server.addr).await;
     send_client(&mut ws, ClientMessage::GetTree).await;
     let reply = recv_server(&mut ws).await.unwrap();
     match reply.message {
         ServerMessage::Error { code, .. } => assert_eq!(code, "hello_expected"),
+        other => panic!("unexpected message: {other:?}"),
+    }
+
+    // 第一条消息不是合法 JSON
+    let mut ws = connect(server.addr).await;
+    send_raw(&mut ws, "{not json").await;
+    let reply = recv_server(&mut ws).await.unwrap();
+    match reply.message {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "invalid_message"),
         other => panic!("unexpected message: {other:?}"),
     }
 
@@ -247,11 +263,7 @@ async fn invalid_message_returns_error_without_closing() {
     let server = TestServer::start(monitor, None).await;
 
     let mut ws = connect(server.addr).await;
-    send_client(&mut ws, ClientMessage::Hello { token: None }).await;
-    assert!(matches!(
-        recv_server(&mut ws).await.unwrap().message,
-        ServerMessage::Welcome { .. }
-    ));
+    complete_handshake(&mut ws).await;
 
     send_raw(&mut ws, "{not json").await;
     let reply = recv_server(&mut ws).await.unwrap();
@@ -276,11 +288,7 @@ async fn get_tree_without_snapshot_returns_error() {
     let server = TestServer::start(Monitor::new(), None).await;
 
     let mut ws = connect(server.addr).await;
-    send_client(&mut ws, ClientMessage::Hello { token: None }).await;
-    assert!(matches!(
-        recv_server(&mut ws).await.unwrap().message,
-        ServerMessage::Welcome { .. }
-    ));
+    complete_handshake(&mut ws).await;
 
     send_client(&mut ws, ClientMessage::GetTree).await;
     let reply = recv_server(&mut ws).await.unwrap();

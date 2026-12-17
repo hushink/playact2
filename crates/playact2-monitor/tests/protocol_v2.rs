@@ -5,18 +5,18 @@ use serde_json::json;
 fn v2_client_messages_roundtrip_and_tags() {
     let messages = vec![
         (
-            ClientMessageV2::Hello {
+            ClientMessage::Hello {
                 token: Some("t".into()),
             },
             "hello",
         ),
-        (ClientMessageV2::GetTree, "get_tree"),
-        (ClientMessageV2::GetBlackboard, "get_blackboard"),
-        (ClientMessageV2::Pause, "pause"),
-        (ClientMessageV2::Resume, "resume"),
-        (ClientMessageV2::Step, "step"),
+        (ClientMessage::GetTree, "get_tree"),
+        (ClientMessage::GetBlackboard, "get_blackboard"),
+        (ClientMessage::Pause, "pause"),
+        (ClientMessage::Resume, "resume"),
+        (ClientMessage::Step, "step"),
         (
-            ClientMessageV2::AddBreakpoint {
+            ClientMessage::AddBreakpoint {
                 id: "bp".into(),
                 condition: BreakpointCondition::NodeState {
                     node: 0,
@@ -26,11 +26,11 @@ fn v2_client_messages_roundtrip_and_tags() {
             "add_breakpoint",
         ),
         (
-            ClientMessageV2::RemoveBreakpoint { id: "bp".into() },
+            ClientMessage::RemoveBreakpoint { id: "bp".into() },
             "remove_breakpoint",
         ),
         (
-            ClientMessageV2::SetBlackboard {
+            ClientMessage::SetBlackboard {
                 request_id: Some("r1".into()),
                 key: "speed".into(),
                 value: json!(3),
@@ -38,19 +38,16 @@ fn v2_client_messages_roundtrip_and_tags() {
             },
             "set_blackboard",
         ),
-        (ClientMessageV2::StartRecording, "start_recording"),
-        (ClientMessageV2::StopRecording, "stop_recording"),
-        (ClientMessageV2::GetRecording, "get_recording"),
+        (ClientMessage::StartRecording, "start_recording"),
+        (ClientMessage::StopRecording, "stop_recording"),
+        (ClientMessage::GetRecording, "get_recording"),
     ];
     for (message, tag) in messages {
-        let envelope = ClientEnvelopeV2 {
-            protocol_version: PROTOCOL_VERSION_V2,
-            message,
-        };
+        let envelope = ClientEnvelope { message };
         let value = serde_json::to_value(&envelope).unwrap();
-        assert_eq!(value["protocol_version"], 2);
+        assert!(value.get("protocol_version").is_none());
         assert_eq!(value["message"]["type"], tag);
-        let back: ClientEnvelopeV2 = serde_json::from_value(value).unwrap();
+        let back: ClientEnvelope = serde_json::from_value(value).unwrap();
         assert_eq!(back, envelope);
     }
 }
@@ -59,14 +56,14 @@ fn v2_client_messages_roundtrip_and_tags() {
 fn v2_server_messages_roundtrip_and_tags() {
     let messages = vec![
         (
-            ServerMessageV2::Welcome {
+            ServerMessage::Welcome {
                 server_version: "0.0.1".into(),
                 capabilities: vec!["interactive".into()],
             },
             "welcome",
         ),
         (
-            ServerMessageV2::ControlState {
+            ServerMessage::ControlState {
                 paused: true,
                 pending_steps: 1,
                 recording: false,
@@ -78,7 +75,7 @@ fn v2_server_messages_roundtrip_and_tags() {
             "control_state",
         ),
         (
-            ServerMessageV2::BreakpointHit {
+            ServerMessage::BreakpointHit {
                 id: "bp".into(),
                 node: 0,
                 message: "hit".into(),
@@ -86,7 +83,7 @@ fn v2_server_messages_roundtrip_and_tags() {
             "breakpoint_hit",
         ),
         (
-            ServerMessageV2::CommandResult {
+            ServerMessage::CommandResult {
                 request_id: Some("r1".into()),
                 key: "k".into(),
                 ok: false,
@@ -95,13 +92,13 @@ fn v2_server_messages_roundtrip_and_tags() {
             "command_result",
         ),
         (
-            ServerMessageV2::Recording {
+            ServerMessage::Recording {
                 events: vec![MonitorEvent::TreeTickStarted { sequence: 1 }],
             },
             "recording",
         ),
         (
-            ServerMessageV2::Error {
+            ServerMessage::Error {
                 code: "x".into(),
                 message: "y".into(),
             },
@@ -109,14 +106,11 @@ fn v2_server_messages_roundtrip_and_tags() {
         ),
     ];
     for (message, tag) in messages {
-        let envelope = ServerEnvelopeV2 {
-            protocol_version: PROTOCOL_VERSION_V2,
-            message,
-        };
+        let envelope = ServerEnvelope { message };
         let value = serde_json::to_value(&envelope).unwrap();
-        assert_eq!(value["protocol_version"], 2);
+        assert!(value.get("protocol_version").is_none());
         assert_eq!(value["message"]["type"], tag);
-        let back: ServerEnvelopeV2 = serde_json::from_value(value).unwrap();
+        let back: ServerEnvelope = serde_json::from_value(value).unwrap();
         assert_eq!(back, envelope);
     }
 }
@@ -155,9 +149,8 @@ fn breakpoint_condition_roundtrip_and_tags() {
 }
 
 #[test]
-fn v2_schema_is_versioned_and_covers_interactive_messages() {
-    let schema = protocol_schema_v2();
-    assert_eq!(schema["protocol_version"], 2);
+fn protocol_schema_covers_interactive_messages() {
+    let schema = protocol_schema();
     assert!(schema.get("client").is_some());
     assert!(schema.get("server").is_some());
     let text = schema.to_string();
@@ -166,7 +159,6 @@ fn v2_schema_is_versioned_and_covers_interactive_messages() {
         "missing $schema in {text}"
     );
     for needle in [
-        "protocol_version",
         "pause",
         "resume",
         "step",

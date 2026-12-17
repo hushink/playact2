@@ -1,4 +1,4 @@
-//! WebSocket 监控服务器：支持 v1（只读观测）与 v2（交互控制）协议。
+//! WebSocket 监控服务器：单一协议同时支持只读观测与交互控制。
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -16,13 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
 use crate::monitor::Monitor;
-use crate::protocol::{
-    CAPABILITIES, ClientEnvelope, ClientMessage, PROTOCOL_VERSION, ServerEnvelope, ServerMessage,
-};
-use crate::protocol_v2::{
-    CAPABILITIES_V2, ClientEnvelopeV2, ClientMessageV2, PROTOCOL_VERSION_V2, ServerEnvelopeV2,
-    ServerMessageV2,
-};
+use crate::protocol::{CAPABILITIES, ClientEnvelope, ClientMessage, ServerEnvelope, ServerMessage};
 
 /// 监控服务器错误。
 #[derive(Debug)]
@@ -278,32 +272,12 @@ async fn handle_connection(
     let ws = accept_async(stream)
         .await
         .map_err(|err| MonitorError::WebSocket(err.to_string()))?;
-    let (writer, mut reader) = ws.split();
+    let (mut writer, mut reader) = ws.split();
 
     let Some(first_text) = recv_text(&mut reader).await else {
         return Ok(());
     };
-    let is_v2 = serde_json::from_str::<serde_json::Value>(&first_text)
-        .ok()
-        .and_then(|value| value.get("protocol_version").and_then(|v| v.as_u64()))
-        == Some(PROTOCOL_VERSION_V2 as u64);
-
-    if is_v2 {
-        serve_v2(writer, reader, first_text, monitor, token).await
-    } else {
-        serve_v1(writer, reader, &first_text, monitor, token).await
-    }
-}
-
-async fn serve_v1(
-    mut writer: Writer,
-    mut reader: Reader,
-    first_text: &str,
-    monitor: Monitor,
-    token: Option<String>,
-) -> Result<(), MonitorError> {
-    // 握手：第一条消息必须是 hello
-    let envelope: ClientEnvelope = match serde_json::from_str(first_text) {
+    let envelope: ClientEnvelope = match serde_json::from_str(&first_text) {
         Ok(envelope) => envelope,
         Err(_) => {
             let _ = send_error(
@@ -315,15 +289,6 @@ async fn serve_v1(
             return Ok(());
         }
     };
-    if envelope.protocol_version != PROTOCOL_VERSION {
-        let _ = send_error(
-            &mut writer,
-            "unsupported_protocol_version",
-            format!("server supports protocol version {PROTOCOL_VERSION}"),
-        )
-        .await;
-        return Ok(());
-    }
     let ClientMessage::Hello {
         token: client_token,
     } = envelope.message
@@ -348,15 +313,28 @@ async fn serve_v1(
         return Ok(());
     }
 
-    // 先订阅事件再发送 welcome，避免丢失握手后立即发生的事件。
+    // 先订阅事件与控制通知再发送 welcome，避免丢失握手后立即发生的事件。
     let mut events = monitor.subscribe();
+    let mut control_events = monitor.subscribe_control();
     send_message(
         &mut writer,
         ServerEnvelope {
-            protocol_version: PROTOCOL_VERSION,
             message: ServerMessage::Welcome {
                 server_version: env!("CARGO_PKG_VERSION").to_string(),
                 capabilities: CAPABILITIES.iter().map(|s| s.to_string()).collect(),
+            },
+        },
+    )
+    .await?;
+    let initial = monitor.control_state();
+    send_message(
+        &mut writer,
+        ServerEnvelope {
+            message: ServerMessage::ControlState {
+                paused: initial.paused,
+                pending_steps: initial.pending_steps,
+                recording: initial.recording,
+                breakpoints: initial.breakpoints,
             },
         },
     )
@@ -390,7 +368,6 @@ async fn serve_v1(
                 match event {
                     Ok(event) => {
                         let envelope = ServerEnvelope {
-                            protocol_version: PROTOCOL_VERSION,
                             message: ServerMessage::Event { event: monitor.monitor_event(event) },
                         };
                         if send_message(&mut writer, envelope).await.is_err() {
@@ -405,148 +382,18 @@ async fn serve_v1(
                     Err(RecvError::Closed) => break,
                 }
             }
-        }
-    }
-    Ok(())
-}
-
-async fn serve_v2(
-    mut writer: Writer,
-    mut reader: Reader,
-    first_text: String,
-    monitor: Monitor,
-    token: Option<String>,
-) -> Result<(), MonitorError> {
-    let envelope: ClientEnvelopeV2 = match serde_json::from_str(&first_text) {
-        Ok(envelope) => envelope,
-        Err(_) => {
-            let _ = send_v2_error(
-                &mut writer,
-                "invalid_message",
-                "expected a valid v2 client envelope".into(),
-            )
-            .await;
-            return Ok(());
-        }
-    };
-    if envelope.protocol_version != PROTOCOL_VERSION_V2 {
-        let _ = send_v2_error(
-            &mut writer,
-            "unsupported_protocol_version",
-            format!("server supports protocol version {PROTOCOL_VERSION_V2}"),
-        )
-        .await;
-        return Ok(());
-    }
-    let ClientMessageV2::Hello {
-        token: client_token,
-    } = envelope.message
-    else {
-        let _ = send_v2_error(
-            &mut writer,
-            "hello_expected",
-            "first message must be hello".into(),
-        )
-        .await;
-        return Ok(());
-    };
-    if let Some(expected) = &token
-        && !token_matches(expected, client_token.as_deref())
-    {
-        let _ = send_v2_error(
-            &mut writer,
-            "unauthorized",
-            "invalid or missing token".into(),
-        )
-        .await;
-        return Ok(());
-    }
-
-    // 先订阅事件与控制通知再发送 welcome，避免丢失握手后立即发生的事件。
-    let mut events = monitor.subscribe();
-    let mut control_events = monitor.subscribe_control();
-    send_v2(
-        &mut writer,
-        ServerEnvelopeV2 {
-            protocol_version: PROTOCOL_VERSION_V2,
-            message: ServerMessageV2::Welcome {
-                server_version: env!("CARGO_PKG_VERSION").to_string(),
-                capabilities: CAPABILITIES_V2.iter().map(|s| s.to_string()).collect(),
-            },
-        },
-    )
-    .await?;
-    let initial = monitor.control_state();
-    send_v2(
-        &mut writer,
-        ServerEnvelopeV2 {
-            protocol_version: PROTOCOL_VERSION_V2,
-            message: ServerMessageV2::ControlState {
-                paused: initial.paused,
-                pending_steps: initial.pending_steps,
-                recording: initial.recording,
-                breakpoints: initial.breakpoints,
-            },
-        },
-    )
-    .await?;
-
-    loop {
-        tokio::select! {
-            incoming = reader.next() => {
-                match incoming {
-                    Some(Ok(Message::Text(text))) => {
-                        let text = text.to_string();
-                        match serde_json::from_str::<ClientEnvelopeV2>(&text) {
-                            Ok(envelope) => {
-                                if handle_client_message_v2(&mut writer, &monitor, envelope).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => {
-                                if send_v2_error(&mut writer, "invalid_message", "cannot parse client envelope".into()).await.is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    Some(Ok(Message::Close(_))) | None => break,
-                    Some(Ok(_)) => {}
-                    Some(Err(_)) => break,
-                }
-            }
-            event = events.recv() => {
-                match event {
-                    Ok(event) => {
-                        let envelope = ServerEnvelopeV2 {
-                            protocol_version: PROTOCOL_VERSION_V2,
-                            message: ServerMessageV2::Event { event: monitor.monitor_event(event) },
-                        };
-                        if send_v2(&mut writer, envelope).await.is_err() {
-                            break;
-                        }
-                    }
-                    Err(RecvError::Lagged(_)) => {
-                        if send_v2_error(&mut writer, "events_lagged", "client fell behind the event stream".into()).await.is_err() {
-                            break;
-                        }
-                    }
-                    Err(RecvError::Closed) => break,
-                }
-            }
             note = control_events.recv() => {
                 match note {
                     Ok(notification) => {
-                        let envelope = ServerEnvelopeV2 {
-                            protocol_version: PROTOCOL_VERSION_V2,
-                            message: ServerMessageV2::from_control(notification),
+                        let envelope = ServerEnvelope {
+                            message: ServerMessage::from_control(notification),
                         };
-                        if send_v2(&mut writer, envelope).await.is_err() {
+                        if send_message(&mut writer, envelope).await.is_err() {
                             break;
                         }
                     }
                     Err(RecvError::Lagged(_)) => {
-                        if send_v2_error(&mut writer, "control_lagged", "client fell behind control notifications".into()).await.is_err() {
+                        if send_error(&mut writer, "control_lagged", "client fell behind control notifications".into()).await.is_err() {
                             break;
                         }
                     }
@@ -563,14 +410,6 @@ async fn handle_client_message(
     monitor: &Monitor,
     envelope: ClientEnvelope,
 ) -> Result<(), MonitorError> {
-    if envelope.protocol_version != PROTOCOL_VERSION {
-        return send_error(
-            writer,
-            "unsupported_protocol_version",
-            format!("server supports protocol version {PROTOCOL_VERSION}"),
-        )
-        .await;
-    }
     match envelope.message {
         ClientMessage::Hello { .. } => {
             send_error(
@@ -585,7 +424,6 @@ async fn handle_client_message(
                 send_message(
                     writer,
                     ServerEnvelope {
-                        protocol_version: PROTOCOL_VERSION,
                         message: ServerMessage::TreeSnapshot { tree },
                     },
                 )
@@ -604,7 +442,6 @@ async fn handle_client_message(
             send_message(
                 writer,
                 ServerEnvelope {
-                    protocol_version: PROTOCOL_VERSION,
                     message: ServerMessage::BlackboardSnapshot {
                         blackboard: monitor.blackboard_snapshot(),
                     },
@@ -612,84 +449,27 @@ async fn handle_client_message(
             )
             .await
         }
-    }
-}
-
-async fn handle_client_message_v2(
-    writer: &mut Writer,
-    monitor: &Monitor,
-    envelope: ClientEnvelopeV2,
-) -> Result<(), MonitorError> {
-    if envelope.protocol_version != PROTOCOL_VERSION_V2 {
-        return send_v2_error(
-            writer,
-            "unsupported_protocol_version",
-            format!("server supports protocol version {PROTOCOL_VERSION_V2}"),
-        )
-        .await;
-    }
-    match envelope.message {
-        ClientMessageV2::Hello { .. } => {
-            send_v2_error(
-                writer,
-                "unexpected_message",
-                "hello has already been completed".into(),
-            )
-            .await
-        }
-        ClientMessageV2::GetTree => match monitor.tree_snapshot() {
-            Some(tree) => {
-                send_v2(
-                    writer,
-                    ServerEnvelopeV2 {
-                        protocol_version: PROTOCOL_VERSION_V2,
-                        message: ServerMessageV2::TreeSnapshot { tree },
-                    },
-                )
-                .await
-            }
-            None => {
-                send_v2_error(
-                    writer,
-                    "snapshot_unavailable",
-                    "no tree snapshot has been published".into(),
-                )
-                .await
-            }
-        },
-        ClientMessageV2::GetBlackboard => {
-            send_v2(
-                writer,
-                ServerEnvelopeV2 {
-                    protocol_version: PROTOCOL_VERSION_V2,
-                    message: ServerMessageV2::BlackboardSnapshot {
-                        blackboard: monitor.blackboard_snapshot(),
-                    },
-                },
-            )
-            .await
-        }
-        ClientMessageV2::Pause => {
+        ClientMessage::Pause => {
             monitor.pause();
             Ok(())
         }
-        ClientMessageV2::Resume => {
+        ClientMessage::Resume => {
             monitor.resume();
             Ok(())
         }
-        ClientMessageV2::Step => {
+        ClientMessage::Step => {
             monitor.step();
             Ok(())
         }
-        ClientMessageV2::AddBreakpoint { id, condition } => {
+        ClientMessage::AddBreakpoint { id, condition } => {
             monitor.add_breakpoint(id, condition);
             Ok(())
         }
-        ClientMessageV2::RemoveBreakpoint { id } => {
+        ClientMessage::RemoveBreakpoint { id } => {
             if monitor.remove_breakpoint(&id) {
                 Ok(())
             } else {
-                send_v2_error(
+                send_error(
                     writer,
                     "unknown_breakpoint",
                     format!("no breakpoint with id '{id}'"),
@@ -697,7 +477,7 @@ async fn handle_client_message_v2(
                 .await
             }
         }
-        ClientMessageV2::SetBlackboard {
+        ClientMessage::SetBlackboard {
             request_id,
             key,
             value,
@@ -706,32 +486,31 @@ async fn handle_client_message_v2(
             monitor.queue_blackboard_edit(request_id, key, value, value_type);
             Ok(())
         }
-        ClientMessageV2::UnsetBlackboard { request_id, key } => {
+        ClientMessage::UnsetBlackboard { request_id, key } => {
             monitor.queue_blackboard_unset(request_id, key);
             Ok(())
         }
-        ClientMessageV2::ClearBlackboard { request_id } => {
+        ClientMessage::ClearBlackboard { request_id } => {
             monitor.queue_blackboard_clear(request_id);
             Ok(())
         }
-        ClientMessageV2::Halt { request_id, node } => {
+        ClientMessage::Halt { request_id, node } => {
             monitor.queue_halt(request_id, node);
             Ok(())
         }
-        ClientMessageV2::StartRecording => {
+        ClientMessage::StartRecording => {
             monitor.start_recording();
             Ok(())
         }
-        ClientMessageV2::StopRecording => {
+        ClientMessage::StopRecording => {
             monitor.stop_recording();
             Ok(())
         }
-        ClientMessageV2::GetRecording => {
-            send_v2(
+        ClientMessage::GetRecording => {
+            send_message(
                 writer,
-                ServerEnvelopeV2 {
-                    protocol_version: PROTOCOL_VERSION_V2,
-                    message: ServerMessageV2::Recording {
+                ServerEnvelope {
+                    message: ServerMessage::Recording {
                         events: monitor.recorded_events(),
                     },
                 },
@@ -770,19 +549,8 @@ fn token_matches(expected: &str, provided: Option<&str>) -> bool {
 }
 
 async fn send_message(writer: &mut Writer, envelope: ServerEnvelope) -> Result<(), MonitorError> {
-    send_text(writer, &envelope).await
-}
-
-async fn send_v2(writer: &mut Writer, envelope: ServerEnvelopeV2) -> Result<(), MonitorError> {
-    send_text(writer, &envelope).await
-}
-
-async fn send_text<T: serde::Serialize>(
-    writer: &mut Writer,
-    envelope: &T,
-) -> Result<(), MonitorError> {
     let text =
-        serde_json::to_string(envelope).map_err(|err| MonitorError::WebSocket(err.to_string()))?;
+        serde_json::to_string(&envelope).map_err(|err| MonitorError::WebSocket(err.to_string()))?;
     writer
         .send(Message::text(text))
         .await
@@ -793,26 +561,7 @@ async fn send_error(writer: &mut Writer, code: &str, message: String) -> Result<
     send_message(
         writer,
         ServerEnvelope {
-            protocol_version: PROTOCOL_VERSION,
             message: ServerMessage::Error {
-                code: code.to_string(),
-                message,
-            },
-        },
-    )
-    .await
-}
-
-async fn send_v2_error(
-    writer: &mut Writer,
-    code: &str,
-    message: String,
-) -> Result<(), MonitorError> {
-    send_v2(
-        writer,
-        ServerEnvelopeV2 {
-            protocol_version: PROTOCOL_VERSION_V2,
-            message: ServerMessageV2::Error {
                 code: code.to_string(),
                 message,
             },

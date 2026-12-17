@@ -131,7 +131,7 @@ fn queued_halt_node_resets_selected_node_and_rejects_unknown_id() {
 
 #[test]
 fn halt_message_wire_format_and_schema() {
-    let halt = ClientMessageV2::Halt {
+    let halt = ClientMessage::Halt {
         request_id: None,
         node: None,
     };
@@ -139,7 +139,7 @@ fn halt_message_wire_format_and_schema() {
         serde_json::to_value(&halt).unwrap(),
         json!({"type": "halt"})
     );
-    let node_halt = ClientMessageV2::Halt {
+    let node_halt = ClientMessage::Halt {
         request_id: Some("r1".into()),
         node: Some(3),
     };
@@ -148,8 +148,8 @@ fn halt_message_wire_format_and_schema() {
         value,
         json!({"type": "halt", "request_id": "r1", "node": 3})
     );
-    let back: ClientMessageV2 = serde_json::from_value(value).unwrap();
+    let back: ClientMessage = serde_json::from_value(value).unwrap();
     assert_eq!(back, node_halt);
-    let schema = protocol_schema_v2().to_string();
+    let schema = protocol_schema().to_string();
     assert!(schema.contains("halt"), "{schema}");
 }

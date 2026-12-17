@@ -94,17 +94,17 @@ fn blackboard_changed_breakpoint_wire_format_and_schema() {
         any
     );
 
-    let message = ServerMessageV2::BlackboardBreakpointHit {
+    let message = ServerMessage::BlackboardBreakpointHit {
         id: "bp".into(),
         key: "k".into(),
         message: "changed".into(),
     };
     let value = serde_json::to_value(&message).unwrap();
     assert_eq!(value["type"], "blackboard_breakpoint_hit");
-    let back: ServerMessageV2 = serde_json::from_value(value).unwrap();
+    let back: ServerMessage = serde_json::from_value(value).unwrap();
     assert_eq!(back, message);
 
-    let schema = protocol_schema_v2().to_string();
+    let schema = protocol_schema().to_string();
     assert!(
         schema.contains("blackboard_changed") && schema.contains("blackboard_breakpoint_hit"),
         "{schema}"

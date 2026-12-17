@@ -13,12 +13,9 @@ use tokio::sync::broadcast;
 
 use crate::codec::{JsonValueCodec, MonitorValueCodec};
 use crate::protocol::{
-    MonitorBlackboardEntry, MonitorBlackboardSnapshot, MonitorEvent, MonitorNodeState,
-    MonitorTreeSnapshot, MonitorValue,
-};
-use crate::protocol_v2::{
     BlackboardBreakpointHitInfo, BreakpointCondition, BreakpointHitInfo, BreakpointInfo,
-    CommandResultInfo, ControlNotification, ControlStateInfo,
+    CommandResultInfo, ControlNotification, ControlStateInfo, MonitorBlackboardEntry,
+    MonitorBlackboardSnapshot, MonitorEvent, MonitorNodeState, MonitorTreeSnapshot, MonitorValue,
 };
 
 const EVENT_BUFFER_CAPACITY: usize = 1024;
@@ -352,7 +349,7 @@ impl Monitor {
         }
     }
 
-    /// 订阅原始观察者事件广播（v2 服务器也通过此方法订阅）。
+    /// 订阅原始观察者事件广播（服务器通过此方法订阅）。
     pub fn subscribe(&self) -> broadcast::Receiver<ObserverEvent> {
         self.inner.events.subscribe()
     }
@@ -647,7 +644,7 @@ impl Monitor {
         self.inner.broadcast_control_state();
     }
 
-    /// 当前已录制的事件（v2 线格式）。
+    /// 当前已录制的事件（协议线格式）。
     pub fn recorded_events(&self) -> Vec<MonitorEvent> {
         self.inner.recording.lock().unwrap().events.clone()
     }

@@ -87,16 +87,13 @@ async fn connect(addr: SocketAddr) -> Client {
     connect_async(format!("ws://{addr}")).await.unwrap().0
 }
 
-async fn send_v2(ws: &mut Client, message: ClientMessageV2) {
-    let envelope = ClientEnvelopeV2 {
-        protocol_version: PROTOCOL_VERSION_V2,
-        message,
-    };
+async fn send_v2(ws: &mut Client, message: ClientMessage) {
+    let envelope = ClientEnvelope { message };
     let text = serde_json::to_string(&envelope).unwrap();
     ws.send(Message::text(text)).await.unwrap();
 }
 
-async fn recv_v2(ws: &mut Client) -> ServerEnvelopeV2 {
+async fn recv_v2(ws: &mut Client) -> ServerEnvelope {
     loop {
         let msg = timeout(Duration::from_secs(3), ws.next())
             .await
@@ -104,9 +101,8 @@ async fn recv_v2(ws: &mut Client) -> ServerEnvelopeV2 {
             .expect("connection closed")
             .expect("websocket error");
         if let Message::Text(text) = msg {
-            let envelope: ServerEnvelopeV2 =
-                serde_json::from_str(&text.to_string()).expect("valid v2 envelope");
-            assert_eq!(envelope.protocol_version, PROTOCOL_VERSION_V2);
+            let envelope: ServerEnvelope =
+                serde_json::from_str(&text.to_string()).expect("valid envelope");
             return envelope;
         }
     }
@@ -114,8 +110,8 @@ async fn recv_v2(ws: &mut Client) -> ServerEnvelopeV2 {
 
 async fn wait_v2(
     ws: &mut Client,
-    mut predicate: impl FnMut(&ServerMessageV2) -> bool,
-) -> ServerMessageV2 {
+    mut predicate: impl FnMut(&ServerMessage) -> bool,
+) -> ServerMessage {
     loop {
         let envelope = recv_v2(ws).await;
         if predicate(&envelope.message) {
@@ -125,13 +121,13 @@ async fn wait_v2(
 }
 
 async fn handshake(ws: &mut Client) {
-    send_v2(ws, ClientMessageV2::Hello { token: None }).await;
+    send_v2(ws, ClientMessage::Hello { token: None }).await;
     wait_v2(ws, |message| {
-        matches!(message, ServerMessageV2::Welcome { .. })
+        matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
     wait_v2(ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { .. })
+        matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 }
@@ -165,14 +161,14 @@ async fn v2_halt_command_end_to_end() {
     let mut ws = connect(server.addr).await;
     handshake(&mut ws).await;
 
-    send_v2(&mut ws, ClientMessageV2::Step).await;
+    send_v2(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, 1).await;
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
 
     send_v2(
         &mut ws,
-        ClientMessageV2::Halt {
+        ClientMessage::Halt {
             request_id: Some("h1".into()),
             node: None,
         },
@@ -181,7 +177,7 @@ async fn v2_halt_command_end_to_end() {
     let result = wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::CommandResult {
+            ServerMessage::CommandResult {
                 request_id: Some(id),
                 ..
             } if id == "h1"
@@ -189,20 +185,20 @@ async fn v2_halt_command_end_to_end() {
     })
     .await;
     match result {
-        ServerMessageV2::CommandResult { key, ok, error, .. } => {
+        ServerMessage::CommandResult { key, ok, error, .. } => {
             assert_eq!(key, "*");
             assert!(ok, "halt failed: {error:?}");
         }
         _ => unreachable!(),
     }
 
-    send_v2(&mut ws, ClientMessageV2::GetTree).await;
+    send_v2(&mut ws, ClientMessage::GetTree).await;
     match wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::TreeSnapshot { .. })
+        matches!(message, ServerMessage::TreeSnapshot { .. })
     })
     .await
     {
-        ServerMessageV2::TreeSnapshot { tree } => {
+        ServerMessage::TreeSnapshot { tree } => {
             assert_eq!(tree.nodes[0].state, MonitorNodeState::Idle);
         }
         _ => unreachable!(),
@@ -228,7 +224,7 @@ async fn v2_blackboard_breakpoint_end_to_end() {
     handshake(&mut ws).await;
     send_v2(
         &mut ws,
-        ClientMessageV2::AddBreakpoint {
+        ClientMessage::AddBreakpoint {
             id: "bb".into(),
             condition: BreakpointCondition::BlackboardChanged {
                 key: Some("target".into()),
@@ -239,18 +235,18 @@ async fn v2_blackboard_breakpoint_end_to_end() {
     wait_v2(&mut ws, |message| {
         matches!(
             message,
-            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.len() == 1
+            ServerMessage::ControlState { breakpoints, .. } if breakpoints.len() == 1
         )
     })
     .await;
 
     tree.set_blackboard(&Key::<u32>::new("target"), 7).unwrap();
     match wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::BlackboardBreakpointHit { .. })
+        matches!(message, ServerMessage::BlackboardBreakpointHit { .. })
     })
     .await
     {
-        ServerMessageV2::BlackboardBreakpointHit { id, key, message } => {
+        ServerMessage::BlackboardBreakpointHit { id, key, message } => {
             assert_eq!(id, "bb");
             assert_eq!(key, "target");
             assert!(message.contains("target"), "{message}");
@@ -258,7 +254,7 @@ async fn v2_blackboard_breakpoint_end_to_end() {
         _ => unreachable!(),
     }
     wait_v2(&mut ws, |message| {
-        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+        matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
     assert!(monitor.control_state().paused);
