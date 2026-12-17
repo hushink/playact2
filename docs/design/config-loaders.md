@@ -70,25 +70,61 @@ type = "AlwaysSuccess"
 )
 ```
 
+### 多树文档（`subtrees`）
+
+顶层可选的 `subtrees` 数组可在同一文件中声明主树引用的子树定义：
+
+```json
+{
+  "id": "Main",
+  "root": {
+    "type": "Sequence",
+    "children": [ { "subtree": "Sub", "name": "call" } ]
+  },
+  "subtrees": [
+    { "id": "Sub", "root": { "type": "AlwaysSuccess" } }
+  ]
+}
+```
+
+- `ConfigLoader::load_document(text)` / `load_document_file(path)` 返回 `TreeDocument { main, subtrees }`；
+- `TreeDocument::register_subtrees(&mut Factory)` 将 `subtrees` 逐个注册为 `Factory::register_tree_definition`，随后即可
+  `factory.instantiate_tree(&document.main)` 解析 `subtree` 引用（见 [SubTreeRef 运行时解析](subtree-runtime.md)）；
+- `ConfigWriter::write_document` / `write_document_file` 写出多树文档，四格式往返相等；
+- 校验：主树与子树 ID 必须唯一且非空；子树条目不允许嵌套 `subtrees`（所有子树列在顶层）；
+- `ConfigLoader::load` / `load_text` / `load_file`（`TreeLoader` 单树接口）遇到含 `subtrees` 的文档会返回错误并提示使用
+  `load_document`，不会静默丢弃子树；
+- 自由函数 `load_tree_document_file` / `write_tree_document_file` 按扩展名推断格式。
+
 ## API
 
 ```rust
 use playact2::TreeLoader;
-use playact2_config::{ConfigFormat, ConfigLoader, ConfigWriter, load_tree_file, write_tree_file};
+use playact2_config::{
+    ConfigFormat, ConfigLoader, ConfigWriter, TreeDocument, load_tree_file,
+    load_tree_document_file, write_tree_file, write_tree_document_file,
+};
 
 let loader = ConfigLoader::new(ConfigFormat::Yaml);
 let def = loader.load(yaml_text)?;          // 或 loader.load_text(..) / loader.load_file(path)
 let json = ConfigWriter::new(ConfigFormat::Json).write(&def)?;
 
+let document: TreeDocument = loader.load_document(document_text)?;
+document.register_subtrees(&mut factory)?;
+let mut tree = factory.instantiate_tree(&document.main)?;
+
 // 按扩展名（json / yaml / yml / toml / ron）自动推断：
 let def = load_tree_file("tree.toml")?;
 write_tree_file(&def, "tree.ron")?;
+let doc = load_tree_document_file("trees.json")?;
+write_tree_document_file(&doc, "trees.yaml")?;
 ```
 
 - `ConfigFormat::{Json, Yaml, Toml, Ron}` 与 `from_extension(&str)`。
-- `ConfigLoader::new(format)`、`format()`、`load_text(&str)`、`load_file(path)`，并实现 `TreeLoader<Source = str>`。
-- `ConfigWriter::new(format)`、`format()`、`write(&TreeDefinition)`、`write_file(&TreeDefinition, path)`。
-- 自由函数 `load_tree_file(path)` / `write_tree_file(def, path)` 按扩展名推断格式；不支持或缺失扩展名返回 `LoaderError`。
+- `ConfigLoader::new(format)`、`format()`、`load_text(&str)`、`load_file(path)`、`load_document(&str)`、`load_document_file(path)`，并实现 `TreeLoader<Source = str>`。
+- `ConfigWriter::new(format)`、`format()`、`write(&TreeDefinition)`、`write_file(&TreeDefinition, path)`、`write_document(&TreeDocument)`、`write_document_file(&TreeDocument, path)`。
+- `TreeDocument { main, subtrees }`：`new`、`with_subtree`、`register_subtrees(&mut Factory)`。
+- 自由函数 `load_tree_file` / `write_tree_file` / `load_tree_document_file` / `write_tree_document_file` 按扩展名推断格式；不支持或缺失扩展名返回 `LoaderError`。
 
 ## 校验与错误
 
@@ -112,3 +148,5 @@ write_tree_file(&def, "tree.ron")?;
 
 `crates/playact2-config/tests/config.rs`（6 个）：四种格式加载出同一 `TreeDefinition`、端口顺序保留与 `subtree` 引用节点解析、
 非法节点/未知字段/非字符串端口/格式语法错误、四格式写出往返、扩展名推断与文件读写、加载结果经 `Factory` 实例化并 tick。
+`crates/playact2-config/tests/document.rs`（3 个）：多树文档加载与 `register_subtrees` + `Factory::instantiate_tree` 端到端、
+重复/嵌套/空 ID 校验与单树 `TreeLoader::load` 拒绝含子树文档、四格式 `write_document` 往返与文档文件读写。

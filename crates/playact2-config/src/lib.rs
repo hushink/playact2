@@ -18,11 +18,14 @@
 //!   `children` 可选。
 //! - 端口值必须为字符串；保留属性（`_failureIf` 等）作为普通端口键写入 `ports` 即可。
 
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::path::Path;
 
-use playact2::{LoaderError, NodeDef, NodeDefKind, PortValueDef, TreeDefinition, TreeLoader};
+use playact2::{
+    Factory, LoaderError, NodeDef, NodeDefKind, PortValueDef, TreeDefinition, TreeLoader,
+};
 use serde::de::{MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -127,6 +130,37 @@ impl<'de> Deserialize<'de> for PortMap {
 struct TreeConfig {
     id: String,
     root: NodeConfig,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    subtrees: Vec<TreeConfig>,
+}
+
+/// 多树文档：主树定义 + 可注册到 `Factory` 的子树定义列表。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeDocument {
+    pub main: TreeDefinition,
+    pub subtrees: Vec<TreeDefinition>,
+}
+
+impl TreeDocument {
+    pub fn new(main: TreeDefinition) -> Self {
+        Self {
+            main,
+            subtrees: Vec::new(),
+        }
+    }
+
+    pub fn with_subtree(mut self, def: TreeDefinition) -> Self {
+        self.subtrees.push(def);
+        self
+    }
+
+    /// 把全部子树定义注册到 `Factory`（等价于逐个调用 `register_tree_definition`）。
+    pub fn register_subtrees(&self, factory: &mut Factory) -> Result<(), LoaderError> {
+        for subtree in &self.subtrees {
+            factory.register_tree_definition(subtree.clone())?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -233,6 +267,56 @@ fn parse_config(format: ConfigFormat, text: &str) -> Result<TreeConfig, LoaderEr
     }
 }
 
+fn single_tree(config: TreeConfig, path: &str) -> Result<TreeDefinition, LoaderError> {
+    if !config.subtrees.is_empty() {
+        return Err(LoaderError::new(format!(
+            "{path}: nested subtrees are not supported; list all subtrees at the top level"
+        )));
+    }
+    if config.id.is_empty() {
+        return Err(LoaderError::new(format!(
+            "{path}: tree id must not be empty"
+        )));
+    }
+    let root = node_to_def(config.root, &format!("{path}.root"))?;
+    Ok(TreeDefinition::new(config.id, root))
+}
+
+fn config_to_document(config: TreeConfig) -> Result<TreeDocument, LoaderError> {
+    let main_id = config.id;
+    if main_id.is_empty() {
+        return Err(LoaderError::new("root: tree id must not be empty"));
+    }
+    let root = node_to_def(config.root, "root")?;
+    let main = TreeDefinition::new(main_id.clone(), root);
+    let mut ids = HashSet::from([main_id]);
+    let mut subtrees = Vec::with_capacity(config.subtrees.len());
+    for (index, subtree_config) in config.subtrees.into_iter().enumerate() {
+        if !ids.insert(subtree_config.id.clone()) {
+            return Err(LoaderError::new(format!(
+                "duplicate tree ID '{}' in config document",
+                subtree_config.id
+            )));
+        }
+        subtrees.push(single_tree(subtree_config, &format!("subtrees[{index}]"))?);
+    }
+    Ok(TreeDocument { main, subtrees })
+}
+
+fn def_to_tree_config(
+    def: &TreeDefinition,
+    subtrees: Vec<TreeConfig>,
+) -> Result<TreeConfig, LoaderError> {
+    if def.id.is_empty() {
+        return Err(LoaderError::new("cannot serialize tree with an empty id"));
+    }
+    Ok(TreeConfig {
+        id: def.id.clone(),
+        root: def_to_node(&def.root, "root")?,
+        subtrees,
+    })
+}
+
 fn render_config(format: ConfigFormat, config: &TreeConfig) -> Result<String, LoaderError> {
     match format {
         ConfigFormat::Json => {
@@ -262,20 +346,40 @@ impl ConfigLoader {
         self.format
     }
 
-    /// 解析文本为 `TreeDefinition`。
+    /// 解析文本为 `TreeDefinition`（要求文档不含 `subtrees`）。
     pub fn load_text(&self, text: &str) -> Result<TreeDefinition, LoaderError> {
-        let config = parse_config(self.format, text)?;
-        let root = node_to_def(config.root, "root")?;
-        Ok(TreeDefinition::new(config.id, root))
+        let document = self.load_document(text)?;
+        if !document.subtrees.is_empty() {
+            return Err(LoaderError::new(
+                "config document contains subtrees; use ConfigLoader::load_document \
+                 or ConfigLoader::load_document_file",
+            ));
+        }
+        Ok(document.main)
     }
 
-    /// 读取文件并解析（不检查扩展名，使用构造时指定的格式）。
+    /// 解析文本为多树文档（主树 + 可选子树定义）。
+    pub fn load_document(&self, text: &str) -> Result<TreeDocument, LoaderError> {
+        let config = parse_config(self.format, text)?;
+        config_to_document(config)
+    }
+
+    /// 读取文件并解析为 `TreeDefinition`（不检查扩展名，使用构造时指定的格式）。
     pub fn load_file(&self, path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
         let path = path.as_ref();
         let text = fs::read_to_string(path).map_err(|err| {
             LoaderError::new(format!("failed to read '{}': {err}", path.display()))
         })?;
         self.load_text(&text)
+    }
+
+    /// 读取文件并解析为多树文档（不检查扩展名，使用构造时指定的格式）。
+    pub fn load_document_file(&self, path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
+        let path = path.as_ref();
+        let text = fs::read_to_string(path).map_err(|err| {
+            LoaderError::new(format!("failed to read '{}': {err}", path.display()))
+        })?;
+        self.load_document(&text)
     }
 }
 
@@ -304,10 +408,24 @@ impl ConfigWriter {
 
     /// 序列化为文本。
     pub fn write(&self, def: &TreeDefinition) -> Result<String, LoaderError> {
-        let config = TreeConfig {
-            id: def.id.clone(),
-            root: def_to_node(&def.root, "root")?,
-        };
+        let config = def_to_tree_config(def, Vec::new())?;
+        render_config(self.format, &config)
+    }
+
+    /// 序列化多树文档为文本（包含 `subtrees` 列表）。
+    pub fn write_document(&self, document: &TreeDocument) -> Result<String, LoaderError> {
+        let mut ids = HashSet::from([document.main.id.clone()]);
+        let mut subtrees = Vec::with_capacity(document.subtrees.len());
+        for subtree in &document.subtrees {
+            if !ids.insert(subtree.id.clone()) {
+                return Err(LoaderError::new(format!(
+                    "duplicate tree ID '{}' in config document",
+                    subtree.id
+                )));
+            }
+            subtrees.push(def_to_tree_config(subtree, Vec::new())?);
+        }
+        let config = def_to_tree_config(&document.main, subtrees)?;
         render_config(self.format, &config)
     }
 
@@ -319,6 +437,18 @@ impl ConfigWriter {
     ) -> Result<(), LoaderError> {
         let path = path.as_ref();
         let text = self.write(def)?;
+        fs::write(path, text)
+            .map_err(|err| LoaderError::new(format!("failed to write '{}': {err}", path.display())))
+    }
+
+    /// 序列化多树文档并写入文件。
+    pub fn write_document_file(
+        &self,
+        document: &TreeDocument,
+        path: impl AsRef<Path>,
+    ) -> Result<(), LoaderError> {
+        let path = path.as_ref();
+        let text = self.write_document(document)?;
         fs::write(path, text)
             .map_err(|err| LoaderError::new(format!("failed to write '{}': {err}", path.display())))
     }
@@ -336,4 +466,21 @@ pub fn write_tree_file(def: &TreeDefinition, path: impl AsRef<Path>) -> Result<(
     let path = path.as_ref();
     let format = ConfigFormat::from_path(path)?;
     ConfigWriter::new(format).write_file(def, path)
+}
+
+/// 按扩展名推断格式并读取多树文档文件。
+pub fn load_tree_document_file(path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
+    let path = path.as_ref();
+    let format = ConfigFormat::from_path(path)?;
+    ConfigLoader::new(format).load_document_file(path)
+}
+
+/// 按目标扩展名推断格式并写出多树文档文件。
+pub fn write_tree_document_file(
+    document: &TreeDocument,
+    path: impl AsRef<Path>,
+) -> Result<(), LoaderError> {
+    let path = path.as_ref();
+    let format = ConfigFormat::from_path(path)?;
+    ConfigWriter::new(format).write_document_file(document, path)
 }
