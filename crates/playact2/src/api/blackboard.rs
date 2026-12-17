@@ -103,6 +103,22 @@ impl Blackboard {
         }
     }
 
+    /// 订阅指定类型化 key 的变更：仅当名称匹配时回调，传入 `Some(&T)`（写入值类型匹配）
+    /// 或 `None`（删除或存储类型与 `Key<T>` 不匹配）。
+    pub fn subscribe_key<T, F>(&self, key: &Key<T>, mut callback: F) -> BlackboardSubscription
+    where
+        T: 'static,
+        F: FnMut(Option<&T>) + Send + 'static,
+    {
+        let name = key.name().to_string();
+        self.subscribe_entry(move |changed_key, view| {
+            if changed_key != name {
+                return;
+            }
+            callback(view.and_then(|view| view.downcast_ref::<T>()));
+        })
+    }
+
     fn notify_listeners(&self, key: &str) {
         let snapshot: Vec<Arc<Mutex<ListenerCallback>>> = {
             let store = self.listeners.lock().unwrap_or_else(|err| err.into_inner());
