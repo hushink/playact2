@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::api::config::FromPortValues;
 use crate::api::error::{Error, RegistryError};
+use crate::api::guard::ConditionCompiler;
 use crate::api::loader::PortValueDef;
 use crate::api::manifest::{NodeManifest, NodeManifestInfo};
 use crate::api::node::Node;
@@ -54,14 +55,29 @@ impl fmt::Debug for NodeRegistration {
 }
 
 /// 节点注册表。
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Factory {
     entries: HashMap<String, NodeRegistration>,
+    pub(crate) condition_compiler: Option<Arc<dyn ConditionCompiler>>,
+}
+
+impl fmt::Debug for Factory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Factory")
+            .field("entries", &self.entries.keys().collect::<Vec<_>>())
+            .field("has_condition_compiler", &self.condition_compiler.is_some())
+            .finish()
+    }
 }
 
 impl Factory {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 设置前置/后置条件脚本编译器（用于实例化带 `_failureIf` 等保留属性的 NodeDef）。
+    pub fn set_condition_compiler(&mut self, compiler: Arc<dyn ConditionCompiler>) {
+        self.condition_compiler = Some(compiler);
     }
 
     /// 注册 `T`：名称与端口元数据来自 `T::MANIFEST`，实例由 `T::default()` 创建。

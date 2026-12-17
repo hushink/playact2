@@ -1,6 +1,7 @@
 //! 前置守卫与后置钩子：Rust 原生、类型安全的前后置条件机制。
 
-use crate::api::error::NodeError;
+use crate::api::error::{Error, NodeError};
+use crate::api::loader::{PostconditionKind, PreconditionKind};
 use crate::api::node::NodeContext;
 use crate::api::status::Status;
 
@@ -13,11 +14,45 @@ pub enum GuardOutcome {
     Skip,
     /// 以 `Failure` 短路本次 tick。
     Failure,
+    /// 以 `Success` 短路本次 tick。
+    Success,
+}
+
+/// 守卫求值时机。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardScope {
+    /// 每次 tick 都求值（包括节点处于 Running 时）；对应上游 `_while`。
+    Always,
+    /// 仅在节点未处于 Running 时求值（每次激活一次）；对应 `_failureIf` 等。
+    ActivationOnly,
 }
 
 /// 前置守卫：在每次 tick 前求值，可短路节点执行。
 pub trait Guard: Send + 'static {
     fn check(&mut self, ctx: &mut dyn NodeContext) -> Result<GuardOutcome, NodeError>;
+
+    /// 求值时机，默认每次 tick 都求值。
+    fn scope(&self) -> GuardScope {
+        GuardScope::Always
+    }
+}
+
+/// 脚本条件编译器：把 NodeDef 保留属性（`_failureIf` 等）编译为 Guard / Hook。
+///
+/// 核心库不依赖脚本引擎；由调用方通过 `Factory::set_condition_compiler` 注入实现
+/// （例如 `playact2_script::ScriptConditionCompiler`）。
+pub trait ConditionCompiler: Send + Sync {
+    fn compile_precondition(
+        &self,
+        kind: PreconditionKind,
+        script: &str,
+    ) -> Result<Box<dyn Guard>, Error>;
+
+    fn compile_postcondition(
+        &self,
+        kind: PostconditionKind,
+        script: &str,
+    ) -> Result<Box<dyn Hook>, Error>;
 }
 
 /// 后置钩子：在 tick 前后与 halt 后回调（默认空实现）。

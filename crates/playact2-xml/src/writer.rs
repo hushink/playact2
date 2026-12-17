@@ -69,6 +69,7 @@ enum WriteNode {
     SubTreeRef {
         tree_id: String,
         instance_name: Option<String>,
+        extra_ports: Vec<PortValueDef>,
     },
 }
 
@@ -106,9 +107,18 @@ impl Extractor {
                 }
                 let child = self.transform(&node.children[0])?;
                 let assigned = self.register_tree(&tree_id, child);
+                let mut extra_ports = Vec::new();
+                for port in &node.ports {
+                    if port.port == "ID" {
+                        continue;
+                    }
+                    validate_xml_name(&port.port)?;
+                    extra_ports.push(port.clone());
+                }
                 Ok(WriteNode::SubTreeRef {
                     tree_id: assigned,
                     instance_name: node.instance_name.clone(),
+                    extra_ports,
                 })
             }
             NodeDefKind::Node { registration_name } => {
@@ -163,10 +173,14 @@ fn render_node(node: &WriteNode, indent: usize, out: &mut String) -> Result<(), 
         WriteNode::SubTreeRef {
             tree_id,
             instance_name,
+            extra_ports,
         } => {
             out.push_str(&format!("{pad}<SubTree ID=\"{}\"", escape_attr(tree_id)));
             if let Some(name) = instance_name {
                 out.push_str(&format!(" name=\"{}\"", escape_attr(name)));
+            }
+            for port in extra_ports {
+                out.push_str(&format!(" {}=\"{}\"", port.port, escape_attr(&port.value)));
             }
             out.push_str(" />\n");
         }

@@ -1,9 +1,9 @@
 //! 真实运行时内核：按 docs/design/milestone-1-abstractions.md 第 4 节实现 tick/halt 状态机。
 
 use crate::api::{
-    Blackboard, Clock, Executor, Guard, GuardOutcome, Hook, Node, NodeContext, NodeError,
-    NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange, Observer, ObserverEvent,
-    TickOutcome,
+    Blackboard, Clock, Executor, Guard, GuardOutcome, GuardScope, Hook, Node, NodeContext,
+    NodeError, NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange, Observer,
+    ObserverEvent, Status, TickOutcome,
 };
 
 pub(crate) struct Slot {
@@ -162,6 +162,7 @@ pub(crate) fn execute_tick(
 
     // 1. guards
     let mut guards = std::mem::take(&mut slots[idx].guards);
+    let was_running = slots[idx].state == NodeState::Running;
     let guard_result: Result<Option<GuardOutcome>, NodeError> = {
         let mut ctx = RuntimeCtx {
             id,
@@ -174,6 +175,9 @@ pub(crate) fn execute_tick(
         };
         let mut out = Ok(None);
         for guard in guards.iter_mut() {
+            if was_running && guard.scope() == GuardScope::ActivationOnly {
+                continue;
+            }
             match guard.check(&mut ctx) {
                 Ok(GuardOutcome::Continue) => {}
                 Ok(other) => {
@@ -203,11 +207,51 @@ pub(crate) fn execute_tick(
             if slots[idx].state == NodeState::Running {
                 halt_node(slots, blackboard, observers, clock, executor, tick_seq, id)?;
             }
-            let (new_state, tick_outcome) = match outcome {
-                GuardOutcome::Skip => (NodeState::Skipped, TickOutcome::Skipped),
-                GuardOutcome::Failure => (NodeState::Failure, TickOutcome::Failure),
+            let (new_state, tick_outcome, post_status) = match outcome {
+                GuardOutcome::Skip => (NodeState::Skipped, TickOutcome::Skipped, None),
+                GuardOutcome::Failure => (
+                    NodeState::Failure,
+                    TickOutcome::Failure,
+                    Some(Status::Failure),
+                ),
+                GuardOutcome::Success => (
+                    NodeState::Success,
+                    TickOutcome::Success,
+                    Some(Status::Success),
+                ),
                 GuardOutcome::Continue => unreachable!(),
             };
+            if let Some(status) = post_status {
+                let mut hooks = std::mem::take(&mut slots[idx].hooks);
+                let after_result: Result<(), NodeError> = {
+                    let mut ctx = RuntimeCtx {
+                        id,
+                        slots,
+                        blackboard,
+                        observers,
+                        clock,
+                        executor,
+                        tick_seq,
+                    };
+                    let mut out = Ok(());
+                    for hook in hooks.iter_mut() {
+                        if let Err(err) = hook.after_tick(&mut ctx, status) {
+                            out = Err(err);
+                            break;
+                        }
+                    }
+                    out
+                };
+                slots[idx].hooks = hooks;
+                if let Err(err) = after_result {
+                    let had_path = err.node().is_some();
+                    let err = ensure_path(err, &full_path);
+                    if !had_path {
+                        emit_node_error(observers, id, &err);
+                    }
+                    return Err(err);
+                }
+            }
             set_state(slots, observers, tick_seq, id, new_state);
             return Ok(tick_outcome);
         }

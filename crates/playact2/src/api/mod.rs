@@ -8,9 +8,12 @@ pub use error::{
     BlackboardError, BuildError, Error, LoaderError, NodeError, PortError, RegistryError,
 };
 pub use executor::{AsyncActionNode, CancelToken, Executor, Task, ThreadExecutor};
-pub use guard::{Guard, GuardOutcome, Hook};
+pub use guard::{ConditionCompiler, Guard, GuardOutcome, GuardScope, Hook};
 pub use key::Key;
-pub use loader::{NodeDef, NodeDefKind, PortValueDef, TreeDefinition, TreeLoader};
+pub use loader::{
+    NodeDef, NodeDefKind, PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition,
+    TreeLoader, is_condition_attribute,
+};
 pub use manifest::{
     NodeKind, NodeManifest, NodeManifestInfo, PortFormatFn, PortManifest, PortParseFn, TypeNameFn,
 };

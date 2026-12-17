@@ -18,6 +18,7 @@
 - **Loop 节点族**：`LoopInt`、`LoopBool`、`LoopDouble`、`LoopString` 支持静态分号队列、黑板 `Vec<T>` 复制、`SharedQueue<T>` 原地消费与 `String` 动态队列。
 - **队列消费节点**：泛型 `PopFromQueue<T>`、`QueueSize<T>`、`ConsumeQueue<T>`（配合 `SharedQueue<T>`，使用 `Factory::register_ports_as::<T>(name)` 自定义名称注册）。
 - **BT.CPP v4 兼容 XML**：`XmlLoader` 读取（`BTCPP_format="4"`、`<include>`、`<SubTree>` 端口重映射展开、`<TreeNodesModel>` 忽略）与 `XmlWriter` 写出（子树边界提取/去重/改名、转义）。
+- **前后置条件脚本**：XML 保留属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）通过可插拔 `ConditionCompiler` 编译为 `Guard`/`Hook`（`ScriptConditionCompiler` 位于 `playact2-script`）；核心新增 `GuardOutcome::Success` 与 `GuardScope`；XML 需 `XmlLoader::with_script_conditions()` 显式启用。
 - **自有监控协议**（不兼容 Groot2）：
   - v1：只读观测——WebSocket + JSON + `schemars` JSON Schema；树/黑板快照、状态事件流；默认 loopback、非 loopback 强制 token。
   - v2：交互控制——暂停/恢复/单步、事件断点、在线黑板编辑（原始类型/`String`）、事件录制（`get_recording`）。
@@ -34,7 +35,7 @@
 | `crates/playact2-xml` | BT.CPP v4 兼容 XML 加载器与写出器（依赖 `roxmltree`） |
 | `crates/playact2-monitor` | 自有监控协议 v1（只读）与 v2（交互），WebSocket + JSON（依赖 `tokio`、`tokio-tungstenite`、`serde`、`schemars`） |
 | `crates/playact2-logger` | JSON Lines 事件日志与统计观察者（依赖 `serde`、`serde_json`） |
-| `crates/playact2-script` | 脚本表达式解析/求值与 `Script` / `ScriptCondition` / `Precondition` 节点（仅依赖核心 `playact2`） |
+| `crates/playact2-script` | 脚本表达式解析/求值、`ScriptConditionCompiler` 与 `Script` / `ScriptCondition` / `Precondition` 节点（仅依赖核心 `playact2`） |
 
 ## 快速开始
 
@@ -159,11 +160,12 @@ tree.tick_once()?;
 - [Finally 控制节点](docs/design/finally.md)
 - [Loop 节点族](docs/design/loop-nodes.md)
 - [队列消费节点（PopFromQueue/QueueSize/ConsumeQueue）](docs/design/queue-nodes.md)
+- [前后置条件（脚本属性 + Guard/Hook 编译）](docs/design/conditions.md)
 
 ## 与上游的主要差异（有意改进）
 
 - `Status { Success, Failure, Running, Skipped }` 与引擎态 `NodeState { Idle, Running, Success, Failure, Skipped }` 分离（节点不能返回 `Idle`；控制节点可传播 `Skipped` 并记录为状态，观察者可见）。
-- 前置/后置条件使用 Rust 原生类型安全 `Guard`/`Hook`；脚本能力放在可选 crate `playact2-script`（不内置进核心），XML 中的 `_failureIf` 等脚本属性目前加载时仍报错。
+- 前置/后置条件既可使用 Rust 原生 `Guard`/`Hook`，也可通过 `playact2-script::ScriptConditionCompiler` 编译 XML 脚本属性；`XmlLoader` 默认保持拒绝（向后兼容），需调用 `with_script_conditions()` 显式启用。
 - 子树在共享黑板模型下于加载期展开重映射；`_autoremap` 视为恒等。
 - 错误统一为 `Error` / `NodeError`（`Result`，不 panic）；核心零第三方依赖。
 
@@ -173,7 +175,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **317 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、Loop 与队列消费节点、XML 加载与写出、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script/ScriptCondition/Precondition 节点。
+当前共 **340 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML 加载与写出、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script/ScriptCondition/Precondition 节点。
 
 ## 许可与归属
 

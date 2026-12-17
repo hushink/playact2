@@ -104,7 +104,9 @@ factory.register_ports::<PreconditionNode>()?;
 ```
 
 `Script` 没有实现 `Default`（源码必须来自端口），因此使用 `register_ports`，不要使用 `register`。
-XML 中的前置/后置条件属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart` 等）目前仍由 `XmlLoader` 拒绝，尚未接入脚本引擎。
+XML 中的前置/后置条件属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）
+由 `ScriptConditionCompiler` 编译为 `Guard`/`Hook`：通过 `Factory::set_condition_compiler(Arc::new(ScriptConditionCompiler))` 注入，
+并使用 `XmlLoader::new().with_script_conditions()` 启用加载（默认仍拒绝以保持向后兼容）；详见 [前后置条件](conditions.md)。
 
 ## 与上游 BehaviorTree.CPP 脚本的差异
 

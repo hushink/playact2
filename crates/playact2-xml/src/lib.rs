@@ -7,7 +7,8 @@
 //!   嵌套子树组合、递归子树检测；展开后生成 `SubTree` 节点包裹子树根；
 //! - `<TreeNodesModel>` 元数据忽略；
 //! - `_autoremap` 在共享黑板模型下等价于恒等映射，接受但忽略；
-//! - `_failureIf` 等前置/后置条件脚本属性在 v1 不受支持，返回错误。
+//! - 默认拒绝 `_failureIf` 等前后置条件脚本属性；通过 [`XmlLoader::with_script_conditions`]
+//!   启用后，这些保留属性按规范顺序保存在节点 `ports` 中，供 `Factory` + `ConditionCompiler` 编译。
 //!
 //! 写出（[`XmlWriter`] / [`write_xml`]）：把 `TreeDefinition` 序列化为 BT.CPP v4 兼容 XML，
 //! 展开后的 `SubTree` 边界会被提取为独立的 `<BehaviorTree>` 定义（同 ID 不同内容自动改名，
@@ -21,12 +22,16 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use playact2::{LoaderError, NodeDef, NodeDefKind, PortValueDef, TreeDefinition, TreeLoader};
+use playact2::{
+    LoaderError, NodeDef, NodeDefKind, PortValueDef, PostconditionKind, PreconditionKind,
+    TreeDefinition, TreeLoader, is_condition_attribute,
+};
 
 /// BehaviorTree.CPP v4 兼容 XML 加载器。
 #[derive(Debug, Clone, Default)]
 pub struct XmlLoader {
     base_dir: Option<PathBuf>,
+    script_conditions: bool,
 }
 
 impl XmlLoader {
@@ -38,7 +43,18 @@ impl XmlLoader {
     pub fn with_base_dir(dir: impl Into<PathBuf>) -> Self {
         Self {
             base_dir: Some(dir.into()),
+            script_conditions: false,
         }
+    }
+
+    /// 启用前后置条件脚本属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、
+    /// `_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）的解析。
+    ///
+    /// 默认关闭并沿用原有报错行为；启用后属性按规范顺序写入节点 `ports`，需配合
+    /// `Factory::set_condition_compiler` 在实例化时编译。
+    pub fn with_script_conditions(mut self) -> Self {
+        self.script_conditions = true;
+        self
     }
 
     /// 从文件加载；`<include>` 相对各自所在文件目录解析。
@@ -53,7 +69,7 @@ impl XmlLoader {
         let text = fs::read_to_string(&canonical).map_err(|err| {
             LoaderError::new(format!("failed to read '{}': {err}", canonical.display()))
         })?;
-        let mut ctx = ParseContext::new(base_dir);
+        let mut ctx = ParseContext::new(base_dir, self.script_conditions);
         ctx.visited.insert(canonical);
         let main = ctx.parse_document(&text, true)?;
         ctx.finish(main)
@@ -61,7 +77,7 @@ impl XmlLoader {
 
     fn load_text(&self, xml: &str) -> Result<TreeDefinition, LoaderError> {
         let base_dir = self.base_dir.clone();
-        let mut ctx = ParseContext::new(base_dir);
+        let mut ctx = ParseContext::new(base_dir, self.script_conditions);
         let main = ctx.parse_document(xml, true)?;
         ctx.finish(main)
     }
@@ -79,14 +95,16 @@ struct ParseContext {
     trees: HashMap<String, NodeDef>,
     visited: HashSet<PathBuf>,
     base_dir: Option<PathBuf>,
+    script_conditions: bool,
 }
 
 impl ParseContext {
-    fn new(base_dir: Option<PathBuf>) -> Self {
+    fn new(base_dir: Option<PathBuf>, script_conditions: bool) -> Self {
         Self {
             trees: HashMap::new(),
             visited: HashSet::new(),
             base_dir,
+            script_conditions,
         }
     }
 
@@ -194,7 +212,7 @@ impl ParseContext {
                 "BehaviorTree '{id}' must have exactly one root node"
             )));
         }
-        let root_node = parse_node(&root_element)?;
+        let root_node = parse_node(&root_element, self.script_conditions)?;
         if self.trees.contains_key(id) {
             return Err(LoaderError::new(format!(
                 "duplicate BehaviorTree ID '{id}'"
@@ -239,7 +257,11 @@ impl ParseContext {
             .iter()
             .map(|port| PortValueDef {
                 port: port.port.clone(),
-                value: substitute(&port.value, remap),
+                value: if is_condition_attribute(&port.port) {
+                    port.value.clone()
+                } else {
+                    substitute(&port.value, remap)
+                },
             })
             .collect();
 
@@ -271,21 +293,29 @@ impl ParseContext {
                 };
                 let inner_remap: HashMap<String, String> = ports
                     .iter()
+                    .filter(|port| !is_condition_attribute(&port.port))
                     .map(|port| (port.port.clone(), port.value.clone()))
                     .collect();
                 stack.push(tree_id.clone());
                 let expanded_child = self.expand_node(tree_root, &inner_remap, stack)?;
                 stack.pop();
 
+                let mut wrapper_ports = vec![PortValueDef {
+                    port: "ID".into(),
+                    value: tree_id.clone(),
+                }];
+                wrapper_ports.extend(
+                    ports
+                        .iter()
+                        .filter(|port| is_condition_attribute(&port.port))
+                        .cloned(),
+                );
                 Ok(NodeDef {
                     kind: NodeDefKind::Node {
                         registration_name: "SubTree".into(),
                     },
                     instance_name: node.instance_name.clone().or_else(|| Some(tree_id.clone())),
-                    ports: vec![PortValueDef {
-                        port: "ID".into(),
-                        value: tree_id.clone(),
-                    }],
+                    ports: wrapper_ports,
                     children: vec![expanded_child],
                 })
             }
@@ -293,13 +323,17 @@ impl ParseContext {
     }
 }
 
-fn parse_node(element: &roxmltree::Node<'_, '_>) -> Result<NodeDef, LoaderError> {
+fn parse_node(
+    element: &roxmltree::Node<'_, '_>,
+    allow_conditions: bool,
+) -> Result<NodeDef, LoaderError> {
     let tag = element.tag_name().name();
     let mut instance_name = None;
 
     if tag == "SubTree" {
         let mut tree_id: Option<String> = None;
         let mut ports = Vec::new();
+        let mut condition_ports = Vec::new();
         for attr in element.attributes() {
             match attr.name() {
                 "name" => instance_name = Some(attr.value().to_string()),
@@ -314,6 +348,12 @@ fn parse_node(element: &roxmltree::Node<'_, '_>) -> Result<NodeDef, LoaderError>
                 "_autoremap" => {
                     // 共享黑板模型下与恒等映射等价，接受并忽略。
                 }
+                name if allow_conditions && is_condition_attribute(name) => {
+                    condition_ports.push(PortValueDef {
+                        port: name.to_string(),
+                        value: attr.value().to_string(),
+                    });
+                }
                 name if name.starts_with('_') => {
                     return Err(unsupported_reserved_attribute(name));
                 }
@@ -323,6 +363,7 @@ fn parse_node(element: &roxmltree::Node<'_, '_>) -> Result<NodeDef, LoaderError>
                 }),
             }
         }
+        append_ordered_conditions(&mut ports, condition_ports);
         let tree_id = tree_id
             .ok_or_else(|| LoaderError::new("<SubTree> requires a non-empty ID attribute"))?;
         if element.children().any(|node| node.is_element()) {
@@ -339,9 +380,16 @@ fn parse_node(element: &roxmltree::Node<'_, '_>) -> Result<NodeDef, LoaderError>
     }
 
     let mut ports = Vec::new();
+    let mut condition_ports = Vec::new();
     for attr in element.attributes() {
         match attr.name() {
             "name" => instance_name = Some(attr.value().to_string()),
+            name if allow_conditions && is_condition_attribute(name) => {
+                condition_ports.push(PortValueDef {
+                    port: name.to_string(),
+                    value: attr.value().to_string(),
+                });
+            }
             name if name.starts_with('_') => {
                 return Err(unsupported_reserved_attribute(name));
             }
@@ -351,10 +399,11 @@ fn parse_node(element: &roxmltree::Node<'_, '_>) -> Result<NodeDef, LoaderError>
             }),
         }
     }
+    append_ordered_conditions(&mut ports, condition_ports);
     let children = element
         .children()
         .filter(|node| node.is_element())
-        .map(|child| parse_node(&child))
+        .map(|child| parse_node(&child, allow_conditions))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(NodeDef {
         kind: NodeDefKind::Node {
@@ -364,6 +413,26 @@ fn parse_node(element: &roxmltree::Node<'_, '_>) -> Result<NodeDef, LoaderError>
         ports,
         children,
     })
+}
+
+fn append_ordered_conditions(ports: &mut Vec<PortValueDef>, mut conditions: Vec<PortValueDef>) {
+    conditions.sort_by_key(|port| {
+        if let Some(kind) = PreconditionKind::from_attribute_name(&port.port) {
+            PreconditionKind::ALL
+                .iter()
+                .position(|candidate| *candidate == kind)
+                .unwrap_or(0)
+        } else if let Some(kind) = PostconditionKind::from_attribute_name(&port.port) {
+            PreconditionKind::ALL.len()
+                + PostconditionKind::ALL
+                    .iter()
+                    .position(|candidate| *candidate == kind)
+                    .unwrap_or(0)
+        } else {
+            usize::MAX
+        }
+    });
+    ports.extend(conditions);
 }
 
 fn unsupported_reserved_attribute(name: &str) -> LoaderError {

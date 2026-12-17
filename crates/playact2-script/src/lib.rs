@@ -8,6 +8,7 @@
 //! - 变量类型不可变（与黑板条目类型保持一致）；数值字符串在算术/比较中按数字解析；
 //! - 安全限制：嵌套深度 128、运算符数 256。
 
+mod conditions;
 mod env;
 mod error;
 mod eval;
@@ -15,6 +16,7 @@ mod nodes;
 mod parser;
 mod value;
 
+pub use conditions::ScriptConditionCompiler;
 pub use env::{BlackboardEnv, ScriptEnv};
 pub use error::ScriptError;
 pub use eval::eval_script;

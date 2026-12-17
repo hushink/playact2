@@ -61,7 +61,8 @@ let tree = factory.instantiate_tree(&def)?;
 
 ## 4. 明确不支持（v1）
 
-- 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）以及其他 `_` 前缀保留属性：加载返回 `LoaderError`（playact2 v1 不引入字符串脚本引擎；请使用 Rust 原生 `Guard`/`Hook`）。
+- 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）以及其他 `_` 前缀保留属性：默认加载返回 `LoaderError`（向后兼容）；
+  调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
 - `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
 
@@ -71,7 +72,7 @@ let tree = factory.instantiate_tree(&def)?;
 |---|---|---|
 | 子树黑板块 | 每棵子树独立黑板 + 端口重映射/`_autoremap` | 单一共享黑板；重映射在加载期展开为端口指针替换；`_autoremap` 视为恒等 |
 | 节点实例名 | 未显式命名时自动生成 | 取 `name` 属性；缺省交由 `Factory` 用注册名（子树缺省用树 ID） |
-| 前后置条件 | 字符串脚本属性 | 拒绝并报错（使用 Guard/Hook） |
+| 前后置条件 | 字符串脚本属性 | 默认拒绝；opt-in 加载为保留属性并由 `ScriptConditionCompiler` 编译为 Guard/Hook |
 | 校验时机 | 运行时 getInput/XML 校验 | 加载期结构错误 + 实例化期 manifest 端口校验 |
 
 ## 6. 测试覆盖

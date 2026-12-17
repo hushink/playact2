@@ -91,3 +91,78 @@ pub trait TreeLoader {
 
     fn load(&self, source: &Self::Source) -> Result<TreeDefinition, LoaderError>;
 }
+
+/// 前置条件脚本属性种类（按上游求值顺序排列）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PreconditionKind {
+    FailureIf,
+    SuccessIf,
+    SkipIf,
+    While,
+    OnlyIf,
+    OnStart,
+}
+
+impl PreconditionKind {
+    /// 全部种类（规范顺序：`_failureIf`, `_successIf`, `_skipIf`, `_while`, `_onlyIf`, `_onStart`）。
+    pub const ALL: [Self; 6] = [
+        Self::FailureIf,
+        Self::SuccessIf,
+        Self::SkipIf,
+        Self::While,
+        Self::OnlyIf,
+        Self::OnStart,
+    ];
+
+    pub const fn attribute_name(self) -> &'static str {
+        match self {
+            Self::FailureIf => "_failureIf",
+            Self::SuccessIf => "_successIf",
+            Self::SkipIf => "_skipIf",
+            Self::While => "_while",
+            Self::OnlyIf => "_onlyIf",
+            Self::OnStart => "_onStart",
+        }
+    }
+
+    pub fn from_attribute_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.attribute_name() == name)
+    }
+}
+
+/// 后置条件脚本属性种类（按上游执行顺序排列）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PostconditionKind {
+    OnSuccess,
+    OnFailure,
+    OnHalted,
+    Post,
+}
+
+impl PostconditionKind {
+    /// 全部种类（规范顺序：`_onSuccess`, `_onFailure`, `_onHalted`, `_post`）。
+    pub const ALL: [Self; 4] = [Self::OnSuccess, Self::OnFailure, Self::OnHalted, Self::Post];
+
+    pub const fn attribute_name(self) -> &'static str {
+        match self {
+            Self::OnSuccess => "_onSuccess",
+            Self::OnFailure => "_onFailure",
+            Self::OnHalted => "_onHalted",
+            Self::Post => "_post",
+        }
+    }
+
+    pub fn from_attribute_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.attribute_name() == name)
+    }
+}
+
+/// 是否为保留的前置/后置条件脚本属性名。
+pub fn is_condition_attribute(name: &str) -> bool {
+    PreconditionKind::from_attribute_name(name).is_some()
+        || PostconditionKind::from_attribute_name(name).is_some()
+}

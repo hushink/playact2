@@ -280,6 +280,7 @@ name = "playact2-xml"
 version = "0.0.1"
 dependencies = [
  "playact2",
+ "playact2-script",
  "roxmltree",
 ]
 
