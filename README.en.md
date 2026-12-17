@@ -139,6 +139,15 @@ CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-file
 
 After changing dependencies, run `generate` to refresh each crate's `LICENSE` and `NOTICE`; the CI pull-request check verifies they match `Cargo.lock`.
 
+### Releasing
+
+Releases are driven by `.github/workflows/release-plz.yml` (release-plz 0.4.3):
+
+- On pushes to `main`, `release-pr` updates versions and each crate's `CHANGELOG.md` from conventional commits and opens or updates the release PR; `release` publishes versions present in `Cargo.toml` that are not yet on crates.io and creates the tags and GitHub Releases.
+- Configure `CARGO_REGISTRY_TOKEN` in repository Secrets. A release PR created with the default `GITHUB_TOKEN` does not trigger other workflows; use a PAT or GitHub App token if checks must run on the release PR.
+- All crates share `[workspace.package].version` and are released together. On `0.x`, `feat:` commits bump the patch version by default; `cargo-semver-checks` detects API breakage, and `release-plz set-version` can override the computed version when needed.
+- Preview local version and changelog edits with `release-plz update --allow-dirty` (`cargo-semver-checks` is required once a version has been published).
+
 ## License and attribution
 
 Licensed under Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Each crate directory also carries its own `LICENSE` and a `NOTICE` listing that crate's third-party dependencies, so both are included in the published package.

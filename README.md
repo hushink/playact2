@@ -139,6 +139,15 @@ CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-file
 
 依赖变更后运行 `generate` 更新各 crate 的 `LICENSE` 与 `NOTICE`；CI 的 PR 检查会验证这些文件与 `Cargo.lock` 一致。
 
+### 发布
+
+发布由 `.github/workflows/release-plz.yml` 驱动（release-plz 0.4.3）：
+
+- 推送到 `main` 后，`release-pr` 根据 conventional commits 更新版本与各 crate 的 `CHANGELOG.md` 并创建或更新 release PR；`release` 发布 `Cargo.toml` 中尚未发布到 crates.io 的版本，并创建 tag 与 GitHub Release。
+- 需要在仓库 Secrets 配置 `CARGO_REGISTRY_TOKEN`。默认 `GITHUB_TOKEN` 创建的 release PR 不会触发其他工作流；如需在 release PR 上运行检查，请改用 PAT 或 GitHub App token。
+- 所有 crate 共用 `[workspace.package].version` 并一起发布；`0.x` 下 `feat:` 默认只递增 patch，API 破坏由 `cargo-semver-checks` 检测，必要时可用 `release-plz set-version` 覆盖。
+- 本地预览版本与 changelog 改动：`release-plz update --allow-dirty`（已发布版本需要安装 `cargo-semver-checks`）。
+
 ## 许可与归属
 
 本项目采用 Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。每个 crate 目录也各自携带 `LICENSE` 与包含该 crate 第三方依赖声明的 `NOTICE`，随 crate 一起打包。
