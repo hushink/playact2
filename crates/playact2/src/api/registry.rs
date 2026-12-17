@@ -134,6 +134,22 @@ impl Factory {
         )
     }
 
+    /// 以自定义注册名注册 `T`（端口清单沿用 `T::MANIFEST` 的声明，仅替换注册名）。
+    pub fn register_ports_as<T>(&mut self, name: &'static str) -> Result<(), RegistryError>
+    where
+        T: Node + NodeManifest + FromPortValues + 'static,
+    {
+        let manifest = NodeManifestInfo {
+            name,
+            ..T::MANIFEST
+        };
+        self.register_ports_builder_with(
+            manifest,
+            |ports| Ok(Box::new(T::from_port_values(ports)?) as Box<dyn Node>),
+            RegisterOptions::default(),
+        )
+    }
+
     /// 以端口感知构建函数注册；名称取自 `manifest.name`。
     pub fn register_ports_builder<F>(
         &mut self,

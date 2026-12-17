@@ -4,6 +4,7 @@ mod actions;
 mod controls;
 mod decorators;
 mod manifests;
+mod queue;
 
 pub use actions::{
     AlwaysFailure, AlwaysSuccess, SetBlackboard, Sleep, UnsetBlackboard, WasEntryUpdated,
@@ -18,6 +19,7 @@ pub use decorators::{
     LoopInt, LoopString, Repeat, RetryUntilSuccessful, RunOnce, SkipUnlessUpdated, SubTree,
     Timeout, WaitValueUpdate,
 };
+pub use queue::{ConsumeQueue, PopFromQueue, QueueSize};
 
 /// 线程安全共享队列（`Loop*` 节点动态队列黑板值类型）。
 pub type SharedQueue<T> = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<T>>>;
