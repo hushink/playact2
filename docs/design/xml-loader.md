@@ -88,7 +88,7 @@ let tree = factory.instantiate_tree(&def)?;
   调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
 - `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
 - `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用；不保留 `<MetadataFields>`。
-- 配置加载器（`playact2-config`）只承载树结构，不携带 `TreeDefinition.models`。
+- 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models`（字段名与枚举大小写见 `config-loaders.md`）。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
 
 ## 5. 与上游差异说明

@@ -35,6 +35,7 @@ JSON、YAML、TOML、RON。实现核心 `TreeLoader` 抽象（`Source = str`）�
 | `name` | 否 | 实例名（`NodeDef::instance_name`）；省略/空串视为 `None` |
 | `ports` | 否 | `端口名 -> 字符串值` 映射，**保留书写顺序**；值必须是字符串 |
 | `children` | 否 | 子节点配置数组；`subtree` 节点不允许有 `children` |
+| `models` | 否 | `TreeNodesModel` 节点/端口元数据数组（`TreeDefinition.models`，同 XML） |
 
 - 保留的前后置条件属性（`_failureIf`、`_onSuccess` 等）直接作为 `ports` 的键书写，由 `Factory::set_condition_compiler`
   在实例化时剥离并编译，与 XML 一致。
@@ -96,6 +97,35 @@ type = "AlwaysSuccess"
   `load_document`，不会静默丢弃子树；
 - 自由函数 `load_tree_document_file` / `write_tree_document_file` 按扩展名推断格式。
 
+### 节点模型（`models`）
+
+主树与 `subtrees` 条目均可带可选 `models` 数组，对应 `TreeDefinition.models`（与 XML `<TreeNodesModel>` 元数据一致）：
+
+```json
+{
+  "id": "Main",
+  "root": { "type": "AlwaysSuccess" },
+  "models": [
+    {
+      "kind": "action",
+      "id": "MoveTo",
+      "description": "moves a robot",
+      "ports": [
+        { "direction": "input", "name": "target", "type": "u32", "default": "3", "description": "goal" },
+        { "direction": "output", "name": "result" },
+        { "direction": "inout", "name": "shared", "default": "" }
+      ]
+    }
+  ]
+}
+```
+
+- `kind`：`action` / `condition` / `control` / `decorator` / `subtree`；
+- `ports[].direction`：`input` / `output` / `inout`；
+- `models[].description`、`ports[].type`、`ports[].description` 省略或空串等价于 `None`；`ports[].default` 区分省略与空串（`default: ""` 保留为 `Some("")`）；
+- 模型 `id` 与端口 `name` 必须非空且在同一树内不重复；非法模型在加载与写出时返回 `LoaderError`；
+- 四格式写出往返保持模型顺序与字段；`TreeDocument` 主树与各子树各自的 `models` 分别往返。
+
 ## API
 
 ```rust
@@ -150,3 +180,5 @@ write_tree_document_file(&doc, "trees.yaml")?;
 非法节点/未知字段/非字符串端口/格式语法错误、四格式写出往返、扩展名推断与文件读写、加载结果经 `Factory` 实例化并 tick。
 `crates/playact2-config/tests/document.rs`（3 个）：多树文档加载与 `register_subtrees` + `Factory::instantiate_tree` 端到端、
 重复/嵌套/空 ID 校验与单树 `TreeLoader::load` 拒绝含子树文档、四格式 `write_document` 往返与文档文件读写。
+`crates/playact2-config/tests/models.rs`（3 个）：JSON 模型解析（五类 kind/三种方向/默认值/描述）、
+四格式单树与多树文档模型往返、空 ID/重复模型/空端口/重复端口/未知字段与非法枚举值校验。

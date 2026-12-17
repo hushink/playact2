@@ -24,7 +24,8 @@ use std::fs;
 use std::path::Path;
 
 use playact2::{
-    Factory, LoaderError, NodeDef, NodeDefKind, PortValueDef, TreeDefinition, TreeLoader,
+    Factory, LoaderError, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
+    PortModelDirection, PortValueDef, TreeDefinition, TreeLoader,
 };
 use serde::de::{MapAccess, Visitor};
 use serde::ser::SerializeMap;
@@ -125,6 +126,94 @@ impl<'de> Deserialize<'de> for PortMap {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ModelKindConfig {
+    Action,
+    Condition,
+    Control,
+    Decorator,
+    #[serde(rename = "subtree")]
+    SubTree,
+}
+
+impl From<NodeModelKind> for ModelKindConfig {
+    fn from(kind: NodeModelKind) -> Self {
+        match kind {
+            NodeModelKind::Action => Self::Action,
+            NodeModelKind::Condition => Self::Condition,
+            NodeModelKind::Control => Self::Control,
+            NodeModelKind::Decorator => Self::Decorator,
+            NodeModelKind::SubTree => Self::SubTree,
+        }
+    }
+}
+
+impl From<ModelKindConfig> for NodeModelKind {
+    fn from(kind: ModelKindConfig) -> Self {
+        match kind {
+            ModelKindConfig::Action => Self::Action,
+            ModelKindConfig::Condition => Self::Condition,
+            ModelKindConfig::Control => Self::Control,
+            ModelKindConfig::Decorator => Self::Decorator,
+            ModelKindConfig::SubTree => Self::SubTree,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PortDirectionConfig {
+    Input,
+    Output,
+    #[serde(rename = "inout")]
+    InOut,
+}
+
+impl From<PortModelDirection> for PortDirectionConfig {
+    fn from(direction: PortModelDirection) -> Self {
+        match direction {
+            PortModelDirection::Input => Self::Input,
+            PortModelDirection::Output => Self::Output,
+            PortModelDirection::InOut => Self::InOut,
+        }
+    }
+}
+
+impl From<PortDirectionConfig> for PortModelDirection {
+    fn from(direction: PortDirectionConfig) -> Self {
+        match direction {
+            PortDirectionConfig::Input => Self::Input,
+            PortDirectionConfig::Output => Self::Output,
+            PortDirectionConfig::InOut => Self::InOut,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelPortConfig {
+    direction: PortDirectionConfig,
+    name: String,
+    #[serde(rename = "type", default, skip_serializing_if = "String::is_empty")]
+    type_name: String,
+    #[serde(rename = "default", default, skip_serializing_if = "Option::is_none")]
+    default_value: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    description: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelConfig {
+    kind: ModelKindConfig,
+    id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ports: Vec<ModelPortConfig>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TreeConfig {
@@ -132,6 +221,8 @@ struct TreeConfig {
     root: NodeConfig,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     subtrees: Vec<TreeConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    models: Vec<ModelConfig>,
 }
 
 /// 多树文档：主树定义 + 可注册到 `Factory` 的子树定义列表。
@@ -267,31 +358,142 @@ fn parse_config(format: ConfigFormat, text: &str) -> Result<TreeConfig, LoaderEr
     }
 }
 
+fn models_to_core(models: Vec<ModelConfig>, path: &str) -> Result<Vec<NodeModel>, LoaderError> {
+    let mut seen_models = HashSet::new();
+    let mut out = Vec::with_capacity(models.len());
+    for (index, model) in models.into_iter().enumerate() {
+        let model_path = format!("{path}.models[{index}]");
+        if model.id.is_empty() {
+            return Err(LoaderError::new(format!(
+                "{model_path}: model id must not be empty"
+            )));
+        }
+        if !seen_models.insert(model.id.clone()) {
+            return Err(LoaderError::new(format!(
+                "{model_path}: duplicate model ID '{}'",
+                model.id
+            )));
+        }
+        let mut seen_ports = HashSet::new();
+        let mut ports = Vec::with_capacity(model.ports.len());
+        for (port_index, port) in model.ports.into_iter().enumerate() {
+            let port_path = format!("{model_path}.ports[{port_index}]");
+            if port.name.is_empty() {
+                return Err(LoaderError::new(format!(
+                    "{port_path}: port name must not be empty"
+                )));
+            }
+            if !seen_ports.insert(port.name.clone()) {
+                return Err(LoaderError::new(format!(
+                    "{port_path}: duplicate port name '{}'",
+                    port.name
+                )));
+            }
+            ports.push(PortModel {
+                direction: port.direction.into(),
+                name: port.name,
+                type_name: (!port.type_name.is_empty()).then_some(port.type_name),
+                default_value: port.default_value,
+                description: (!port.description.is_empty()).then_some(port.description),
+            });
+        }
+        out.push(NodeModel {
+            kind: model.kind.into(),
+            id: model.id,
+            description: (!model.description.is_empty()).then_some(model.description),
+            ports,
+        });
+    }
+    Ok(out)
+}
+
+fn models_to_config(models: &[NodeModel], path: &str) -> Result<Vec<ModelConfig>, LoaderError> {
+    let mut seen_models = HashSet::new();
+    let mut out = Vec::with_capacity(models.len());
+    for (index, model) in models.iter().enumerate() {
+        let model_path = format!("{path}.models[{index}]");
+        if model.id.is_empty() {
+            return Err(LoaderError::new(format!(
+                "{model_path}: model id must not be empty"
+            )));
+        }
+        if !seen_models.insert(model.id.clone()) {
+            return Err(LoaderError::new(format!(
+                "{model_path}: duplicate model ID '{}'",
+                model.id
+            )));
+        }
+        let mut seen_ports = HashSet::new();
+        let mut ports = Vec::with_capacity(model.ports.len());
+        for (port_index, port) in model.ports.iter().enumerate() {
+            let port_path = format!("{model_path}.ports[{port_index}]");
+            if port.name.is_empty() {
+                return Err(LoaderError::new(format!(
+                    "{port_path}: port name must not be empty"
+                )));
+            }
+            if !seen_ports.insert(port.name.clone()) {
+                return Err(LoaderError::new(format!(
+                    "{port_path}: duplicate port name '{}'",
+                    port.name
+                )));
+            }
+            ports.push(ModelPortConfig {
+                direction: port.direction.into(),
+                name: port.name.clone(),
+                type_name: port.type_name.clone().unwrap_or_default(),
+                default_value: port.default_value.clone(),
+                description: port.description.clone().unwrap_or_default(),
+            });
+        }
+        out.push(ModelConfig {
+            kind: model.kind.into(),
+            id: model.id.clone(),
+            description: model.description.clone().unwrap_or_default(),
+            ports,
+        });
+    }
+    Ok(out)
+}
+
 fn single_tree(config: TreeConfig, path: &str) -> Result<TreeDefinition, LoaderError> {
-    if !config.subtrees.is_empty() {
+    let TreeConfig {
+        id,
+        root,
+        subtrees,
+        models,
+    } = config;
+    if !subtrees.is_empty() {
         return Err(LoaderError::new(format!(
             "{path}: nested subtrees are not supported; list all subtrees at the top level"
         )));
     }
-    if config.id.is_empty() {
+    if id.is_empty() {
         return Err(LoaderError::new(format!(
             "{path}: tree id must not be empty"
         )));
     }
-    let root = node_to_def(config.root, &format!("{path}.root"))?;
-    Ok(TreeDefinition::new(config.id, root))
+    let root = node_to_def(root, &format!("{path}.root"))?;
+    let models = models_to_core(models, path)?;
+    Ok(TreeDefinition::new(id, root).with_models(models))
 }
 
 fn config_to_document(config: TreeConfig) -> Result<TreeDocument, LoaderError> {
-    let main_id = config.id;
+    let TreeConfig {
+        id: main_id,
+        root,
+        subtrees: subtree_configs,
+        models,
+    } = config;
     if main_id.is_empty() {
         return Err(LoaderError::new("root: tree id must not be empty"));
     }
-    let root = node_to_def(config.root, "root")?;
-    let main = TreeDefinition::new(main_id.clone(), root);
+    let root = node_to_def(root, "root")?;
+    let models = models_to_core(models, "root")?;
+    let main = TreeDefinition::new(main_id.clone(), root).with_models(models);
     let mut ids = HashSet::from([main_id]);
-    let mut subtrees = Vec::with_capacity(config.subtrees.len());
-    for (index, subtree_config) in config.subtrees.into_iter().enumerate() {
+    let mut subtrees = Vec::with_capacity(subtree_configs.len());
+    for (index, subtree_config) in subtree_configs.into_iter().enumerate() {
         if !ids.insert(subtree_config.id.clone()) {
             return Err(LoaderError::new(format!(
                 "duplicate tree ID '{}' in config document",
@@ -314,6 +516,7 @@ fn def_to_tree_config(
         id: def.id.clone(),
         root: def_to_node(&def.root, "root")?,
         subtrees,
+        models: models_to_config(&def.models, "root")?,
     })
 }
 
