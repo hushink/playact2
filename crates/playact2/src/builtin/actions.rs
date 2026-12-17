@@ -1,8 +1,13 @@
-//! 叶子动作节点：AlwaysSuccess、AlwaysFailure、Sleep。
+//! 叶子动作节点：AlwaysSuccess、AlwaysFailure、Sleep、SetBlackboard、UnsetBlackboard、WasEntryUpdated。
 
 use std::time::{Duration, Instant};
 
-use crate::api::{Node, NodeContext, NodeError, NodeKind, Status};
+use crate::api::{
+    BlackboardChange, Error, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo,
+    ObserverEvent, PortError, PortValue, PortValueDef, Status, ValueView, port_value,
+    resolve_port_pointer, validate_ports,
+};
+use crate::builtin::{configure_string_input, required_key_port};
 
 #[derive(Debug, Default)]
 pub struct AlwaysSuccess;
@@ -89,6 +94,286 @@ impl Node for Sleep {
 
     fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
         self.started_at = None;
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+
+#[derive(Debug)]
+enum ValueSource {
+    Pointer(String),
+    Literal(String),
+}
+
+/// 把 `value` 写入（或复制到）`output_key` 指定的黑板条目。
+///
+/// `value` 为 `{source_key}` 时连同类型复制源条目；为字面量时写入目标条目：
+/// 目标不存在则创建 `String`，目标已存在则按目标当前类型解析（支持 `PortValue` 内建类型）。
+#[derive(Debug)]
+pub struct SetBlackboard {
+    output_key: Input<String>,
+    source: ValueSource,
+}
+
+impl SetBlackboard {
+    /// 以目标条目名和值（`{source_key}` 或字面量）创建节点。
+    pub fn new(output_key: impl Into<String>, value: impl Into<String>) -> Self {
+        let raw = value.into();
+        let source = match resolve_port_pointer(&raw, "value") {
+            Some(key_name) => ValueSource::Pointer(key_name.to_string()),
+            None => ValueSource::Literal(raw),
+        };
+        let output_key = Input::new(Key::new("output_key")).with_default(output_key.into());
+        Self { output_key, source }
+    }
+
+    pub(crate) fn from_ports(
+        ports: &[PortValueDef],
+        manifest: NodeManifestInfo,
+    ) -> Result<Self, Error> {
+        validate_ports(manifest, ports)?;
+        let raw_value = port_value(ports, "value").ok_or_else(|| {
+            Error::from(PortError::MissingRequired {
+                port: "value".to_string(),
+            })
+        })?;
+        let source = match resolve_port_pointer(raw_value, "value") {
+            Some(key_name) => ValueSource::Pointer(key_name.to_string()),
+            None => ValueSource::Literal(raw_value.to_string()),
+        };
+        let mut output_key = Input::new(Key::new("output_key"));
+        configure_string_input(&mut output_key, manifest, ports, "output_key")?;
+        Ok(Self { output_key, source })
+    }
+}
+
+fn notify_written(ctx: &mut dyn NodeContext, target: &str) {
+    if let Some(view) = ctx.blackboard().get_view(target).cloned() {
+        ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::written(
+            target, view,
+        )));
+    }
+}
+
+fn copy_pointer(ctx: &mut dyn NodeContext, source: &str, target: &str) -> Result<(), NodeError> {
+    let copied = {
+        let blackboard = ctx.blackboard_mut();
+        blackboard
+            .copy_entry(source, target)
+            .map_err(|error| NodeError::from(Error::from(error)))?
+    };
+    if !copied {
+        return Err(NodeError::new(format!(
+            "Can't find the port referred by [value]: '{source}'"
+        )));
+    }
+    notify_written(ctx, target);
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum LiteralTarget {
+    Bool,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    F32,
+    F64,
+    String,
+    Custom(&'static str),
+}
+
+fn literal_target(view: &ValueView) -> LiteralTarget {
+    if view.is::<bool>() {
+        LiteralTarget::Bool
+    } else if view.is::<i8>() {
+        LiteralTarget::I8
+    } else if view.is::<i16>() {
+        LiteralTarget::I16
+    } else if view.is::<i32>() {
+        LiteralTarget::I32
+    } else if view.is::<i64>() {
+        LiteralTarget::I64
+    } else if view.is::<u8>() {
+        LiteralTarget::U8
+    } else if view.is::<u16>() {
+        LiteralTarget::U16
+    } else if view.is::<u32>() {
+        LiteralTarget::U32
+    } else if view.is::<u64>() {
+        LiteralTarget::U64
+    } else if view.is::<f32>() {
+        LiteralTarget::F32
+    } else if view.is::<f64>() {
+        LiteralTarget::F64
+    } else if view.is::<String>() {
+        LiteralTarget::String
+    } else {
+        LiteralTarget::Custom(view.type_name())
+    }
+}
+
+fn set_typed_literal<T>(
+    ctx: &mut dyn NodeContext,
+    target: &str,
+    text: &str,
+) -> Result<(), NodeError>
+where
+    T: PortValue + Clone + Send + Sync + 'static,
+{
+    let parsed = T::from_port_str(text).map_err(|message| {
+        NodeError::new(format!(
+            "Can't convert string [{text}] to type [{}]: {message}",
+            std::any::type_name::<T>()
+        ))
+    })?;
+    ctx.blackboard_mut()
+        .set(&Key::<T>::new(target.to_string()), parsed)
+        .map_err(|error| NodeError::from(Error::from(error)))?;
+    Ok(())
+}
+
+fn set_literal(ctx: &mut dyn NodeContext, target: &str, text: &str) -> Result<(), NodeError> {
+    let existing = ctx.blackboard().get_view(target).map(literal_target);
+    match existing {
+        None | Some(LiteralTarget::String) => {
+            ctx.blackboard_mut()
+                .set(&Key::<String>::new(target.to_string()), text.to_string())
+                .map_err(|error| NodeError::from(Error::from(error)))?;
+        }
+        Some(LiteralTarget::Bool) => set_typed_literal::<bool>(ctx, target, text)?,
+        Some(LiteralTarget::I8) => set_typed_literal::<i8>(ctx, target, text)?,
+        Some(LiteralTarget::I16) => set_typed_literal::<i16>(ctx, target, text)?,
+        Some(LiteralTarget::I32) => set_typed_literal::<i32>(ctx, target, text)?,
+        Some(LiteralTarget::I64) => set_typed_literal::<i64>(ctx, target, text)?,
+        Some(LiteralTarget::U8) => set_typed_literal::<u8>(ctx, target, text)?,
+        Some(LiteralTarget::U16) => set_typed_literal::<u16>(ctx, target, text)?,
+        Some(LiteralTarget::U32) => set_typed_literal::<u32>(ctx, target, text)?,
+        Some(LiteralTarget::U64) => set_typed_literal::<u64>(ctx, target, text)?,
+        Some(LiteralTarget::F32) => set_typed_literal::<f32>(ctx, target, text)?,
+        Some(LiteralTarget::F64) => set_typed_literal::<f64>(ctx, target, text)?,
+        Some(LiteralTarget::Custom(type_name)) => {
+            return Err(NodeError::new(format!(
+                "Can't convert string [{text}] to type [{type_name}] for blackboard key '{target}'"
+            )));
+        }
+    }
+    notify_written(ctx, target);
+    Ok(())
+}
+
+impl Node for SetBlackboard {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let target = self.output_key.get(ctx)?;
+        match &self.source {
+            ValueSource::Pointer(source) => copy_pointer(ctx, source, &target)?,
+            ValueSource::Literal(text) => set_literal(ctx, &target, text)?,
+        }
+        Ok(Status::Success)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+
+/// 移除指定黑板条目；条目不存在也返回 `Success`。
+#[derive(Debug)]
+pub struct UnsetBlackboard {
+    key: Input<String>,
+}
+
+impl UnsetBlackboard {
+    /// 以条目名创建节点。
+    pub fn new(key: impl Into<String>) -> Self {
+        let mut input = Input::new(Key::new("key"));
+        input.set_default(key.into());
+        Self { key: input }
+    }
+
+    pub(crate) fn from_ports(
+        ports: &[PortValueDef],
+        manifest: NodeManifestInfo,
+    ) -> Result<Self, Error> {
+        validate_ports(manifest, ports)?;
+        let mut key = Input::new(Key::new("key"));
+        configure_string_input(&mut key, manifest, ports, "key")?;
+        Ok(Self { key })
+    }
+}
+
+impl Node for UnsetBlackboard {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let key = self.key.get(ctx)?;
+        let removed = ctx.blackboard_mut().unset(&key);
+        if removed {
+            ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
+                key,
+            )));
+        }
+        Ok(Status::Success)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+
+/// 当指定条目自上次本节点 tick 以来被写入过时返回 `Success`，否则（或条目不存在）返回 `Failure`。
+#[derive(Debug)]
+pub struct WasEntryUpdated {
+    entry_key: String,
+    sequence_id: u64,
+}
+
+impl WasEntryUpdated {
+    pub fn new(entry: impl Into<String>) -> Self {
+        Self {
+            entry_key: entry.into(),
+            sequence_id: 0,
+        }
+    }
+
+    pub(crate) fn from_ports(
+        ports: &[PortValueDef],
+        manifest: NodeManifestInfo,
+    ) -> Result<Self, Error> {
+        validate_ports(manifest, ports)?;
+        Ok(Self::new(required_key_port(ports, "entry")?))
+    }
+}
+
+impl Node for WasEntryUpdated {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let Some(current_id) = ctx.blackboard().sequence_id(&self.entry_key) else {
+            return Ok(Status::Failure);
+        };
+        let previous_id = self.sequence_id;
+        self.sequence_id = current_id;
+        Ok(if previous_id != current_id {
+            Status::Success
+        } else {
+            Status::Failure
+        })
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
         Ok(())
     }
 

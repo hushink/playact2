@@ -6,10 +6,18 @@ use crate::api::error::BlackboardError;
 use crate::api::key::Key;
 use crate::api::value::ValueView;
 
+/// 黑板块目：不可变值视图 + 写入序号。
+#[derive(Debug, Clone)]
+struct Entry {
+    view: ValueView,
+    sequence_id: u64,
+}
+
 /// 类型擦除的键值存储。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Blackboard {
-    entries: HashMap<String, ValueView>,
+    entries: HashMap<String, Entry>,
+    next_sequence: u64,
 }
 
 impl Blackboard {
@@ -24,13 +32,14 @@ impl Blackboard {
     {
         match self.entries.get(key.name()) {
             None => Ok(None),
-            Some(view) => view
+            Some(entry) => entry
+                .view
                 .downcast_ref::<T>()
                 .map(|value| Some(value.clone()))
                 .ok_or_else(|| BlackboardError::TypeMismatch {
                     key: key.name().to_string(),
                     expected: std::any::type_name::<T>(),
-                    actual: view.type_name(),
+                    actual: entry.view.type_name(),
                 }),
         }
     }
@@ -41,16 +50,22 @@ impl Blackboard {
         T: Clone + Send + Sync + 'static,
     {
         if let Some(existing) = self.entries.get(key.name())
-            && !existing.is::<T>()
+            && !existing.view.is::<T>()
         {
             return Err(BlackboardError::TypeMismatch {
                 key: key.name().to_string(),
                 expected: std::any::type_name::<T>(),
-                actual: existing.type_name(),
+                actual: existing.view.type_name(),
             });
         }
-        self.entries
-            .insert(key.name().to_string(), ValueView::new(value));
+        let sequence_id = self.next_sequence_id();
+        self.entries.insert(
+            key.name().to_string(),
+            Entry {
+                view: ValueView::new(value),
+                sequence_id,
+            },
+        );
         Ok(())
     }
 
@@ -60,18 +75,18 @@ impl Blackboard {
         T: Clone + Send + Sync + 'static,
     {
         if let Some(existing) = self.entries.get(key.name())
-            && !existing.is::<T>()
+            && !existing.view.is::<T>()
         {
             return Err(BlackboardError::TypeMismatch {
                 key: key.name().to_string(),
                 expected: std::any::type_name::<T>(),
-                actual: existing.type_name(),
+                actual: existing.view.type_name(),
             });
         }
         Ok(self
             .entries
             .remove(key.name())
-            .and_then(|view| view.downcast_ref::<T>().cloned()))
+            .and_then(|entry| entry.view.downcast_ref::<T>().cloned()))
     }
 
     /// 是否存在该名称的条目。
@@ -81,7 +96,47 @@ impl Blackboard {
 
     /// 只读值视图。
     pub fn get_view(&self, key: &str) -> Option<&ValueView> {
-        self.entries.get(key)
+        self.entries.get(key).map(|entry| &entry.view)
+    }
+
+    /// 条目最近一次写入的序号；条目不存在返回 `None`。
+    ///
+    /// 每次 `set` / `copy_entry` 成功写入都会分配新的全局递增序号。
+    pub fn sequence_id(&self, key: &str) -> Option<u64> {
+        self.entries.get(key).map(|entry| entry.sequence_id)
+    }
+
+    /// 移除任意类型的条目；返回条目此前是否存在。
+    pub fn unset(&mut self, key: &str) -> bool {
+        self.entries.remove(key).is_some()
+    }
+
+    /// 将 `source` 的值连同类型复制到 `target`。
+    ///
+    /// `source` 不存在返回 `Ok(false)`；`target` 已存在但类型不同返回
+    /// `TypeMismatch` 且不修改 `target`。
+    pub fn copy_entry(&mut self, source: &str, target: &str) -> Result<bool, BlackboardError> {
+        let Some(source_view) = self.entries.get(source).map(|entry| entry.view.clone()) else {
+            return Ok(false);
+        };
+        if let Some(existing) = self.entries.get(target)
+            && existing.view.type_name() != source_view.type_name()
+        {
+            return Err(BlackboardError::TypeMismatch {
+                key: target.to_string(),
+                expected: existing.view.type_name(),
+                actual: source_view.type_name(),
+            });
+        }
+        let sequence_id = self.next_sequence_id();
+        self.entries.insert(
+            target.to_string(),
+            Entry {
+                view: source_view,
+                sequence_id,
+            },
+        );
+        Ok(true)
     }
 
     /// 条目数量。
@@ -99,10 +154,15 @@ impl Blackboard {
         let mut entries: Vec<(String, ValueView)> = self
             .entries
             .iter()
-            .map(|(key, view)| (key.clone(), view.clone()))
+            .map(|(key, entry)| (key.clone(), entry.view.clone()))
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         BlackboardSnapshot { entries }
+    }
+
+    fn next_sequence_id(&mut self) -> u64 {
+        self.next_sequence += 1;
+        self.next_sequence
     }
 }
 

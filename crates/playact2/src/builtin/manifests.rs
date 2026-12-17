@@ -8,8 +8,9 @@ use crate::api::{
 use crate::builtin::{
     AlwaysFailure, AlwaysSuccess, Delay, Fallback, ForceFailure, ForceSuccess, IfThenElse,
     Inverter, KeepRunningUntilFailure, Parallel, ParallelAll, ReactiveFallback, ReactiveSequence,
-    Repeat, RetryUntilSuccessful, RunOnce, Sequence, SequenceWithMemory, Sleep, SubTree, Switch2,
-    Switch3, Switch4, Switch5, Switch6, Timeout, TryCatch, WhileDoElse,
+    Repeat, RetryUntilSuccessful, RunOnce, Sequence, SequenceWithMemory, SetBlackboard,
+    SkipUnlessUpdated, Sleep, SubTree, Switch2, Switch3, Switch4, Switch5, Switch6, Timeout,
+    TryCatch, UnsetBlackboard, WaitValueUpdate, WasEntryUpdated, WhileDoElse,
 };
 
 fn portless_from_ports<T>(_: &[PortValueDef]) -> Result<T, Error>
@@ -243,6 +244,11 @@ impl Factory {
         self.register_ports::<Switch4>()?;
         self.register_ports::<Switch5>()?;
         self.register_ports::<Switch6>()?;
+        self.register_ports::<SetBlackboard>()?;
+        self.register_ports::<UnsetBlackboard>()?;
+        self.register_ports::<WasEntryUpdated>()?;
+        self.register_ports::<SkipUnlessUpdated>()?;
+        self.register_ports::<WaitValueUpdate>()?;
         Ok(())
     }
 }
@@ -412,3 +418,95 @@ switch_manifest!(
     Switch6,
     ["case_1", "case_2", "case_3", "case_4", "case_5", "case_6"]
 );
+
+impl NodeManifest for SetBlackboard {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "SetBlackboard",
+        NodeKind::Action,
+        &[
+            PortManifest::convertible::<String>("value", PortDirection::Input)
+                .description("Value to be written into the output_key; may be a {key} pointer"),
+            PortManifest::convertible::<String>("output_key", PortDirection::InOut)
+                .description("Name of the blackboard entry where the value should be written"),
+        ],
+    )
+    .description("Writes a value (or copies another entry) into a blackboard entry");
+}
+
+impl FromPortValues for SetBlackboard {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        Self::from_ports(ports, Self::MANIFEST)
+    }
+}
+
+impl NodeManifest for UnsetBlackboard {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "UnsetBlackboard",
+        NodeKind::Action,
+        &[
+            PortManifest::convertible::<String>("key", PortDirection::Input)
+                .description("Key of the entry to remove"),
+        ],
+    )
+    .description("Removes a blackboard entry");
+}
+
+impl FromPortValues for UnsetBlackboard {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        Self::from_ports(ports, Self::MANIFEST)
+    }
+}
+
+impl NodeManifest for WasEntryUpdated {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "WasEntryUpdated",
+        NodeKind::Action,
+        &[
+            PortManifest::convertible::<String>("entry", PortDirection::Input)
+                .description("Blackboard entry to check for updates"),
+        ],
+    )
+    .description("Succeeds when the blackboard entry was updated since the last tick");
+}
+
+impl FromPortValues for WasEntryUpdated {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        Self::from_ports(ports, Self::MANIFEST)
+    }
+}
+
+impl NodeManifest for SkipUnlessUpdated {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "SkipUnlessUpdated",
+        NodeKind::Decorator,
+        &[
+            PortManifest::convertible::<String>("entry", PortDirection::Input)
+                .description("Blackboard entry to check for updates"),
+        ],
+    )
+    .description("Skips the child unless the blackboard entry was updated");
+}
+
+impl FromPortValues for SkipUnlessUpdated {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        Self::from_ports(ports, Self::MANIFEST)
+    }
+}
+
+impl NodeManifest for WaitValueUpdate {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "WaitValueUpdate",
+        NodeKind::Decorator,
+        &[
+            PortManifest::convertible::<String>("entry", PortDirection::Input)
+                .description("Blackboard entry to check for updates"),
+        ],
+    )
+    .description("Returns Running until the blackboard entry is updated, then ticks the child");
+}
+
+impl FromPortValues for WaitValueUpdate {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        Self::from_ports(ports, Self::MANIFEST)
+    }
+}

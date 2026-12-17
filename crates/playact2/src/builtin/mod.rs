@@ -5,18 +5,58 @@ mod controls;
 mod decorators;
 mod manifests;
 
-pub use actions::{AlwaysFailure, AlwaysSuccess, Sleep};
+pub use actions::{
+    AlwaysFailure, AlwaysSuccess, SetBlackboard, Sleep, UnsetBlackboard, WasEntryUpdated,
+};
 pub use controls::{
     Fallback, IfThenElse, Parallel, ParallelAll, ReactiveFallback, ReactiveSequence, Sequence,
     SequenceWithMemory, Switch2, Switch3, Switch4, Switch5, Switch6, TryCatch, WhileDoElse,
 };
 pub use decorators::{
     Delay, ForceFailure, ForceSuccess, Inverter, KeepRunningUntilFailure, Repeat,
-    RetryUntilSuccessful, RunOnce, SubTree, Timeout,
+    RetryUntilSuccessful, RunOnce, SkipUnlessUpdated, SubTree, Timeout, WaitValueUpdate,
 };
 
-use crate::api::{BuildError, NodeContext, NodeError};
+use crate::api::{
+    BuildError, Error, Input, Key, NodeContext, NodeError, NodeManifestInfo, PortError,
+    PortValueDef, parse_port_literal, port_value, resolve_port_pointer,
+};
 use crate::runtime::{NodeBuilder, node};
+
+/// 按端口配置把字符串输入绑定到 `{key}` 指针目标或字面量默认值。
+pub(crate) fn configure_string_input(
+    input: &mut Input<String>,
+    manifest: NodeManifestInfo,
+    ports: &[PortValueDef],
+    port_name: &str,
+) -> Result<(), Error> {
+    let Some(raw) = port_value(ports, port_name) else {
+        return Ok(());
+    };
+    if let Some(key_name) = resolve_port_pointer(raw, port_name) {
+        input.set_key(Key::new(key_name.to_string()));
+    } else {
+        let port = manifest.port(port_name).ok_or_else(|| {
+            Error::from(PortError::UnknownPort {
+                port: port_name.to_string(),
+            })
+        })?;
+        input.set_default(parse_port_literal::<String>(port, raw)?);
+    }
+    Ok(())
+}
+
+/// 解析原始端口值为黑板条目名称：`{key}` / `=` 去掉指针包装，其余按字面量名称处理。
+pub(crate) fn required_key_port(ports: &[PortValueDef], port_name: &str) -> Result<String, Error> {
+    let raw = port_value(ports, port_name).ok_or_else(|| {
+        Error::from(PortError::MissingRequired {
+            port: port_name.to_string(),
+        })
+    })?;
+    Ok(resolve_port_pointer(raw, port_name)
+        .unwrap_or(raw)
+        .to_string())
+}
 
 /// 复位全部子节点（非运行中复位为 Idle；运行中则 halt 后复位）。
 pub(crate) fn reset_children(ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
@@ -133,4 +173,24 @@ pub fn parallel_all(max_failures: i32) -> NodeBuilder {
 
 pub fn sequence_with_memory() -> NodeBuilder {
     node(SequenceWithMemory::new()).named("SequenceWithMemory")
+}
+
+pub fn set_blackboard(output_key: impl Into<String>, value: impl Into<String>) -> NodeBuilder {
+    node(SetBlackboard::new(output_key, value)).named("SetBlackboard")
+}
+
+pub fn unset_blackboard(key: impl Into<String>) -> NodeBuilder {
+    node(UnsetBlackboard::new(key)).named("UnsetBlackboard")
+}
+
+pub fn was_entry_updated(entry: impl Into<String>) -> NodeBuilder {
+    node(WasEntryUpdated::new(entry)).named("WasEntryUpdated")
+}
+
+pub fn skip_unless_updated(entry: impl Into<String>) -> NodeBuilder {
+    node(SkipUnlessUpdated::new(entry)).named("SkipUnlessUpdated")
+}
+
+pub fn wait_value_update(entry: impl Into<String>) -> NodeBuilder {
+    node(WaitValueUpdate::new(entry)).named("WaitValueUpdate")
 }

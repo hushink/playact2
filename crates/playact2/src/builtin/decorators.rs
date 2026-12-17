@@ -3,7 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use crate::api::{Node, NodeContext, NodeError, NodeKind, Status, TickOutcome};
+use crate::api::{
+    Error, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo, PortValueDef, Status,
+    TickOutcome, validate_ports,
+};
+use crate::builtin::required_key_port;
 
 #[derive(Debug, Default)]
 pub struct Inverter;
@@ -458,3 +462,90 @@ impl Node for Delay {
         NodeKind::Decorator
     }
 }
+
+#[derive(Debug)]
+struct EntryUpdatedDecorator {
+    entry_key: String,
+    sequence_id: u64,
+    still_executing_child: bool,
+    if_not_updated: Status,
+}
+
+impl EntryUpdatedDecorator {
+    fn new(entry_key: String, if_not_updated: Status) -> Self {
+        Self {
+            entry_key,
+            sequence_id: 0,
+            still_executing_child: false,
+            if_not_updated,
+        }
+    }
+
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        if self.still_executing_child {
+            let outcome = ctx.tick_child(0)?;
+            self.still_executing_child = outcome == TickOutcome::Running;
+            return Ok(Status::from(outcome));
+        }
+
+        let Some(current_id) = ctx.blackboard().sequence_id(&self.entry_key) else {
+            return Ok(self.if_not_updated);
+        };
+        let previous_id = self.sequence_id;
+        self.sequence_id = current_id;
+        if previous_id == current_id {
+            return Ok(self.if_not_updated);
+        }
+
+        let outcome = ctx.tick_child(0)?;
+        self.still_executing_child = outcome == TickOutcome::Running;
+        Ok(Status::from(outcome))
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.still_executing_child = false;
+        ctx.halt_child(0)
+    }
+}
+
+macro_rules! entry_updated_decorator {
+    ($name:ident, $status:expr) => {
+        #[derive(Debug)]
+        pub struct $name {
+            inner: EntryUpdatedDecorator,
+        }
+
+        impl $name {
+            pub fn new(entry: impl Into<String>) -> Self {
+                Self {
+                    inner: EntryUpdatedDecorator::new(entry.into(), $status),
+                }
+            }
+
+            pub(crate) fn from_ports(
+                ports: &[PortValueDef],
+                manifest: NodeManifestInfo,
+            ) -> Result<Self, Error> {
+                validate_ports(manifest, ports)?;
+                Ok(Self::new(required_key_port(ports, "entry")?))
+            }
+        }
+
+        impl Node for $name {
+            fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+                self.inner.tick(ctx)
+            }
+
+            fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+                self.inner.halt(ctx)
+            }
+
+            fn kind(&self) -> NodeKind {
+                NodeKind::Decorator
+            }
+        }
+    };
+}
+
+entry_updated_decorator!(SkipUnlessUpdated, Status::Skipped);
+entry_updated_decorator!(WaitValueUpdate, Status::Running);

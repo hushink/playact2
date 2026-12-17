@@ -6,10 +6,9 @@ use std::collections::HashSet;
 
 use crate::api::{
     BuildError, Error, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo,
-    PortValueDef, Status, TickOutcome, parse_port_literal, port_value, resolve_port_pointer,
-    validate_ports,
+    PortValueDef, Status, TickOutcome, validate_ports,
 };
-use crate::builtin::{children_constraint, reset_children};
+use crate::builtin::{children_constraint, configure_string_input, reset_children};
 
 #[derive(Debug, Default)]
 pub struct Sequence {
@@ -744,26 +743,6 @@ impl<const N: usize> Default for SwitchBase<N> {
             running_child: None,
         }
     }
-}
-
-fn configure_string_input(
-    input: &mut Input<String>,
-    manifest: NodeManifestInfo,
-    ports: &[PortValueDef],
-    port_name: &str,
-) -> Result<(), Error> {
-    let Some(raw) = port_value(ports, port_name) else {
-        return Ok(());
-    };
-    if let Some(key_name) = resolve_port_pointer(raw, port_name) {
-        input.set_key(Key::new(key_name.to_string()));
-    } else {
-        let port = manifest
-            .port(port_name)
-            .expect("manifest must declare switch port");
-        input.set_default(parse_port_literal::<String>(port, raw)?);
-    }
-    Ok(())
 }
 
 /// 上游字符串相等规则：先精确比较，再按整数比较，最后按实数近似比较（f32 epsilon）。
