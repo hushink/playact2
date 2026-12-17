@@ -9,6 +9,8 @@ pub struct TreeDefinition {
     pub root: NodeDef,
     /// 可选的 `TreeNodesModel` 元数据（Groot2 等工具使用的节点/端口声明）。
     pub models: Vec<NodeModel>,
+    /// `<TreeNodesModel>` 中 `<MetadataFields>` 的原始属性字段（按模型 ID 归属，保序）。
+    pub model_metadata: Vec<ModelMetadata>,
 }
 
 impl TreeDefinition {
@@ -17,6 +19,7 @@ impl TreeDefinition {
             id: id.into(),
             root,
             models: Vec::new(),
+            model_metadata: Vec::new(),
         }
     }
 
@@ -29,6 +32,30 @@ impl TreeDefinition {
         self.models.push(model);
         self
     }
+
+    pub fn with_model_metadata(mut self, metadata: Vec<ModelMetadata>) -> Self {
+        self.model_metadata = metadata;
+        self
+    }
+
+    pub fn with_metadata(
+        mut self,
+        model_id: impl Into<String>,
+        fields: Vec<(String, String)>,
+    ) -> Self {
+        self.model_metadata.push(ModelMetadata {
+            model_id: model_id.into(),
+            fields,
+        });
+        self
+    }
+}
+
+/// 节点模型的 `<MetadataFields>` 元数据：每个 `<Metadata>` 元素的属性扁平保序保存。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelMetadata {
+    pub model_id: String,
+    pub fields: Vec<(String, String)>,
 }
 
 /// `TreeNodesModel` 节点类别（对应 XML 元素标签）。

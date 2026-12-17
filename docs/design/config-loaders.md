@@ -124,6 +124,7 @@ type = "AlwaysSuccess"
 - `ports[].direction`：`input` / `output` / `inout`；
 - `models[].description`、`ports[].type`、`ports[].description` 省略或空串等价于 `None`；`ports[].default` 区分省略与空串（`default: ""` 保留为 `Some("")`）；
 - 模型 `id` 与端口 `name` 必须非空且在同一树内不重复；非法模型在加载与写出时返回 `LoaderError`；
+- 配置格式不承载 `TreeDefinition.model_metadata`（XML `<MetadataFields>` 元数据）。
 - 四格式写出往返保持模型顺序与字段；`TreeDocument` 主树与各子树各自的 `models` 分别往返。
 
 ## API

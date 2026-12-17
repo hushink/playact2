@@ -25,9 +25,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use playact2::{
-    LoaderError, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel, PortModelDirection,
-    PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition, TreeLoader,
-    is_condition_attribute,
+    LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
+    PortModelDirection, PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition,
+    TreeLoader, is_condition_attribute,
 };
 
 /// BehaviorTree.CPP v4 兼容 XML 加载器。
@@ -119,6 +119,7 @@ impl TreeLoader for XmlLoader {
 struct ParseContext {
     trees: HashMap<String, NodeDef>,
     models: Vec<NodeModel>,
+    model_metadata: Vec<ModelMetadata>,
     visited: HashSet<PathBuf>,
     base_dir: Option<PathBuf>,
     script_conditions: bool,
@@ -130,6 +131,7 @@ impl ParseContext {
         Self {
             trees: HashMap::new(),
             models: Vec::new(),
+            model_metadata: Vec::new(),
             visited: HashSet::new(),
             base_dir,
             script_conditions,
@@ -218,10 +220,27 @@ impl ParseContext {
                 .map(ToString::to_string);
             let mut child_description: Option<String> = None;
             let mut ports: Vec<PortModel> = Vec::new();
+            let mut metadata_fields: Vec<(String, String)> = Vec::new();
             for child in model_element.children().filter(|node| node.is_element()) {
                 let child_tag = child.tag_name().name();
                 if child_tag == "MetadataFields" {
-                    // 上游写入的附加元数据，本实现不保留。
+                    for metadata_element in child.children().filter(|node| node.is_element()) {
+                        let metadata_tag = metadata_element.tag_name().name();
+                        if metadata_tag != "Metadata" {
+                            return Err(LoaderError::new(format!(
+                                "unknown element <{metadata_tag}> inside <MetadataFields> in node model '{id}'"
+                            )));
+                        }
+                        if metadata_element.children().any(|node| node.is_element()) {
+                            return Err(LoaderError::new(format!(
+                                "<Metadata> in node model '{id}' must not have child elements"
+                            )));
+                        }
+                        for attr in metadata_element.attributes() {
+                            metadata_fields
+                                .push((attr.name().to_string(), attr.value().to_string()));
+                        }
+                    }
                     continue;
                 }
                 if child_tag == "description" {
@@ -300,6 +319,12 @@ impl ParseContext {
                 description,
                 ports,
             });
+            if !metadata_fields.is_empty() {
+                self.model_metadata.push(ModelMetadata {
+                    model_id: id.to_string(),
+                    fields: metadata_fields,
+                });
+            }
         }
         Ok(())
     }
@@ -393,7 +418,9 @@ impl ParseContext {
         let mut stack = vec![main_id.clone()];
         let remap = HashMap::new();
         let expanded = self.expand_node(raw_root, &remap, &mut stack)?;
-        Ok(TreeDefinition::new(main_id, expanded).with_models(self.models))
+        Ok(TreeDefinition::new(main_id, expanded)
+            .with_models(self.models)
+            .with_model_metadata(self.model_metadata))
     }
 
     fn expand_node(

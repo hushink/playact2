@@ -46,7 +46,9 @@ let tree = factory.instantiate_tree(&def)?;
   - 模型 `description` 支持属性或 `<description>` 子元素（两者同时出现报错）；端口描述支持
     `description` 属性或元素文本（两者同时出现报错）；
   - 端口 `type` / `default` 原样保存；
-  - `<MetadataFields>` 被忽略（不保留）；未知模型元素/端口元素报错；
+  - `<MetadataFields>` 中的 `<Metadata attr="value" .../>` 属性按出现顺序扁平保存为
+    `TreeDefinition.model_metadata: Vec<ModelMetadata { model_id, fields: Vec<(String, String)> }>`（每个模型最多一条记录，空字段不记录）；未知 `<MetadataFields>` 子元素或 `<Metadata>` 带子元素报错；
+  - 写出时按模型 ID 查找 `model_metadata`，在模型末尾输出 `<MetadataFields>`（每个字段一个 `<Metadata key="value" />`，字段名为合法 XML 名称，值转义）；
   - 同一文档内只允许一个 `<TreeNodesModel>`，多个 `<include>` 文件中的模型合并；
   - 模型默认端口重映射：展开非 `_autoremap` 的 `<SubTree>` 时，模型端口中未显式重映射且有 `default` 的端口按默认值参与重映射；显式属性优先；`default=""` 视为已声明默认值（替换为空字符串）；`inout_port` 同输入端处理；默认值中的 `{name}` 会与上层重映射复合；
   - `_autoremap="true"`（或非 `false`/`0`）保持恒等映射并跳过模型默认端口；`_autoremap="false"`/`0` 照常应用默认值；
@@ -90,8 +92,8 @@ let tree = factory.instantiate_tree(&def)?;
   调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
   已知元数据属性 `_description` / `_fullpath` / `_uid` 始终被接受但忽略（不保留）。
 - `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
-- `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用；不保留 `<MetadataFields>`。
-- 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models`（字段名与枚举大小写见 `config-loaders.md`）。
+- `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用。
+- 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models`（字段名与枚举大小写见 `config-loaders.md`），但不承载 `TreeDefinition.model_metadata`（`<MetadataFields>`）。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
 
 ## 5. 与上游差异说明
@@ -144,3 +146,8 @@ let tree = factory.instantiate_tree(&def)?;
 `crates/playact2-xml/tests/xml_reserved_attrs.rs`（2 个测试）：
 - `_description`/`_fullpath`/`_uid` 在节点与子树/BehaviorTree 上被接受且不进入端口（含实例化运行）；
 - 条件属性默认仍报错、启用后仅保留条件属性并忽略 `_description`。
+
+`crates/playact2-xml/tests/xml_model_metadata.rs`（3 个测试）：
+- `MetadataFields` 解析为按模型归属的扁平字段并保留 `models` 原值；
+- `MetadataFields` 写出往返、值转义与非法字段名报错；
+- 未知 `MetadataFields` 子元素与带子元素的 `Metadata` 报错。

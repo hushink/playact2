@@ -13,8 +13,9 @@ pub use executor::{
 pub use guard::{ConditionCompiler, Guard, GuardOutcome, GuardScope, Hook};
 pub use key::Key;
 pub use loader::{
-    NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel, PortModelDirection, PortValueDef,
-    PostconditionKind, PreconditionKind, TreeDefinition, TreeLoader, is_condition_attribute,
+    ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel, PortModelDirection,
+    PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition, TreeLoader,
+    is_condition_attribute,
 };
 pub use manifest::{
     NodeKind, NodeManifest, NodeManifestInfo, PortFormatFn, PortManifest, PortParseFn, TypeNameFn,

@@ -41,7 +41,13 @@ impl XmlWriter {
         if !def.models.is_empty() {
             out.push_str("  <TreeNodesModel>\n");
             for model in &def.models {
-                render_model(model, 2, &mut out)?;
+                let metadata = def
+                    .model_metadata
+                    .iter()
+                    .find(|entry| entry.model_id == model.id)
+                    .map(|entry| entry.fields.as_slice())
+                    .unwrap_or(&[]);
+                render_model(model, metadata, 2, &mut out)?;
             }
             out.push_str("  </TreeNodesModel>\n");
         }
@@ -67,7 +73,7 @@ impl XmlWriter {
         if !models.is_empty() {
             out.push_str("  <TreeNodesModel>\n");
             for model in models {
-                render_model(model, 2, &mut out)?;
+                render_model(model, &[], 2, &mut out)?;
             }
             out.push_str("  </TreeNodesModel>\n");
         }
@@ -239,7 +245,12 @@ fn render_node(node: &WriteNode, indent: usize, out: &mut String) -> Result<(), 
     Ok(())
 }
 
-fn render_model(model: &NodeModel, indent: usize, out: &mut String) -> Result<(), LoaderError> {
+fn render_model(
+    model: &NodeModel,
+    metadata: &[(String, String)],
+    indent: usize,
+    out: &mut String,
+) -> Result<(), LoaderError> {
     for port in &model.ports {
         validate_xml_name(&port.name)?;
     }
@@ -250,7 +261,7 @@ fn render_model(model: &NodeModel, indent: usize, out: &mut String) -> Result<()
         .description
         .as_deref()
         .is_some_and(|value| !value.is_empty());
-    if model.ports.is_empty() && !has_description {
+    if model.ports.is_empty() && !has_description && metadata.is_empty() {
         out.push_str(" />\n");
         return Ok(());
     }
@@ -287,6 +298,18 @@ fn render_model(model: &NodeModel, indent: usize, out: &mut String) -> Result<()
             "{child_pad}<description>{}</description>\n",
             escape_attr(description)
         ));
+    }
+    if !metadata.is_empty() {
+        let field_pad = "  ".repeat(indent + 2);
+        out.push_str(&format!("{child_pad}<MetadataFields>\n"));
+        for (name, value) in metadata {
+            validate_xml_name(name)?;
+            out.push_str(&format!(
+                "{field_pad}<Metadata {name}=\"{}\" />\n",
+                escape_attr(value)
+            ));
+        }
+        out.push_str(&format!("{child_pad}</MetadataFields>\n"));
     }
     out.push_str(&format!("{pad}</{kind}>\n"));
     Ok(())
