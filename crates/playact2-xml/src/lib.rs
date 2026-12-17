@@ -4,6 +4,8 @@
 //! - `<BehaviorTree ID="...">` 树定义（可多个）；
 //! - `<include path="..."/>` 递归包含（默认相对被包含文件所在目录解析，循环包含自动跳过；
 //!   可通过 [`XmlLoader::with_include_resolver`] 注入自定义 [`IncludeResolver`]）；
+//! - 可插拔文档校验：通过 [`XmlLoader::with_validator`] 注入 [`XmlValidator`]，在解析前对根文档
+//!   与每个被包含文档调用；
 //! - `<SubTree ID="..." .../>` 子树展开：端口重映射（`{name}` 指针替换与字面量替换）、
 //!   嵌套子树组合、递归子树检测；展开后生成 `SubTree` 节点包裹子树根；
 //! - `<TreeNodesModel>` 元数据解析为 `TreeDefinition.models`（Action/Condition/Control/Decorator/SubTree
@@ -50,6 +52,11 @@ pub trait IncludeResolver: Send + Sync {
     fn resolve(&self, path: &str, base_dir: Option<&Path>) -> Result<ResolvedInclude, LoaderError>;
 }
 
+/// 可插拔 XML 文档校验器：在解析前对根文档与每个被包含文档调用（可接入 XSD/Schematron 等外部校验）。
+pub trait XmlValidator: Send + Sync {
+    fn validate(&self, xml: &str) -> Result<(), LoaderError>;
+}
+
 fn resolve_filesystem_include(
     path: &str,
     base_dir: Option<&Path>,
@@ -87,6 +94,7 @@ pub struct XmlLoader {
     script_conditions: bool,
     strict_subtree_ports: bool,
     include_resolver: Option<Arc<dyn IncludeResolver>>,
+    validator: Option<Arc<dyn XmlValidator>>,
 }
 
 impl fmt::Debug for XmlLoader {
@@ -96,6 +104,7 @@ impl fmt::Debug for XmlLoader {
             .field("script_conditions", &self.script_conditions)
             .field("strict_subtree_ports", &self.strict_subtree_ports)
             .field("include_resolver", &self.include_resolver.is_some())
+            .field("validator", &self.validator.is_some())
             .finish()
     }
 }
@@ -120,6 +129,15 @@ impl XmlLoader {
         R: IncludeResolver + 'static,
     {
         self.include_resolver = Some(Arc::new(resolver));
+        self
+    }
+
+    /// 绑定 XML 文档校验器；在解析前对根文档与每个被包含文档调用，返回错误时中止加载。
+    pub fn with_validator<V>(mut self, validator: V) -> Self
+    where
+        V: XmlValidator + 'static,
+    {
+        self.validator = Some(Arc::new(validator));
         self
     }
 
@@ -149,6 +167,7 @@ impl XmlLoader {
             self.script_conditions,
             self.strict_subtree_ports,
             self.include_resolver.clone(),
+            self.validator.clone(),
         );
         ctx.visited.insert(canonical.to_string_lossy().into_owned());
         let main = ctx.parse_document(&text, true)?;
@@ -162,6 +181,7 @@ impl XmlLoader {
             self.script_conditions,
             self.strict_subtree_ports,
             self.include_resolver.clone(),
+            self.validator.clone(),
         );
         let main = ctx.parse_document(xml, true)?;
         ctx.finish(main)
@@ -174,6 +194,7 @@ impl XmlLoader {
             self.script_conditions,
             self.strict_subtree_ports,
             self.include_resolver.clone(),
+            self.validator.clone(),
         );
         ctx.parse_document(xml, true)?;
         Ok(ctx.models)
@@ -188,6 +209,7 @@ impl XmlLoader {
             self.script_conditions,
             self.strict_subtree_ports,
             self.include_resolver.clone(),
+            self.validator.clone(),
         );
         ctx.visited.insert(canonical.to_string_lossy().into_owned());
         ctx.parse_document(&text, true)?;
@@ -222,6 +244,7 @@ struct ParseContext {
     script_conditions: bool,
     strict_subtree_ports: bool,
     include_resolver: Option<Arc<dyn IncludeResolver>>,
+    validator: Option<Arc<dyn XmlValidator>>,
 }
 
 impl ParseContext {
@@ -230,6 +253,7 @@ impl ParseContext {
         script_conditions: bool,
         strict_subtree_ports: bool,
         include_resolver: Option<Arc<dyn IncludeResolver>>,
+        validator: Option<Arc<dyn XmlValidator>>,
     ) -> Self {
         Self {
             trees: HashMap::new(),
@@ -240,10 +264,14 @@ impl ParseContext {
             script_conditions,
             strict_subtree_ports,
             include_resolver,
+            validator,
         }
     }
 
     fn parse_document(&mut self, xml: &str, is_top: bool) -> Result<Option<String>, LoaderError> {
+        if let Some(validator) = &self.validator {
+            validator.validate(xml)?;
+        }
         let doc = roxmltree::Document::parse(xml)
             .map_err(|err| LoaderError::new(format!("XML parse error: {err}")))?;
         let root = doc.root_element();

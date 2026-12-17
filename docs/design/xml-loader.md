@@ -13,6 +13,7 @@ use playact2_xml::{XmlLoader, XmlWriter, write_nodes_model_xml, write_xml};
 let loader = XmlLoader::new();
 let def = loader.load(xml_text)?;               // 文本（include 需基准目录）
 let custom = XmlLoader::new().with_include_resolver(MyResolver); // 自定义 <include> 解析
+let validated = XmlLoader::new().with_validator(MyValidator); // 自定义文档校验（根与每个 include 解析前调用）
 let strict = XmlLoader::new().with_strict_subtree_ports(); // 模型必填端口缺失报错（默认关闭）
 let def = XmlLoader::with_base_dir(dir).load(xml_text)?;
 let def = loader.load_file("path/to/tree.xml")?; // 文件（include 相对各自文件所在目录解析）
@@ -52,7 +53,7 @@ impl IncludeResolver for MyResolver {
 ## 2. 支持的 XML 特性
 
 - XML 命名空间：支持默认命名空间与带前缀的元素/属性（按 local name 匹配 `BTCPP_format`、`ID`、端口等）；
-  `xmlns`/`xmlns:*` 声明不会泄漏为端口或元数据。XSD/Schematron 校验未实现。
+  `xmlns`/`xmlns:*` 声明不会泄漏为端口或元数据。内置 XSD/Schematron 校验未实现，可通过 `XmlValidator` 接入。
 - `<root BTCPP_format="4" main_tree_to_execute="...">`：
   - `BTCPP_format` 必须为 `"4"`，否则报错；
   - `main_tree_to_execute` 缺省时，若只定义了一个 `<BehaviorTree>` 则取它，否则报错；
@@ -115,7 +116,7 @@ impl IncludeResolver for MyResolver {
 - 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）：默认加载返回 `LoaderError`（向后兼容）；
   调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
   已知元数据属性 `_description` / `_fullpath` / `_uid` 始终被接受但忽略（不保留）。
-- 内置远程加载器（可自行实现 `IncludeResolver` 接入）、XSD/Schematron 校验：未实现。
+- 内置远程加载器（可自行实现 `IncludeResolver` 接入）、内置 XSD/Schematron 校验：未实现；可通过 `XmlLoader::with_validator` 注入 `XmlValidator`（`validate(&self, xml: &str) -> Result<(), LoaderError>`），在解析前对根文档与每个被包含文档调用，返回错误时中止加载（对 `load` / `load_file` / `load_models` / `load_models_file` 均生效）。
 - `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用。
 - 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models` 与 `model_metadata`（模型条目上的 `metadata` 映射，字段名与枚举大小写见 `config-loaders.md`）；重复 metadata key 无法在配置 map 中表达（写出报错）。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
@@ -186,3 +187,7 @@ impl IncludeResolver for MyResolver {
 `crates/playact2-xml/tests/xml_namespaces.rs`（2 个测试）：
 - 默认命名空间文档加载、模型解析与实例化运行；
 - 带前缀元素/属性（`BTCPP_format`/`ID`/`name`/模型与端口属性）加载，且命名空间声明不进入端口。
+
+`crates/playact2-xml/tests/xml_validator.rs`（2 个测试）：
+- 自定义 `XmlValidator` 对根文档与每个被包含文档各调用一次（解析前）；
+- 被包含文档校验失败时错误中止加载，`load_models` 同样经过校验。
