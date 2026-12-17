@@ -1,6 +1,6 @@
 //! 脚本变量环境抽象与基于黑板（`Blackboard`）的适配器。
 
-use playact2::{Blackboard, BlackboardError, Key, ValueView};
+use playact2::{Blackboard, BlackboardChange, BlackboardError, Key, ValueView};
 
 use crate::{ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
@@ -37,6 +37,7 @@ pub struct BlackboardEnv<'a> {
     blackboard: &'a mut Blackboard,
     enums: Option<&'a ScriptEnums>,
     functions: Option<std::sync::Arc<ScriptFunctions>>,
+    changes: Vec<BlackboardChange>,
 }
 
 impl<'a> BlackboardEnv<'a> {
@@ -45,6 +46,7 @@ impl<'a> BlackboardEnv<'a> {
             blackboard,
             enums: None,
             functions: None,
+            changes: Vec::new(),
         }
     }
 
@@ -54,6 +56,7 @@ impl<'a> BlackboardEnv<'a> {
             blackboard,
             enums: Some(enums),
             functions: None,
+            changes: Vec::new(),
         }
     }
 
@@ -61,6 +64,31 @@ impl<'a> BlackboardEnv<'a> {
     pub fn with_functions(mut self, functions: std::sync::Arc<ScriptFunctions>) -> Self {
         self.functions = Some(functions);
         self
+    }
+
+    /// 取出并清空本次环境求值期间记录的黑板写入变更。
+    pub fn take_changes(&mut self) -> Vec<BlackboardChange> {
+        std::mem::take(&mut self.changes)
+    }
+
+    fn set_value<T>(&mut self, name: &str, value: T) -> Result<(), ScriptError>
+    where
+        T: Clone + Send + Sync + 'static,
+    {
+        let result = self.blackboard.set(&Key::<T>::new(name.to_string()), value);
+        self.finish_write(name, result)
+    }
+
+    fn finish_write(
+        &mut self,
+        name: &str,
+        result: Result<(), BlackboardError>,
+    ) -> Result<(), ScriptError> {
+        result.map_err(|error| map_bb_error(name, error))?;
+        if let Some(view) = self.blackboard.get_view(name).cloned() {
+            self.changes.push(BlackboardChange::written(name, view));
+        }
+        Ok(())
     }
 }
 
@@ -179,18 +207,11 @@ impl ScriptEnv for BlackboardEnv<'_> {
 
     fn set(&mut self, name: &str, value: &ScriptValue) -> Result<(), ScriptError> {
         let Some(existing) = self.blackboard.get_view(name) else {
-            let result = match value {
-                ScriptValue::Int(number) => self
-                    .blackboard
-                    .set(&Key::<i64>::new(name.to_string()), *number),
-                ScriptValue::Double(number) => self
-                    .blackboard
-                    .set(&Key::<f64>::new(name.to_string()), *number),
-                ScriptValue::String(text) => self
-                    .blackboard
-                    .set(&Key::<String>::new(name.to_string()), text.clone()),
+            return match value {
+                ScriptValue::Int(number) => self.set_value(name, *number),
+                ScriptValue::Double(number) => self.set_value(name, *number),
+                ScriptValue::String(text) => self.set_value(name, text.clone()),
             };
-            return result.map_err(|error| map_bb_error(name, error));
         };
         let kind = existing_kind(existing);
 
@@ -204,9 +225,7 @@ impl ScriptEnv for BlackboardEnv<'_> {
                                 std::any::type_name::<$ty>()
                             )));
                         };
-                        self.blackboard
-                            .set(&Key::<$ty>::new(name.to_string()), converted)
-                            .map_err(|error| map_bb_error(name, error))
+                        self.set_value(name, converted)
                     }
                     other => Err(type_mismatch(name, std::any::type_name::<$ty>(), other)),
                 }
@@ -215,14 +234,8 @@ impl ScriptEnv for BlackboardEnv<'_> {
 
         match kind {
             ExistingKind::Bool => match value {
-                ScriptValue::Int(0) => self
-                    .blackboard
-                    .set(&Key::<bool>::new(name.to_string()), false)
-                    .map_err(|error| map_bb_error(name, error)),
-                ScriptValue::Int(1) => self
-                    .blackboard
-                    .set(&Key::<bool>::new(name.to_string()), true)
-                    .map_err(|error| map_bb_error(name, error)),
+                ScriptValue::Int(0) => self.set_value(name, false),
+                ScriptValue::Int(1) => self.set_value(name, true),
                 other => Err(type_mismatch(name, "bool (assigned as 0 or 1)", other)),
             },
             ExistingKind::I8 => set_int!(i8),
@@ -234,32 +247,17 @@ impl ScriptEnv for BlackboardEnv<'_> {
             ExistingKind::U32 => set_int!(u32),
             ExistingKind::U64 => set_int!(u64),
             ExistingKind::F32 => match value {
-                ScriptValue::Int(number) => self
-                    .blackboard
-                    .set(&Key::<f32>::new(name.to_string()), *number as f32)
-                    .map_err(|error| map_bb_error(name, error)),
-                ScriptValue::Double(number) => self
-                    .blackboard
-                    .set(&Key::<f32>::new(name.to_string()), *number as f32)
-                    .map_err(|error| map_bb_error(name, error)),
+                ScriptValue::Int(number) => self.set_value(name, *number as f32),
+                ScriptValue::Double(number) => self.set_value(name, *number as f32),
                 other => Err(type_mismatch(name, "f32", other)),
             },
             ExistingKind::F64 => match value {
-                ScriptValue::Int(number) => self
-                    .blackboard
-                    .set(&Key::<f64>::new(name.to_string()), *number as f64)
-                    .map_err(|error| map_bb_error(name, error)),
-                ScriptValue::Double(number) => self
-                    .blackboard
-                    .set(&Key::<f64>::new(name.to_string()), *number)
-                    .map_err(|error| map_bb_error(name, error)),
+                ScriptValue::Int(number) => self.set_value(name, *number as f64),
+                ScriptValue::Double(number) => self.set_value(name, *number),
                 other => Err(type_mismatch(name, "f64", other)),
             },
             ExistingKind::String => match value {
-                ScriptValue::String(text) => self
-                    .blackboard
-                    .set(&Key::<String>::new(name.to_string()), text.clone())
-                    .map_err(|error| map_bb_error(name, error)),
+                ScriptValue::String(text) => self.set_value(name, text.clone()),
                 other => Err(type_mismatch(name, "String", other)),
             },
             ExistingKind::Unsupported(type_name) => Err(ScriptError::eval(format!(

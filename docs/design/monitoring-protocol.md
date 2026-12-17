@@ -89,8 +89,8 @@ tokio::spawn(server.run());
   并释放监听套接字、不再接受新连接，同时中止并回收所有活动连接任务（`run()` 等价于永不完成的 shutdown）。
   测试 `tests/server_shutdown.rs`（2）：关闭后任务结束且端口释放、已就绪 shutdown 立即返回；
   `tests/server_shutdown_connections.rs`（1）：关闭时活动客户端连接被中止/关闭。
-- 注意：核心在端口 `Output`/`InOut::set` 写入、`SetBlackboard`/`UnsetBlackboard` 节点以及
-  宿主的 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`
+- 注意：核心在端口 `Output`/`InOut::set` 写入、`SetBlackboard`/`UnsetBlackboard` 节点、
+  `playact2-script` 的脚本节点/条件脚本写入以及宿主的 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`
   调用时发出 `BlackboardChanged` 事件；`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入/删除
   不会产生事件（镜像也不会更新）；若只需本进程内感知任意写入（含 `blackboard_mut()`），可使用
   `Blackboard::subscribe_entry` 条目订阅。

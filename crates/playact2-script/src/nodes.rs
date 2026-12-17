@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 use playact2::{
     Error, FromPortValues, Node, NodeContext, NodeError, NodeKind, NodeManifest, NodeManifestInfo,
-    PortDirection, PortError, PortManifest, PortValueDef, Status, TickOutcome, optional_port_value,
-    required_port_value, validate_ports,
+    ObserverEvent, PortDirection, PortError, PortManifest, PortValueDef, Status, TickOutcome,
+    optional_port_value, required_port_value, validate_ports,
 };
 
 use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
-fn run_script(
+pub(crate) fn run_script(
     script: &Script,
     ctx: &mut dyn NodeContext,
     enums: Option<&ScriptEnums>,
@@ -23,9 +23,15 @@ fn run_script(
     if let Some(functions) = functions {
         env = env.with_functions(Arc::clone(functions));
     }
-    script
+    let result = script
         .eval(&mut env)
-        .map_err(|error| NodeError::new(format!("script error: {error}")))
+        .map_err(|error| NodeError::new(format!("script error: {error}")));
+    let changes = env.take_changes();
+    drop(env);
+    for change in changes {
+        ctx.notify(ObserverEvent::BlackboardChanged(change));
+    }
+    result
 }
 
 fn parse_script_error(port: &str, error: ScriptError) -> Error {

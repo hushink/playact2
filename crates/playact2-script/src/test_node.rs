@@ -8,7 +8,7 @@ use playact2::{
     Status, validate_ports,
 };
 
-use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
+use crate::{Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
 /// `TestNode` 的行为配置。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,16 +94,7 @@ fn eval_test_script(
     enums: Option<&ScriptEnums>,
     functions: Option<&Arc<ScriptFunctions>>,
 ) -> Result<ScriptValue, NodeError> {
-    let mut env = match enums {
-        Some(enums) => BlackboardEnv::with_enums(ctx.blackboard_mut(), enums),
-        None => BlackboardEnv::new(ctx.blackboard_mut()),
-    };
-    if let Some(functions) = functions {
-        env = env.with_functions(Arc::clone(functions));
-    }
-    script
-        .eval(&mut env)
-        .map_err(|error| NodeError::new(format!("script error: {error}")))
+    crate::nodes::run_script(script, ctx, enums, functions)
 }
 
 fn script_value_to_status(value: &ScriptValue) -> Result<Status, String> {

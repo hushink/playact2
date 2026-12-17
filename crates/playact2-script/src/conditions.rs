@@ -7,7 +7,7 @@ use playact2::{
     PortError, PostconditionKind, PreconditionKind, Status,
 };
 
-use crate::{BlackboardEnv, Script, ScriptEnums, ScriptFunctions, ScriptValue};
+use crate::{Script, ScriptEnums, ScriptFunctions, ScriptValue};
 
 fn parse_condition_script(port_name: &str, script: &str) -> Result<Script, Error> {
     Script::parse(script).map_err(|error| {
@@ -24,16 +24,7 @@ fn eval_script(
     enums: Option<&ScriptEnums>,
     functions: Option<&Arc<ScriptFunctions>>,
 ) -> Result<ScriptValue, NodeError> {
-    let mut env = match enums {
-        Some(enums) => BlackboardEnv::with_enums(ctx.blackboard_mut(), enums),
-        None => BlackboardEnv::new(ctx.blackboard_mut()),
-    };
-    if let Some(functions) = functions {
-        env = env.with_functions(Arc::clone(functions));
-    }
-    script
-        .eval(&mut env)
-        .map_err(|error| NodeError::new(format!("script error: {error}")))
+    crate::nodes::run_script(script, ctx, enums, functions)
 }
 
 fn compile_guard(

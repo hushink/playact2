@@ -82,6 +82,7 @@ assert_eq!(script.eval(&mut env)?, ScriptValue::String("n=15".into()));
 - `BlackboardEnv::new(&mut Blackboard)`：
   - 读取：`bool` → `Int(0/1)`，所有整数宽度 → `Int(i64)`（`u64` 超出 `i64` 范围报错），`f32`/`f64` → `Double`，`String` → `String`；自定义类型报 “unsupported type” 错误。
   - 写入：保留已有条目原生类型（整数做范围检查；浮点接受 `Int`/`Double`；`bool` 仅接受 `Int(0)`/`Int(1)`；`String` 仅接受 `String`）；新变量按 `Int` → `i64`、`Double` → `f64`、`String` → `String` 创建；类型不兼容时报错且不覆盖。
+  - 每次成功写入记录一条 `BlackboardChange::Written`，可通过 `take_changes()` 取出并清空；`Script`/`ScriptCondition`/`Precondition`/`TestNode` 节点与条件脚本 Guard/Hook 求值后会把记录到的变更以 `ObserverEvent::BlackboardChanged` 通知观察者（包括脚本中途报错前已发生的写入）。
 - `ScriptEnums`：脚本枚举常量表（`new()`、`with_enum(name, value)`、`insert`、`get`、`contains`、`len`、`is_empty`、`iter`）。
   - `BlackboardEnv::with_enums(&mut Blackboard, &ScriptEnums)` 或任意 `ScriptEnv` 实现 `get_enum` 后，脚本中未绑定为变量的标识符会回退查找枚举常量并求值为 `Int(value)`；变量优先于枚举（同名变量遮蔽枚举）。
   - 未知标识符（既非变量也非枚举）仍报求值错误。
@@ -194,5 +195,6 @@ cargo test -p playact2-script
 逻辑短路、三元、按位取反 `~`、`..` 格式化（含科学计数法）、深度与运算符限制、上游兼容回归（结合性、负数比较、换行、词法边界、大输入不崩溃）、
 顶层 API、`BlackboardEnv` 类型映射与错误，`Script`/`ScriptCondition` 节点在树中的执行与错误传播，
 以及 `Precondition` 的 manifest/端口校验、`else` 状态、续跑期间不重算条件、完成后重算、halt 清理与黑板副作用；
+`blackboard_events.rs`（4 个测试）：`Script`/`ScriptCondition`/`Precondition`/`TestNode` 脚本写入发出 `BlackboardChanged` 事件（含保留已有条目类型）与 `BlackboardEnv::take_changes`；
 `ScriptEnums` 枚举常量求值/赋值类型保留/变量遮蔽/未知标识符、脚本节点与 `Precondition` 的 `.with_enums`、带枚举表的条件编译器、
 `ScriptFactoryExt` 批量注册与条件编译器切换（`playact2-xml` 侧另有 XML 节点/条件共享枚举的端到端测试 `tests/xml_enums.rs`）。
