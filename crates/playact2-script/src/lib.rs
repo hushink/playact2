@@ -9,6 +9,7 @@
 //! - 安全限制：嵌套深度 128、运算符数 256。
 
 mod conditions;
+mod enums;
 mod env;
 mod error;
 mod eval;
@@ -16,7 +17,8 @@ mod nodes;
 mod parser;
 mod value;
 
-pub use conditions::ScriptConditionCompiler;
+pub use conditions::{ScriptConditionCompiler, ScriptConditionCompilerWithEnums};
+pub use enums::ScriptEnums;
 pub use env::{BlackboardEnv, ScriptEnv};
 pub use error::ScriptError;
 pub use eval::eval_script;

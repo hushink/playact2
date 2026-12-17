@@ -63,12 +63,31 @@ assert_eq!(script.eval(&mut env)?, ScriptValue::String("n=15".into()));
 - `Script::parse(source)` / `parse_script(source)`：编译脚本（可重复求值）。
 - `validate_script(source)`：仅校验语法。
 - `Script::eval(&mut dyn ScriptEnv)` / `eval_script(source, env)`：求值。
-- `ScriptEnv` trait：`get(name) -> Result<Option<ScriptValue>, ScriptError>` 与 `set(name, &ScriptValue) -> Result<(), ScriptError>`，可接入任意自定义容器。
+- `ScriptEnv` trait：`get(name) -> Result<Option<ScriptValue>, ScriptError>`、`set(name, &ScriptValue) -> Result<(), ScriptError>` 与默认返回 `None` 的 `get_enum(name) -> Option<i64>`，可接入任意自定义容器。
 - `BlackboardEnv::new(&mut Blackboard)`：
   - 读取：`bool` → `Int(0/1)`，所有整数宽度 → `Int(i64)`（`u64` 超出 `i64` 范围报错），`f32`/`f64` → `Double`，`String` → `String`；自定义类型报 “unsupported type” 错误。
   - 写入：保留已有条目原生类型（整数做范围检查；浮点接受 `Int`/`Double`；`bool` 仅接受 `Int(0)`/`Int(1)`；`String` 仅接受 `String`）；新变量按 `Int` → `i64`、`Double` → `f64`、`String` → `String` 创建；类型不兼容时报错且不覆盖。
+- `ScriptEnums`：脚本枚举常量表（`new()`、`with_enum(name, value)`、`insert`、`get`、`contains`、`len`、`is_empty`、`iter`）。
+  - `BlackboardEnv::with_enums(&mut Blackboard, &ScriptEnums)` 或任意 `ScriptEnv` 实现 `get_enum` 后，脚本中未绑定为变量的标识符会回退查找枚举常量并求值为 `Int(value)`；变量优先于枚举（同名变量遮蔽枚举）。
+  - 未知标识符（既非变量也非枚举）仍报求值错误。
 - `ScriptValue`：`truthy()`、`type_name()`、`as_i64()`、`as_f64()`、`as_str()`。
 - `ScriptError::{Parse(String), Eval(String)}`，实现 `Display` / `std::error::Error`。
+
+枚举示例：
+
+```rust
+use std::sync::Arc;
+use playact2::{Blackboard, Key};
+use playact2_script::{BlackboardEnv, Script, ScriptEnums};
+
+let enums = ScriptEnums::new().with_enum("RED", 1).with_enum("BLUE", 3);
+let mut bb = Blackboard::new();
+bb.set(&Key::<i32>::new("color"), 0)?;
+let mut env = BlackboardEnv::with_enums(&mut bb, &enums);
+let script = Script::parse("color = BLUE")?;
+script.eval(&mut env)?;
+assert_eq!(bb.get(&Key::<i32>::new("color"))?, Some(3));
+```
 
 ## 节点
 
@@ -85,6 +104,10 @@ assert_eq!(script.eval(&mut env)?, ScriptValue::String("n=15".into()));
 - `halt` 清除续跑状态并 halt 子节点。
 - `if` 脚本通过黑板环境求值，因此允许带副作用的表达式（如 `counter += 1; counter > 1`）；求值错误返回 `NodeError`。
 - `else` 仅接受 `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`（`IDLE` 与其他字符串在构建期报 `PortError::ParseFailed`）。
+
+枚举表绑定：
+- 三个节点均提供 `.with_enums(Arc<ScriptEnums>)` 构建方法，之后节点 tick 时使用 `BlackboardEnv::with_enums` 求值。
+- `ScriptConditionCompilerWithEnums::new(Arc<ScriptEnums>)` 为前后置条件脚本编译器提供枚举表（`ScriptConditionCompiler` 保持无枚举）。
 
 注册与 XML 使用：
 
@@ -111,7 +134,8 @@ XML 中的前置/后置条件属性（`_failureIf`、`_successIf`、`_skipIf`、
 ## 与上游 BehaviorTree.CPP 脚本的差异
 
 - 布尔固定以 `Int(0/1)` 表示，没有独立的 `Any` 类型擦除层。
-- 不支持函数调用、枚举表、显式类型转换/类型声明、注释等上游高级语法；只支持上述表达式子集。
+- 不支持函数调用、显式类型转换/类型声明、注释等上游高级语法；只支持上述表达式子集。
+- 枚举常量表通过 `ScriptEnums` / `ScriptEnv::get_enum` 提供（变量优先于枚举）；注意枚举值返回 `Int(i64)`，写入已存在的 `i32`/`bool` 黑板条目时按现有条目类型写回，新条目按 `i64` 创建（与上游 C++ `int` 不同）。
 - 字符串不支持转义序列，依靠另一种引号嵌入（与上游测试用法一致）。
 - `+` 的字符串规则收敛为：双方均为字符串时拼接，否则按数值转换（含数值字符串）。
 - 变量类型不可变由环境强制，而不是依赖上游 `Any` 转换细节；写入黑板时保留已有条目的原生 Rust 类型。
@@ -126,4 +150,5 @@ cargo test -p playact2-script
 
 覆盖字面量/非法字面量、赋值与类型不可变、算术/优先级/溢出/数值字符串转换、位运算、比较、逻辑短路、三元、`..` 格式化、
 深度与运算符限制、顶层 API、`BlackboardEnv` 类型映射与错误，`Script`/`ScriptCondition` 节点在树中的执行与错误传播，
-以及 `Precondition` 的 manifest/端口校验、`else` 状态、续跑期间不重算条件、完成后重算、halt 清理与黑板副作用。
+以及 `Precondition` 的 manifest/端口校验、`else` 状态、续跑期间不重算条件、完成后重算、halt 清理与黑板副作用；
+`ScriptEnums` 枚举常量求值/赋值类型保留/变量遮蔽/未知标识符、脚本节点与 `Precondition` 的 `.with_enums`、带枚举表的条件编译器。

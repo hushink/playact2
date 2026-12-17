@@ -1,15 +1,24 @@
 //! 基于脚本引擎的内置风格节点：`Script`、`ScriptCondition` 与 `Precondition`。
 
+use std::sync::Arc;
+
 use playact2::{
     Error, FromPortValues, Node, NodeContext, NodeError, NodeKind, NodeManifest, NodeManifestInfo,
     PortDirection, PortError, PortManifest, PortValueDef, Status, TickOutcome, optional_port_value,
     required_port_value, validate_ports,
 };
 
-use crate::{BlackboardEnv, Script, ScriptError, ScriptValue};
+use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptValue};
 
-fn run_script(script: &Script, ctx: &mut dyn NodeContext) -> Result<ScriptValue, NodeError> {
-    let mut env = BlackboardEnv::new(ctx.blackboard_mut());
+fn run_script(
+    script: &Script,
+    ctx: &mut dyn NodeContext,
+    enums: Option<&ScriptEnums>,
+) -> Result<ScriptValue, NodeError> {
+    let mut env = match enums {
+        Some(enums) => BlackboardEnv::with_enums(ctx.blackboard_mut(), enums),
+        None => BlackboardEnv::new(ctx.blackboard_mut()),
+    };
     script
         .eval(&mut env)
         .map_err(|error| NodeError::new(format!("script error: {error}")))
@@ -37,6 +46,7 @@ fn parse_else_status(raw: &str) -> Result<Status, String> {
 /// 执行一段脚本并修改黑板的动作节点；执行成功返回 `Success`。
 pub struct ScriptNode {
     script: Script,
+    enums: Option<Arc<ScriptEnums>>,
 }
 
 impl ScriptNode {
@@ -44,18 +54,28 @@ impl ScriptNode {
     pub fn new(source: &str) -> Result<Self, ScriptError> {
         Ok(Self {
             script: Script::parse(source)?,
+            enums: None,
         })
     }
 
     /// 从已解析脚本构造。
     pub fn from_script(script: Script) -> Self {
-        Self { script }
+        Self {
+            script,
+            enums: None,
+        }
+    }
+
+    /// 绑定枚举常量表。
+    pub fn with_enums(mut self, enums: Arc<ScriptEnums>) -> Self {
+        self.enums = Some(enums);
+        self
     }
 }
 
 impl Node for ScriptNode {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        run_script(&self.script, ctx)?;
+        run_script(&self.script, ctx, self.enums.as_deref())?;
         Ok(Status::Success)
     }
 
@@ -91,6 +111,7 @@ impl FromPortValues for ScriptNode {
 /// 执行一段脚本并按结果真值返回 `Success`/`Failure` 的条件节点。
 pub struct ScriptConditionNode {
     script: Script,
+    enums: Option<Arc<ScriptEnums>>,
 }
 
 impl ScriptConditionNode {
@@ -98,18 +119,28 @@ impl ScriptConditionNode {
     pub fn new(source: &str) -> Result<Self, ScriptError> {
         Ok(Self {
             script: Script::parse(source)?,
+            enums: None,
         })
     }
 
     /// 从已解析脚本构造。
     pub fn from_script(script: Script) -> Self {
-        Self { script }
+        Self {
+            script,
+            enums: None,
+        }
+    }
+
+    /// 绑定枚举常量表。
+    pub fn with_enums(mut self, enums: Arc<ScriptEnums>) -> Self {
+        self.enums = Some(enums);
+        self
     }
 }
 
 impl Node for ScriptConditionNode {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        let value = run_script(&self.script, ctx)?;
+        let value = run_script(&self.script, ctx, self.enums.as_deref())?;
         Ok(if value.truthy() {
             Status::Success
         } else {
@@ -152,6 +183,7 @@ pub struct PreconditionNode {
     script: Script,
     else_status: Status,
     still_executing_child: bool,
+    enums: Option<Arc<ScriptEnums>>,
 }
 
 impl PreconditionNode {
@@ -166,6 +198,7 @@ impl PreconditionNode {
             script: Script::parse(source)?,
             else_status,
             still_executing_child: false,
+            enums: None,
         })
     }
 
@@ -175,7 +208,14 @@ impl PreconditionNode {
             script,
             else_status,
             still_executing_child: false,
+            enums: None,
         }
+    }
+
+    /// 绑定枚举常量表。
+    pub fn with_enums(mut self, enums: Arc<ScriptEnums>) -> Self {
+        self.enums = Some(enums);
+        self
     }
 }
 
@@ -187,7 +227,7 @@ impl Node for PreconditionNode {
             return Ok(Status::from(outcome));
         }
 
-        let condition = run_script(&self.script, ctx)?;
+        let condition = run_script(&self.script, ctx, self.enums.as_deref())?;
         if !condition.truthy() {
             return Ok(self.else_status);
         }

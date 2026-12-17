@@ -28,9 +28,13 @@ fn eval_expr(expr: &Expr, env: &mut dyn ScriptEnv) -> Result<ScriptValue, Script
         Expr::Int(value) => Ok(ScriptValue::Int(*value)),
         Expr::Double(value) => Ok(ScriptValue::Double(*value)),
         Expr::Str(value) => Ok(ScriptValue::String(value.clone())),
-        Expr::Var(name) => env
-            .get(name)?
-            .ok_or_else(|| ScriptError::eval(format!("unknown variable '{name}'"))),
+        Expr::Var(name) => match env.get(name)? {
+            Some(value) => Ok(value),
+            None => env
+                .get_enum(name)
+                .map(ScriptValue::Int)
+                .ok_or_else(|| ScriptError::eval(format!("unknown variable '{name}'"))),
+        },
         Expr::Unary(op, inner) => {
             let value = eval_expr(inner, env)?;
             eval_unary(*op, value)

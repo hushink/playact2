@@ -2,7 +2,7 @@
 
 use playact2::{Blackboard, BlackboardError, Key, ValueView};
 
-use crate::{ScriptError, ScriptValue};
+use crate::{ScriptEnums, ScriptError, ScriptValue};
 
 /// 脚本变量环境：按名称读写变量（对应黑板块/枚举表等宿主容器）。
 pub trait ScriptEnv {
@@ -11,20 +11,37 @@ pub trait ScriptEnv {
 
     /// 写入变量；已存在且类型不兼容时返回错误。
     fn set(&mut self, name: &str, value: &ScriptValue) -> Result<(), ScriptError>;
+
+    /// 查找枚举常量值（变量不存在时使用）；默认无枚举表。
+    fn get_enum(&self, _name: &str) -> Option<i64> {
+        None
+    }
 }
 
 /// 以 playact2 类型化黑板作为脚本变量环境。
 ///
 /// 读取时支持 `bool`、各宽度整数、`f32`/`f64` 与 `String`；写入时保留已有条目的
 /// 原生类型（例如 `i32` 仍写回 `i32`，越界报错），新条目按 `i64`/`f64`/`String` 创建；
-/// 不支持自定义类型（读写均返回错误）。
+/// 不支持自定义类型（读写均返回错误）。可选携带 [`ScriptEnums`] 作为只读常量表。
 pub struct BlackboardEnv<'a> {
     blackboard: &'a mut Blackboard,
+    enums: Option<&'a ScriptEnums>,
 }
 
 impl<'a> BlackboardEnv<'a> {
     pub fn new(blackboard: &'a mut Blackboard) -> Self {
-        Self { blackboard }
+        Self {
+            blackboard,
+            enums: None,
+        }
+    }
+
+    /// 携带枚举常量表的黑板环境。
+    pub fn with_enums(blackboard: &'a mut Blackboard, enums: &'a ScriptEnums) -> Self {
+        Self {
+            blackboard,
+            enums: Some(enums),
+        }
     }
 }
 
@@ -125,6 +142,10 @@ impl ScriptEnv for BlackboardEnv<'_> {
             Some(view) => view_to_script(view, name).map(Some),
             None => Ok(None),
         }
+    }
+
+    fn get_enum(&self, name: &str) -> Option<i64> {
+        self.enums.and_then(|enums| enums.get(name))
     }
 
     fn set(&mut self, name: &str, value: &ScriptValue) -> Result<(), ScriptError> {
