@@ -7,7 +7,9 @@ pub use config::{
 pub use error::{
     BlackboardError, BuildError, Error, LoaderError, NodeError, PortError, RegistryError,
 };
-pub use executor::{AsyncActionNode, CancelToken, Executor, Task, ThreadExecutor};
+pub use executor::{
+    AsyncActionNode, AsyncNodeAdapter, CancelToken, Executor, Task, ThreadExecutor,
+};
 pub use guard::{ConditionCompiler, Guard, GuardOutcome, GuardScope, Hook};
 pub use key::Key;
 pub use loader::{

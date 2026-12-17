@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::api::error::NodeError;
-use crate::api::node::NodeContext;
+use crate::api::manifest::NodeKind;
+use crate::api::node::{Node, NodeContext};
 use crate::api::status::Status;
 
 /// 协作式取消令牌。
@@ -124,4 +125,55 @@ pub trait AsyncActionNode: Send + 'static {
 
     /// 请求取消异步工作。
     fn cancel(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError>;
+}
+
+/// 把 [`AsyncActionNode`] 适配为普通 [`Node`] 的公开包装器。
+///
+/// - 首次 tick 调用 `start`，随后调用 `poll`；
+/// - `poll` 返回 `Running` 时保持启动状态，后续 tick 直接 `poll`；
+/// - `poll` 返回完成状态（`Success`/`Failure`/`Skipped`）或错误时清除启动状态，
+///   下一次 tick 视为新激活并重新 `start`；
+/// - `halt` 清除启动状态并调用 `cancel`（取消错误会原样返回，状态仍已重置）。
+pub struct AsyncNodeAdapter<N: AsyncActionNode> {
+    inner: N,
+    started: bool,
+}
+
+impl<N: AsyncActionNode> AsyncNodeAdapter<N> {
+    pub fn new(inner: N) -> Self {
+        Self {
+            inner,
+            started: false,
+        }
+    }
+}
+
+impl<N: AsyncActionNode> Node for AsyncNodeAdapter<N> {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        if !self.started {
+            self.inner.start(ctx)?;
+            self.started = true;
+        }
+        match self.inner.poll(ctx) {
+            Ok(status) => {
+                if status != Status::Running {
+                    self.started = false;
+                }
+                Ok(status)
+            }
+            Err(err) => {
+                self.started = false;
+                Err(err)
+            }
+        }
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.started = false;
+        self.inner.cancel(ctx)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
 }
