@@ -183,7 +183,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **423 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目订阅与更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据、模型生成、严格端口校验与子树默认端口重映射）与 JSON/YAML/TOML/RON 加载写出（含模型元数据往返）、SubTreeRef 运行时解析（含可选端口重映射）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建（含节点 tick 前/后断点暂停）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归）与 Script/ScriptCondition/Precondition/TestNode 节点。
+当前共 **424 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作/事件/条目订阅与更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含 `TreeNodesModel` 元数据、模型生成、严格端口校验与子树默认端口重映射）与 JSON/YAML/TOML/RON 加载写出（含模型元数据往返）、SubTreeRef 运行时解析（含可选端口重映射）、运行期 Guard/Hook 注入、监控协议 v1/v2 与回放重建（含节点 tick 前/后断点暂停与断点暂停期间在线黑板编辑）、日志读取回放与统计、脚本表达式引擎（含枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归）与 Script/ScriptCondition/Precondition/TestNode 节点。
 
 ## 许可与归属
 

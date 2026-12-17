@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 
 use playact2::{
-    BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Hook, Key, NodeContext, NodeError,
-    NodeId, Observer, ObserverEvent, Status, Tree, TreeSnapshot, ValueView,
+    Blackboard, BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Hook, Key, NodeContext,
+    NodeError, NodeId, Observer, ObserverEvent, Status, Tree, TreeSnapshot, ValueView,
 };
 use tokio::sync::broadcast;
 
@@ -388,7 +388,7 @@ impl Monitor {
             control.pending_commands.drain(..).collect()
         };
         for command in commands {
-            match apply_edit(tree, &command) {
+            match apply_edit(tree.blackboard_mut(), &command) {
                 Ok(event) => {
                     self.inner.handle_event(event);
                     let _ = self
@@ -484,7 +484,12 @@ struct NodePauseHook {
 }
 
 impl NodePauseHook {
-    fn pause_if_matches(&self, matcher: impl Fn(&BreakpointCondition, u32) -> bool, label: &str) {
+    fn pause_if_matches(
+        &self,
+        ctx: &mut dyn NodeContext,
+        matcher: impl Fn(&BreakpointCondition, u32) -> bool,
+        label: &str,
+    ) {
         let node = self.node;
         let hits: Vec<BreakpointHitInfo> = {
             let mut control = self.inner.control.lock().unwrap();
@@ -514,13 +519,14 @@ impl NodePauseHook {
                 .send(ControlNotification::BreakpointHit(hit));
         }
         self.inner.broadcast_control_state();
-        self.inner.wait_for_node_permit();
+        self.inner.wait_for_node_permit(ctx);
     }
 }
 
 impl Hook for NodePauseHook {
-    fn before_tick(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+    fn before_tick(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
         self.pause_if_matches(
+            ctx,
             |condition, node| {
                 matches!(
                     condition,
@@ -532,8 +538,9 @@ impl Hook for NodePauseHook {
         Ok(())
     }
 
-    fn after_tick(&mut self, _ctx: &mut dyn NodeContext, _status: Status) -> Result<(), NodeError> {
+    fn after_tick(&mut self, ctx: &mut dyn NodeContext, _status: Status) -> Result<(), NodeError> {
         self.pause_if_matches(
+            ctx,
             |condition, node| {
                 matches!(
                     condition,
@@ -547,12 +554,44 @@ impl Hook for NodePauseHook {
 }
 
 impl MonitorInner {
-    /// 在节点 hook 内等待 resume 或消费一次 step；关闭时直接返回。
-    fn wait_for_node_permit(&self) {
+    fn apply_command_in_context(&self, ctx: &mut dyn NodeContext, command: BlackboardEditCommand) {
+        match apply_edit(ctx.blackboard_mut(), &command) {
+            Ok(event) => {
+                ctx.notify(event);
+                let _ = self.control_events.send(ControlNotification::CommandResult(
+                    CommandResultInfo {
+                        request_id: command.request_id,
+                        key: command.key,
+                        ok: true,
+                        error: None,
+                    },
+                ));
+            }
+            Err(message) => {
+                let _ = self.control_events.send(ControlNotification::CommandResult(
+                    CommandResultInfo {
+                        request_id: command.request_id,
+                        key: command.key,
+                        ok: false,
+                        error: Some(message),
+                    },
+                ));
+            }
+        }
+    }
+
+    /// 在节点 hook 内等待 resume 或消费一次 step；等待期间应用排队中的在线黑板编辑。
+    fn wait_for_node_permit(&self, ctx: &mut dyn NodeContext) {
         let mut stepped = false;
         {
             let mut control = self.control.lock().unwrap();
             loop {
+                if let Some(command) = control.pending_commands.pop_front() {
+                    drop(control);
+                    self.apply_command_in_context(ctx, command);
+                    control = self.control.lock().unwrap();
+                    continue;
+                }
                 if control.shutdown {
                     return;
                 }
@@ -594,11 +633,14 @@ impl Observer for MonitorObserver {
 // 在线黑板编辑：类型推断/指定 + JSON 反序列化
 // ---------------------------------------------------------------------------
 
-fn apply_edit(tree: &mut Tree, command: &BlackboardEditCommand) -> Result<ObserverEvent, String> {
+fn apply_edit(
+    blackboard: &mut Blackboard,
+    command: &BlackboardEditCommand,
+) -> Result<ObserverEvent, String> {
     let type_name = match &command.value_type {
         Some(name) => normalize_type(name)?.to_string(),
         None => {
-            let view = tree.blackboard().get_view(&command.key).ok_or_else(|| {
+            let view = blackboard.get_view(&command.key).ok_or_else(|| {
                 "value_type is required when setting a new blackboard key".to_string()
             })?;
             infer_supported_type(view)
@@ -617,7 +659,7 @@ fn apply_edit(tree: &mut Tree, command: &BlackboardEditCommand) -> Result<Observ
         ($($name:literal => $ty:ty),* $(,)?) => {
             match type_name.as_str() {
                 $(
-                    $name => apply_typed::<$ty>(tree, &command.key, &command.value, $name),
+                    $name => apply_typed::<$ty>(blackboard, &command.key, &command.value, $name),
                 )*
                 other => Err(format!("unsupported value_type '{other}'")),
             }
@@ -685,7 +727,7 @@ fn infer_supported_type(view: &ValueView) -> Option<&'static str> {
 }
 
 fn apply_typed<T>(
-    tree: &mut Tree,
+    blackboard: &mut Blackboard,
     key: &str,
     value: &serde_json::Value,
     type_name: &str,
@@ -696,7 +738,7 @@ where
     let parsed: T = serde_json::from_value(value.clone())
         .map_err(|err| format!("invalid value for {type_name}: {err}"))?;
     let typed_key = Key::<T>::new(key.to_string());
-    tree.blackboard_mut()
+    blackboard
         .set(&typed_key, parsed.clone())
         .map_err(|err| err.to_string())?;
     Ok(ObserverEvent::BlackboardChanged(BlackboardChange::written(
