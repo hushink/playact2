@@ -205,13 +205,14 @@ while monitor.before_tick(&mut tree) {
 - `value_type` 省略时按黑板已有条目的类型推断（内置原始类型或已注册 codec）；新 key 必须显式提供 `value_type`。
 - 未注册 codec 的自定义类型不支持在线编辑（返回失败结果，错误说明不支持的类型）。
 - 编辑通过 `Tree::set_blackboard` 写入（类型不匹配会失败）；成功后会通知树上的其他观察者
-  `BlackboardChanged(Written)` 事件（已挂载 `Monitor::observer()` 时同步更新监控镜像）并返回 `command_result(ok=true)`。
+  `BlackboardChanged(Written)` 事件（已挂载 `Monitor::observer()` 时同步更新监控镜像；未挂载时由监控补同步）并返回 `command_result(ok=true)`。
 - 删除（`unset_blackboard`）：通过 `Tree::unset_blackboard` 删除任意类型条目并通知树观察者
   `BlackboardChanged(Removed)`；条目存在时返回 `command_result(ok=true)`；条目不存在时返回 `command_result(ok=false)`，
   `error` 包含 `does not exist`，且不产生黑板事件。
 - 清空（`clear_blackboard`）：调用 `Tree::clear_blackboard` 清空全部条目并按排序后的 key 顺序为每个被移除条目
   通知树观察者 `BlackboardChanged(Removed)`，随后返回 `command_result(ok=true, key="*")`；空黑板清空同样成功且不产生事件。
-- 若未创建/挂载 `MonitorObserver`，排队命令仍会直接更新监控镜像（仅本监控实例可见，不通知其他观察者）。
+- 若未创建/未挂载 `MonitorObserver`（包括调用过 `Monitor::observer()` 但未加入树的情况），排队命令仍通过 `Tree` 黑板方法执行并通知树上其他观察者，
+  监控镜像通过命令应用后的事件/快照同步（不会重复处理已由 `MonitorObserver` 接收的事件）。
 - 在线中止（`halt`）：`node` 省略时调用 `Tree::halt()`，否则调用 `Tree::halt_node(NodeId)`；仅在宿主 tick 边界
   （`before_tick` / `apply_pending_commands`，包括暂停在 tick 边界时）应用并返回 `command_result`。
   若命令在节点 hook 暂停等待期间入队，会保留到当前 tick 结束后的下一次 `before_tick` 再应用（hook 内不会中止当前 tick）。
@@ -229,7 +230,7 @@ while monitor.before_tick(&mut tree) {
   离线回放与状态重建见 7.9 节。
 - v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
 
-### 7.8 v2 测试覆盖（48 个新增测试）
+### 7.8 v2 测试覆盖（49 个新增测试）
 
 - `tests/protocol_v2.rs`（4）：v2 客户端/服务器消息往返与 JSON 标签、断点条件序列化、v2 schema 内容。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
@@ -251,6 +252,7 @@ while monitor.before_tick(&mut tree) {
 - `tests/server_v2_extensions.rs`（2）：WebSocket 端到端 `halt` 命令（单步运行后中止并看到快照回到 `Idle`）、WebSocket 端到端黑板变更断点命中消息与控制状态暂停。
 - `tests/recording_limit.rs`（2）：`set_recording_limit` 上限截断与 `start_recording` 清空/`None` 取消上限、跨多个 tick 达上限后停止追加。
 - `tests/event_capacity.rs`（2）：自定义广播缓冲容量触发 `Lagged` 计数、容量 0 被钳制为 1。
+- `tests/observer_propagation_untracked.rs`（1）：创建过 `Monitor::observer()` 但未挂载到树时，在线编辑仍通知其他树观察者并同步监控镜像。
 
 ### 7.9 录制回放（离线状态重建）
 

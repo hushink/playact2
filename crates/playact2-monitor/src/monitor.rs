@@ -2,7 +2,7 @@
 //! 并承载交互控制（暂停/单步门控、断点、在线黑板编辑、录制）。
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use playact2::{
@@ -80,12 +80,13 @@ struct MonitorInner {
     control_events: broadcast::Sender<ControlNotification>,
     recording: Mutex<RecordingState>,
     installed_node_hooks: Mutex<BTreeSet<u32>>,
-    observer_attached: AtomicBool,
+    event_counter: AtomicU64,
     codecs: Mutex<CodecMap>,
 }
 
 impl MonitorInner {
     fn handle_event(&self, event: ObserverEvent) {
+        self.event_counter.fetch_add(1, Ordering::Relaxed);
         {
             let mut state = self.state.lock().unwrap();
             match &event {
@@ -311,7 +312,7 @@ impl Monitor {
                 control_events,
                 recording: Mutex::new(RecordingState::default()),
                 installed_node_hooks: Mutex::new(BTreeSet::new()),
-                observer_attached: AtomicBool::new(false),
+                event_counter: AtomicU64::new(0),
                 codecs: Mutex::new(BTreeMap::new()),
             }),
         }
@@ -346,7 +347,6 @@ impl Monitor {
 
     /// 创建同步观察者（实现 `Observer`），交给 `TreeBuilder::with_observer`。
     pub fn observer(&self) -> MonitorObserver {
-        self.inner.observer_attached.store(true, Ordering::Relaxed);
         MonitorObserver {
             inner: Arc::clone(&self.inner),
         }
@@ -573,23 +573,23 @@ impl Monitor {
             let mut control = self.inner.control.lock().unwrap();
             control.pending_commands.drain(..).collect()
         };
-        let observer_attached = self.inner.observer_attached.load(Ordering::Relaxed);
         let codecs = self.inner.codec_map();
         for command in commands {
+            let before = self.inner.event_counter.load(Ordering::Relaxed);
             let (request_id, key, result) = if let PendingCommand::Halt { .. } = &command {
                 let (request_id, key, result) = execute_halt_on_tree(tree, &command);
-                if !observer_attached && result.is_ok() {
+                if result.is_ok() && self.inner.event_counter.load(Ordering::Relaxed) == before {
                     self.inner.sync_tree_states(tree);
                 }
                 (request_id, key, result)
-            } else if observer_attached {
-                execute_pending_command_on_tree(tree, &command, &codecs)
             } else {
                 let (request_id, key, result) =
-                    execute_pending_command(tree.blackboard_mut(), &command, &codecs);
+                    execute_pending_command_on_tree(tree, &command, &codecs);
                 let result = result.map(|events| {
-                    for event in events {
-                        self.inner.handle_event(event);
+                    if self.inner.event_counter.load(Ordering::Relaxed) == before {
+                        for event in events {
+                            self.inner.handle_event(event);
+                        }
                     }
                 });
                 (request_id, key, result)
@@ -1073,27 +1073,60 @@ fn execute_pending_command_on_tree(
     tree: &mut Tree,
     command: &PendingCommand,
     codecs: &CodecMap,
-) -> (Option<String>, String, Result<(), String>) {
+) -> (Option<String>, String, Result<Vec<ObserverEvent>, String>) {
     match command {
         PendingCommand::Set(command) => (
             command.request_id.clone(),
             command.key.clone(),
-            apply_edit_on_tree(tree, command, codecs),
+            apply_edit_on_tree(tree, command, codecs).map(|()| {
+                tree.blackboard()
+                    .get_view(&command.key)
+                    .cloned()
+                    .map(|view| {
+                        vec![ObserverEvent::BlackboardChanged(BlackboardChange::written(
+                            command.key.clone(),
+                            view,
+                        ))]
+                    })
+                    .unwrap_or_default()
+            }),
         ),
         PendingCommand::Unset { request_id, key } => (
             request_id.clone(),
             key.clone(),
             if tree.unset_blackboard(key) {
-                Ok(())
+                Ok(vec![ObserverEvent::BlackboardChanged(
+                    BlackboardChange::removed(key.clone()),
+                )])
             } else {
                 Err(format!("blackboard key '{key}' does not exist"))
             },
         ),
         PendingCommand::Clear { request_id } => {
-            tree.clear_blackboard();
-            (request_id.clone(), "*".to_string(), Ok(()))
+            let keys = tree.clear_blackboard();
+            (
+                request_id.clone(),
+                "*".to_string(),
+                Ok(keys
+                    .into_iter()
+                    .map(|key| ObserverEvent::BlackboardChanged(BlackboardChange::removed(key)))
+                    .collect()),
+            )
         }
-        PendingCommand::Halt { .. } => execute_halt_on_tree(tree, command),
+        PendingCommand::Halt { .. } => (
+            command_request_id(command),
+            "*".to_string(),
+            execute_halt_on_tree(tree, command).2.map(|()| Vec::new()),
+        ),
+    }
+}
+
+fn command_request_id(command: &PendingCommand) -> Option<String> {
+    match command {
+        PendingCommand::Set(command) => command.request_id.clone(),
+        PendingCommand::Unset { request_id, .. }
+        | PendingCommand::Clear { request_id }
+        | PendingCommand::Halt { request_id, .. } => request_id.clone(),
     }
 }
 
