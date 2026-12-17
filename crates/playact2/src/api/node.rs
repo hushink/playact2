@@ -114,4 +114,9 @@ pub trait NodeContext {
 
     /// 注入的执行器。
     fn executor(&self) -> &dyn Executor;
+
+    /// 当前 tick 序号（与观察者事件中的 `tick_seq` 一致；自定义/测试上下文默认返回 0）。
+    fn tick_seq(&self) -> u64 {
+        0
+    }
 }

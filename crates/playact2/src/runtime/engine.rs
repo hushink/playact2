@@ -146,6 +146,10 @@ impl NodeContext for RuntimeCtx<'_> {
     fn executor(&self) -> &dyn Executor {
         self.executor
     }
+
+    fn tick_seq(&self) -> u64 {
+        self.tick_seq
+    }
 }
 
 pub(crate) fn execute_tick(

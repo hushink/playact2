@@ -31,6 +31,11 @@ impl Tree {
         self.slots.len()
     }
 
+    /// 当前 tick 序号（每次 `tick_once` 递增，从 0 开始）。
+    pub fn tick_seq(&self) -> u64 {
+        self.tick_seq
+    }
+
     /// 按完整路径查找节点 id。
     pub fn node_id(&self, full_path: &str) -> Option<NodeId> {
         self.slots

@@ -86,7 +86,7 @@
   - 元信息：`node_id() -> NodeId`、`name() -> &str`、`full_path() -> &str`、`child_count() -> usize`。
   - 子节点调度：`tick_child(index) -> Result<TickOutcome, NodeError>`（越界为 `NodeError`）、`halt_child(index) -> Result<(), NodeError>`。
   - 数据：`blackboard() -> &Blackboard`、`blackboard_mut() -> &mut Blackboard`。
-  - 扩展点：`notify(ObserverEvent)`、`clock() -> &dyn Clock`、`executor() -> &dyn Executor`。
+  - 扩展点：`notify(ObserverEvent)`、`clock() -> &dyn Clock`、`executor() -> &dyn Executor`、`tick_seq() -> u64`（当前 tick 序号，自定义上下文默认返回 0）。
 
 ### 2.7 观察者：`Observer`
 
@@ -142,6 +142,7 @@
 
 - **`Tree` 运行入口**（`runtime/tree.rs`）：
   - `tick_once(&mut self) -> Result<NodeState, Error>`：按第 4 节流程 tick 根节点一次（每次递增 `tick_seq`）。
+  - `tick_seq(&self) -> u64`：当前 tick 序号（`Tree` 从 0 开始，首次 tick 后为 1，与节点上下文/观察者事件一致）。
   - `tick_until_complete(&mut self) -> Result<NodeState, Error>`：循环调用内部 tick 步骤直到根节点状态不再是 `Running`；**不内置 sleep/节流**，循环节奏由调用方控制。
   - `halt(&mut self) -> Result<(), Error>`：中止整棵树（根节点按 4.3 处理，控制/装饰节点向运行中的子节点传播）。
   - 只读/注入访问：`root_id()`、`node_count()`、`node_id(full_path)`、`state(id)`、`full_path(id)`、`blackboard()`、`blackboard_mut()`、`tree_snapshot()`、`blackboard_snapshot()`。
