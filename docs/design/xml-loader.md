@@ -33,7 +33,16 @@ let tree = factory.instantiate_tree(&def)?;
   - main 树 ID 不存在时报错。
 - `<BehaviorTree ID="...">`：必须含 ID 与恰好一个根节点元素；重复 ID 报错（被循环/重复 include 跳过的文件不会触发重复）。
 - 普通节点：元素标签名 → `NodeDefKind::Node.registration_name`；属性 → 端口（`name` 属性作为实例名，不进入 ports）；子元素 → `children`。
-- `<TreeNodesModel>`：忽略（Groot2 元数据）。
+- `<TreeNodesModel>`：解析为 `TreeDefinition.models: Vec<NodeModel>`（Groot2 元数据），支持
+  `Action` / `Condition` / `Control` / `Decorator` / `SubTree` 模型及
+  `input_port` / `output_port` / `inout_port` 声明：
+  - 模型 `ID` 与端口 `name` 必须非空；模型 `ID` 重复（含 include 合并后）或同模型内端口名重复报错；
+  - 模型 `description` 支持属性或 `<description>` 子元素（两者同时出现报错）；端口描述支持
+    `description` 属性或元素文本（两者同时出现报错）；
+  - 端口 `type` / `default` 原样保存；
+  - `<MetadataFields>` 被忽略（不保留）；未知模型元素/端口元素报错；
+  - 同一文档内只允许一个 `<TreeNodesModel>`，多个 `<include>` 文件中的模型合并；
+  - 模型仅作为元数据保存/写出；当前加载器尚不应用 `SubTree` 模型声明的默认端口重映射。
 - `<include path="..."/>`：
   - 解析相对**包含它的文件所在目录**；
   - 用规范化路径去重，支持循环/自包含与重复 include（静默跳过已访问文件）；
@@ -56,6 +65,8 @@ let tree = factory.instantiate_tree(&def)?;
   - 嵌套子树同样递归提取；
   - 因此加载 → 写出 → 再加载在常见情形下一次往返结构完全相等；同 ID 不同重映射的子树往返后引用 ID 可能被重命名，但语义等价。
 - 属性值与 ID 会做 XML 转义（`& < > " '`）；元素名/端口名必须是合法 XML 名称（`[A-Za-z_][A-Za-z0-9_.-]*`），否则返回 `LoaderError`。
+- 若 `models` 非空，在所有 `<BehaviorTree>` 之后写出 `<TreeNodesModel>`：模型标签为
+  `Action`/`Condition`/`Control`/`Decorator`/`SubTree`，端口描述写为元素文本，模型描述写为 `<description>` 子元素；空描述/空 `type`/空 `default` 省略。
 - 未展开的 `SubTreeRef` 节点、缺 `ID` 端口或子节点数不为 1 的 `SubTree` 包装节点返回 `LoaderError`。
 - 输出不包含 XML 声明与注释。
 
@@ -64,6 +75,8 @@ let tree = factory.instantiate_tree(&def)?;
 - 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）以及其他 `_` 前缀保留属性：默认加载返回 `LoaderError`（向后兼容）；
   调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
 - `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
+- `TreeNodesModel` 仅保存元数据，不应用 `SubTree` 模型的默认端口值/必填端口校验，也不保留 `<MetadataFields>`。
+- 配置加载器（`playact2-config`）只承载树结构，不携带 `TreeDefinition.models`。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
 
 ## 5. 与上游差异说明
@@ -91,3 +104,9 @@ let tree = factory.instantiate_tree(&def)?;
 - 相同子树去重、同 ID 不同内容自动改名（含端到端运行验证语义）；
 - 属性转义往返；非法 `SubTree` 包装/未展开引用/非法名称报错；
 - 写文件后通过 `load_file` 读回。
+
+`crates/playact2-xml/tests/xml_models.rs`（4 个测试）：
+- 五类模型、三种端口方向、属性/文本描述与 `MetadataFields` 忽略解析；
+- 非法模型/端口/重复 ID/重复端口/冲突描述/未知元素/多 `TreeNodesModel` 报错；
+- 模型写出与往返相等（含描述文本与属性转义、从零构造模型）；
+- 子树模型在子树提取往返后保持不变。

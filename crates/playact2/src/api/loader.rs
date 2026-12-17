@@ -7,6 +7,8 @@ use crate::api::error::LoaderError;
 pub struct TreeDefinition {
     pub id: String,
     pub root: NodeDef,
+    /// 可选的 `TreeNodesModel` 元数据（Groot2 等工具使用的节点/端口声明）。
+    pub models: Vec<NodeModel>,
 }
 
 impl TreeDefinition {
@@ -14,7 +16,145 @@ impl TreeDefinition {
         Self {
             id: id.into(),
             root,
+            models: Vec::new(),
         }
+    }
+
+    pub fn with_models(mut self, models: Vec<NodeModel>) -> Self {
+        self.models = models;
+        self
+    }
+
+    pub fn with_model(mut self, model: NodeModel) -> Self {
+        self.models.push(model);
+        self
+    }
+}
+
+/// `TreeNodesModel` 节点类别（对应 XML 元素标签）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NodeModelKind {
+    Action,
+    Condition,
+    Control,
+    Decorator,
+    SubTree,
+}
+
+impl NodeModelKind {
+    pub const fn element_name(self) -> &'static str {
+        match self {
+            Self::Action => "Action",
+            Self::Condition => "Condition",
+            Self::Control => "Control",
+            Self::Decorator => "Decorator",
+            Self::SubTree => "SubTree",
+        }
+    }
+
+    pub fn from_element_name(name: &str) -> Option<Self> {
+        match name {
+            "Action" => Some(Self::Action),
+            "Condition" => Some(Self::Condition),
+            "Control" => Some(Self::Control),
+            "Decorator" => Some(Self::Decorator),
+            "SubTree" => Some(Self::SubTree),
+            _ => None,
+        }
+    }
+}
+
+/// 模型端口方向（对应 XML 元素标签）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PortModelDirection {
+    Input,
+    Output,
+    InOut,
+}
+
+impl PortModelDirection {
+    pub const fn element_name(self) -> &'static str {
+        match self {
+            Self::Input => "input_port",
+            Self::Output => "output_port",
+            Self::InOut => "inout_port",
+        }
+    }
+
+    pub fn from_element_name(name: &str) -> Option<Self> {
+        match name {
+            "input_port" => Some(Self::Input),
+            "output_port" => Some(Self::Output),
+            "inout_port" => Some(Self::InOut),
+            _ => None,
+        }
+    }
+}
+
+/// 模型中的端口声明。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortModel {
+    pub direction: PortModelDirection,
+    pub name: String,
+    pub type_name: Option<String>,
+    pub default_value: Option<String>,
+    pub description: Option<String>,
+}
+
+impl PortModel {
+    pub fn new(direction: PortModelDirection, name: impl Into<String>) -> Self {
+        Self {
+            direction,
+            name: name.into(),
+            type_name: None,
+            default_value: None,
+            description: None,
+        }
+    }
+
+    pub fn with_type(mut self, type_name: impl Into<String>) -> Self {
+        self.type_name = Some(type_name.into());
+        self
+    }
+
+    pub fn with_default(mut self, default_value: impl Into<String>) -> Self {
+        self.default_value = Some(default_value.into());
+        self
+    }
+
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+}
+
+/// 模型中的节点声明。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeModel {
+    pub kind: NodeModelKind,
+    pub id: String,
+    pub description: Option<String>,
+    pub ports: Vec<PortModel>,
+}
+
+impl NodeModel {
+    pub fn new(kind: NodeModelKind, id: impl Into<String>) -> Self {
+        Self {
+            kind,
+            id: id.into(),
+            description: None,
+            ports: Vec::new(),
+        }
+    }
+
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn with_port(mut self, port: PortModel) -> Self {
+        self.ports.push(port);
+        self
     }
 }
 

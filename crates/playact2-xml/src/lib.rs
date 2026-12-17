@@ -5,7 +5,8 @@
 //! - `<include path="..."/>` 递归包含（相对被包含文件所在目录解析，循环包含自动跳过）；
 //! - `<SubTree ID="..." .../>` 子树展开：端口重映射（`{name}` 指针替换与字面量替换）、
 //!   嵌套子树组合、递归子树检测；展开后生成 `SubTree` 节点包裹子树根；
-//! - `<TreeNodesModel>` 元数据忽略；
+//! - `<TreeNodesModel>` 元数据解析为 `TreeDefinition.models`（Action/Condition/Control/Decorator/SubTree
+//!   及 input/output/inout 端口声明；`MetadataFields` 忽略）；
 //! - `_autoremap` 在共享黑板模型下等价于恒等映射，接受但忽略；
 //! - 默认拒绝 `_failureIf` 等前后置条件脚本属性；通过 [`XmlLoader::with_script_conditions`]
 //!   启用后，这些保留属性按规范顺序保存在节点 `ports` 中，供 `Factory` + `ConditionCompiler` 编译。
@@ -23,8 +24,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use playact2::{
-    LoaderError, NodeDef, NodeDefKind, PortValueDef, PostconditionKind, PreconditionKind,
-    TreeDefinition, TreeLoader, is_condition_attribute,
+    LoaderError, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel, PortModelDirection,
+    PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition, TreeLoader,
+    is_condition_attribute,
 };
 
 /// BehaviorTree.CPP v4 兼容 XML 加载器。
@@ -93,6 +95,7 @@ impl TreeLoader for XmlLoader {
 
 struct ParseContext {
     trees: HashMap<String, NodeDef>,
+    models: Vec<NodeModel>,
     visited: HashSet<PathBuf>,
     base_dir: Option<PathBuf>,
     script_conditions: bool,
@@ -102,6 +105,7 @@ impl ParseContext {
     fn new(base_dir: Option<PathBuf>, script_conditions: bool) -> Self {
         Self {
             trees: HashMap::new(),
+            models: Vec::new(),
             visited: HashSet::new(),
             base_dir,
             script_conditions,
@@ -139,11 +143,20 @@ impl ParseContext {
             None
         };
 
+        let mut model_sections = 0usize;
         for child in root.children().filter(|node| node.is_element()) {
             match child.tag_name().name() {
                 "include" => self.parse_include(&child)?,
                 "BehaviorTree" => self.parse_behavior_tree(&child)?,
-                "TreeNodesModel" => {}
+                "TreeNodesModel" => {
+                    model_sections += 1;
+                    if model_sections > 1 {
+                        return Err(LoaderError::new(
+                            "only one <TreeNodesModel> element is allowed per document",
+                        ));
+                    }
+                    self.parse_tree_nodes_model(&child)?;
+                }
                 other => {
                     return Err(LoaderError::new(format!(
                         "unknown element <{other}> inside <root>"
@@ -152,6 +165,121 @@ impl ParseContext {
             }
         }
         Ok(main)
+    }
+
+    fn parse_tree_nodes_model(
+        &mut self,
+        element: &roxmltree::Node<'_, '_>,
+    ) -> Result<(), LoaderError> {
+        for model_element in element.children().filter(|node| node.is_element()) {
+            let tag = model_element.tag_name().name();
+            let kind = NodeModelKind::from_element_name(tag).ok_or_else(|| {
+                LoaderError::new(format!("unknown element <{tag}> inside <TreeNodesModel>"))
+            })?;
+            let id = model_element
+                .attribute("ID")
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    LoaderError::new(format!(
+                        "<{tag}> in <TreeNodesModel> requires a non-empty ID attribute"
+                    ))
+                })?;
+            if self.models.iter().any(|model| model.id == id) {
+                return Err(LoaderError::new(format!("duplicate node model ID '{id}'")));
+            }
+            let attr_description = model_element
+                .attribute("description")
+                .filter(|value| !value.is_empty())
+                .map(ToString::to_string);
+            let mut child_description: Option<String> = None;
+            let mut ports: Vec<PortModel> = Vec::new();
+            for child in model_element.children().filter(|node| node.is_element()) {
+                let child_tag = child.tag_name().name();
+                if child_tag == "MetadataFields" {
+                    // 上游写入的附加元数据，本实现不保留。
+                    continue;
+                }
+                if child_tag == "description" {
+                    if child.children().any(|node| node.is_element()) {
+                        return Err(LoaderError::new(
+                            "<description> in <TreeNodesModel> must contain only text",
+                        ));
+                    }
+                    if child_description.is_some() {
+                        return Err(LoaderError::new(format!(
+                            "duplicate <description> in node model '{id}'"
+                        )));
+                    }
+                    child_description = trimmed_text(&child);
+                    continue;
+                }
+                let Some(direction) = PortModelDirection::from_element_name(child_tag) else {
+                    return Err(LoaderError::new(format!(
+                        "unknown element <{child_tag}> inside node model '{id}'"
+                    )));
+                };
+                if child.children().any(|node| node.is_element()) {
+                    return Err(LoaderError::new(format!(
+                        "port element <{child_tag}> must not have child elements"
+                    )));
+                }
+                let name = child
+                    .attribute("name")
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| {
+                        LoaderError::new(format!(
+                            "<{child_tag}> in node model '{id}' requires a non-empty 'name' attribute"
+                        ))
+                    })?;
+                if ports.iter().any(|port| port.name == name) {
+                    return Err(LoaderError::new(format!(
+                        "duplicate port name '{name}' in node model '{id}'"
+                    )));
+                }
+                let attr_port_description = child
+                    .attribute("description")
+                    .filter(|value| !value.is_empty())
+                    .map(ToString::to_string);
+                let description = match (attr_port_description, trimmed_text(&child)) {
+                    (Some(_), Some(_)) => {
+                        return Err(LoaderError::new(format!(
+                            "port '{name}' in node model '{id}' has conflicting descriptions"
+                        )));
+                    }
+                    (Some(value), None) | (None, Some(value)) => Some(value),
+                    (None, None) => None,
+                };
+                ports.push(PortModel {
+                    direction,
+                    name: name.to_string(),
+                    type_name: child
+                        .attribute("type")
+                        .filter(|value| !value.is_empty())
+                        .map(ToString::to_string),
+                    default_value: child
+                        .attribute("default")
+                        .filter(|value| !value.is_empty())
+                        .map(ToString::to_string),
+                    description,
+                });
+            }
+            let description = match (attr_description, child_description) {
+                (Some(_), Some(_)) => {
+                    return Err(LoaderError::new(format!(
+                        "node model '{id}' has conflicting descriptions"
+                    )));
+                }
+                (Some(value), None) | (None, Some(value)) => Some(value),
+                (None, None) => None,
+            };
+            self.models.push(NodeModel {
+                kind,
+                id: id.to_string(),
+                description,
+                ports,
+            });
+        }
+        Ok(())
     }
 
     fn parse_include(&mut self, element: &roxmltree::Node<'_, '_>) -> Result<(), LoaderError> {
@@ -243,7 +371,7 @@ impl ParseContext {
         let mut stack = vec![main_id.clone()];
         let remap = HashMap::new();
         let expanded = self.expand_node(raw_root, &remap, &mut stack)?;
-        Ok(TreeDefinition::new(main_id, expanded))
+        Ok(TreeDefinition::new(main_id, expanded).with_models(self.models))
     }
 
     fn expand_node(
@@ -433,6 +561,16 @@ fn append_ordered_conditions(ports: &mut Vec<PortValueDef>, mut conditions: Vec<
         }
     });
     ports.extend(conditions);
+}
+
+fn trimmed_text(element: &roxmltree::Node<'_, '_>) -> Option<String> {
+    let text: String = element
+        .children()
+        .filter(|child| child.is_text())
+        .filter_map(|child| child.text())
+        .collect();
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 fn unsupported_reserved_attribute(name: &str) -> LoaderError {

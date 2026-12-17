@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use playact2::{LoaderError, NodeDef, NodeDefKind, PortValueDef, TreeDefinition};
+use playact2::{LoaderError, NodeDef, NodeDefKind, NodeModel, PortValueDef, TreeDefinition};
 
 /// 将 `TreeDefinition` 写为 BT.CPP v4 兼容 XML。
 #[derive(Debug, Clone, Copy, Default)]
@@ -35,6 +35,13 @@ impl XmlWriter {
             out.push_str(&format!("  <BehaviorTree ID=\"{}\">\n", escape_attr(id)));
             render_node(root, 2, &mut out)?;
             out.push_str("  </BehaviorTree>\n");
+        }
+        if !def.models.is_empty() {
+            out.push_str("  <TreeNodesModel>\n");
+            for model in &def.models {
+                render_model(model, 2, &mut out)?;
+            }
+            out.push_str("  </TreeNodesModel>\n");
         }
         out.push_str("</root>\n");
         Ok(out)
@@ -208,6 +215,63 @@ fn render_node(node: &WriteNode, indent: usize, out: &mut String) -> Result<(), 
             }
         }
     }
+    Ok(())
+}
+
+fn render_model(model: &NodeModel, indent: usize, out: &mut String) -> Result<(), LoaderError> {
+    for port in &model.ports {
+        validate_xml_name(&port.name)?;
+    }
+    let pad = "  ".repeat(indent);
+    let kind = model.kind.element_name();
+    out.push_str(&format!("{pad}<{kind} ID=\"{}\"", escape_attr(&model.id)));
+    let has_description = model
+        .description
+        .as_deref()
+        .is_some_and(|value| !value.is_empty());
+    if model.ports.is_empty() && !has_description {
+        out.push_str(" />\n");
+        return Ok(());
+    }
+    out.push_str(">\n");
+    let child_pad = "  ".repeat(indent + 1);
+    for port in &model.ports {
+        let tag = port.direction.element_name();
+        out.push_str(&format!(
+            "{child_pad}<{tag} name=\"{}\"",
+            escape_attr(&port.name)
+        ));
+        if let Some(type_name) = port.type_name.as_deref().filter(|value| !value.is_empty()) {
+            out.push_str(&format!(" type=\"{}\"", escape_attr(type_name)));
+        }
+        if let Some(default) = port
+            .default_value
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
+            out.push_str(&format!(" default=\"{}\"", escape_attr(default)));
+        }
+        if let Some(description) = port
+            .description
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
+            out.push_str(&format!(">{}</{tag}>\n", escape_attr(description)));
+        } else {
+            out.push_str(" />\n");
+        }
+    }
+    if let Some(description) = model
+        .description
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        out.push_str(&format!(
+            "{child_pad}<description>{}</description>\n",
+            escape_attr(description)
+        ));
+    }
+    out.push_str(&format!("{pad}</{kind}>\n"));
     Ok(())
 }
 
