@@ -1,13 +1,17 @@
 //! 行为树实例与公共运行入口。
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::api::{
     Blackboard, BlackboardChange, BlackboardError, BlackboardSnapshot, BuildError, Clock, Error,
-    Executor, Guard, GuardId, Hook, HookId, Key, NodeId, NodeSnapshot, NodeState, Observer,
-    ObserverEvent, ObserverId, TreeSnapshot, WakeUpSignal,
+    EventMeta, Executor, Guard, GuardId, Hook, HookId, Key, NodeId, NodeSnapshot, NodeState,
+    NodeStateChange, Observer, ObserverEvent, ObserverId, StatusSubscription, TickMonitorInfo,
+    TreeSnapshot, WakeUpSignal,
 };
-use crate::runtime::engine::{Slot, emit, execute_tick, halt_node};
+use crate::runtime::engine::{Runtime, Slot, emit, emit_with_meta, execute_tick, halt_node};
 
 /// 已构建的行为树运行时。
 pub struct Tree {
@@ -19,13 +23,63 @@ pub struct Tree {
     pub(crate) next_observer_id: u64,
     pub(crate) next_guard_id: u64,
     pub(crate) next_hook_id: u64,
+    pub(crate) next_subscription_id: u64,
     pub(crate) clock: Box<dyn Clock>,
     pub(crate) executor: Box<dyn Executor>,
     pub(crate) tick_seq: u64,
+    pub(crate) started_at: Instant,
+    pub(crate) last_tick_duration: Option<Duration>,
     pub(crate) wake_up: WakeUpSignal,
 }
 
+type NodeStatusCallback = Box<dyn FnMut(&NodeStateChange, &EventMeta) + 'static>;
+
+struct NodeStatusObserver {
+    node: NodeId,
+    active: Arc<AtomicBool>,
+    callback: NodeStatusCallback,
+}
+
+impl Observer for NodeStatusObserver {
+    fn on_event(&mut self, _event: &ObserverEvent) {
+        unreachable!("engine emits metadata-aware events")
+    }
+
+    fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
+        if !self.active.load(Ordering::SeqCst) {
+            return;
+        }
+        if let ObserverEvent::NodeStateChanged(change) = event
+            && change.node == self.node
+        {
+            (self.callback)(change, meta);
+        }
+    }
+}
+
 impl Tree {
+    fn emit_event(&mut self, event: ObserverEvent) {
+        emit(
+            &mut self.observers,
+            &event,
+            self.clock.as_ref(),
+            self.started_at,
+        );
+    }
+
+    fn ensure_node_exists(&self, node: NodeId) -> Result<(), Error> {
+        let idx = node.raw() as usize;
+        if idx >= self.slots.len() || self.slots[idx].node.is_none() {
+            return Err(BuildError::new(format!("unknown node id {}", node.raw())).into());
+        }
+        Ok(())
+    }
+
+    /// 最近一次 `tick_once` 的根 tick 耗时（来自注入时钟）。
+    pub fn last_tick_duration(&self) -> Option<Duration> {
+        self.last_tick_duration
+    }
+
     /// 根节点 id。
     pub fn root_id(&self) -> NodeId {
         self.root
@@ -33,12 +87,56 @@ impl Tree {
 
     /// 运行期追加观察者：从下一次事件起与构建期注入的观察者一同同步接收事件；
     /// 返回的 [`ObserverId`] 可用于 [`Tree::remove_observer`]。
-    pub fn add_observer(&mut self, observer: Box<dyn Observer>) -> ObserverId {
+    pub fn add_observer(&mut self, mut observer: Box<dyn Observer>) -> ObserverId {
+        let snapshot = self.tree_snapshot();
+        observer.on_tree_snapshot(&snapshot);
         let id = ObserverId::new(self.next_observer_id);
         self.next_observer_id += 1;
         self.observers.push(observer);
         self.observer_ids.push(Some(id));
         id
+    }
+
+    /// 订阅指定节点的状态变化；回调收到变化与事件元数据。
+    /// 返回句柄，`cancel()` 或 `Drop` 后停止回调。
+    pub fn subscribe_status_change<F>(
+        &mut self,
+        node: NodeId,
+        callback: F,
+    ) -> Result<StatusSubscription, Error>
+    where
+        F: FnMut(&NodeStateChange, &EventMeta) + 'static,
+    {
+        self.ensure_node_exists(node)?;
+        let id = self.next_subscription_id;
+        self.next_subscription_id += 1;
+        let active = Arc::new(AtomicBool::new(true));
+        self.observers.push(Box::new(NodeStatusObserver {
+            node,
+            active: Arc::clone(&active),
+            callback: Box::new(callback),
+        }));
+        self.observer_ids.push(None);
+        Ok(StatusSubscription::new(id, active))
+    }
+
+    /// 设置（或替换）节点的 tick 监视回调；仅在节点真实 `tick()` 成功返回后调用。
+    pub fn set_tick_monitor_callback<F>(&mut self, node: NodeId, callback: F) -> Result<(), Error>
+    where
+        F: FnMut(&TickMonitorInfo) + 'static,
+    {
+        self.ensure_node_exists(node)?;
+        self.slots[node.raw() as usize].tick_monitor = Some(Box::new(callback));
+        Ok(())
+    }
+
+    /// 清除节点的 tick 监视回调；返回此前是否存在。
+    pub fn clear_tick_monitor_callback(&mut self, node: NodeId) -> Result<bool, Error> {
+        self.ensure_node_exists(node)?;
+        Ok(self.slots[node.raw() as usize]
+            .tick_monitor
+            .take()
+            .is_some())
     }
 
     /// 移除运行期追加的观察者；返回是否存在并被移除（构建期注入的观察者不可以此方式移除）。
@@ -88,10 +186,9 @@ impl Tree {
     pub fn clear_blackboard(&mut self) -> Vec<String> {
         let keys = self.blackboard.clear();
         for key in &keys {
-            emit(
-                &mut self.observers,
-                &ObserverEvent::BlackboardChanged(BlackboardChange::removed(key.clone())),
-            );
+            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
+                key.clone(),
+            )));
         }
         keys
     }
@@ -118,17 +215,15 @@ impl Tree {
         self.blackboard.replace_entries_from(backup);
         for key in before_keys {
             if !backup.contains(&key) {
-                emit(
-                    &mut self.observers,
-                    &ObserverEvent::BlackboardChanged(BlackboardChange::removed(key)),
-                );
+                self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
+                    key,
+                )));
             }
         }
         for (key, view) in backup.snapshot().entries {
-            emit(
-                &mut self.observers,
-                &ObserverEvent::BlackboardChanged(BlackboardChange::written(key, view)),
-            );
+            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::written(
+                key, view,
+            )));
         }
     }
 
@@ -164,13 +259,10 @@ impl Tree {
     {
         self.blackboard.set(key, value)?;
         if let Some(view) = self.blackboard.get_view(key.name()).cloned() {
-            emit(
-                &mut self.observers,
-                &ObserverEvent::BlackboardChanged(BlackboardChange::written(
-                    key.name().to_string(),
-                    view,
-                )),
-            );
+            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::written(
+                key.name().to_string(),
+                view,
+            )));
         }
         Ok(())
     }
@@ -182,10 +274,9 @@ impl Tree {
     {
         let removed = self.blackboard.remove(key)?;
         if removed.is_some() {
-            emit(
-                &mut self.observers,
-                &ObserverEvent::BlackboardChanged(BlackboardChange::removed(key.name())),
-            );
+            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
+                key.name(),
+            )));
         }
         Ok(removed)
     }
@@ -194,10 +285,9 @@ impl Tree {
     pub fn unset_blackboard(&mut self, key: &str) -> bool {
         let existed = self.blackboard.unset(key);
         if existed {
-            emit(
-                &mut self.observers,
-                &ObserverEvent::BlackboardChanged(BlackboardChange::removed(key)),
-            );
+            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
+                key.to_string(),
+            )));
         }
         existed
     }
@@ -210,10 +300,10 @@ impl Tree {
     ) -> Result<bool, BlackboardError> {
         let copied = self.blackboard.copy_entry(source, target)?;
         if copied && let Some(view) = self.blackboard.get_view(target).cloned() {
-            emit(
-                &mut self.observers,
-                &ObserverEvent::BlackboardChanged(BlackboardChange::written(target, view)),
-            );
+            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::written(
+                target.to_string(),
+                view,
+            )));
         }
         Ok(copied)
     }
@@ -321,31 +411,56 @@ impl Tree {
     pub fn tick_once(&mut self) -> Result<NodeState, Error> {
         self.tick_seq += 1;
         let seq = self.tick_seq;
-        emit(
+        let tick_started = self.clock.now();
+        let start_meta = EventMeta {
+            timestamp: tick_started,
+            elapsed: tick_started.saturating_duration_since(self.started_at),
+            tick_duration: None,
+        };
+        emit_with_meta(
             &mut self.observers,
             &ObserverEvent::TreeTickStarted { sequence: seq },
+            &start_meta,
         );
+        let started_at = self.started_at;
         match execute_tick(
             &mut self.slots,
             &mut self.blackboard,
             &mut self.observers,
-            self.clock.as_ref(),
-            self.executor.as_ref(),
+            Runtime {
+                clock: self.clock.as_ref(),
+                executor: self.executor.as_ref(),
+                started_at,
+            },
             seq,
             self.root,
         ) {
             Ok(_outcome) => {
                 let root_state = self.slots[self.root.raw() as usize].state;
-                emit(
+                let tick_finished = self.clock.now();
+                let tick_duration = tick_finished.saturating_duration_since(tick_started);
+                self.last_tick_duration = Some(tick_duration);
+                let finish_meta = EventMeta {
+                    timestamp: tick_finished,
+                    elapsed: tick_finished.saturating_duration_since(started_at),
+                    tick_duration: Some(tick_duration),
+                };
+                emit_with_meta(
                     &mut self.observers,
                     &ObserverEvent::TreeTickFinished {
                         sequence: seq,
                         root_state,
                     },
+                    &finish_meta,
                 );
                 Ok(root_state)
             }
-            Err(err) => Err(Error::Node(err)),
+            Err(err) => {
+                let tick_finished = self.clock.now();
+                self.last_tick_duration =
+                    Some(tick_finished.saturating_duration_since(tick_started));
+                Err(Error::Node(err))
+            }
         }
     }
 
@@ -370,12 +485,16 @@ impl Tree {
         if node.raw() as usize >= self.slots.len() {
             return Err(BuildError::new(format!("unknown node id {}", node.raw())).into());
         }
+        let started_at = self.started_at;
         halt_node(
             &mut self.slots,
             &mut self.blackboard,
             &mut self.observers,
-            self.clock.as_ref(),
-            self.executor.as_ref(),
+            Runtime {
+                clock: self.clock.as_ref(),
+                executor: self.executor.as_ref(),
+                started_at,
+            },
             self.tick_seq,
             node,
         )

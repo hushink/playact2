@@ -10,17 +10,34 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use playact2::{BlackboardChangeKind, NodeState, Observer, ObserverEvent, ValueView};
+use playact2::{
+    BlackboardChangeKind, EventMeta, NodeId, NodeState, Observer, ObserverEvent, TreeSnapshot,
+    ValueView,
+};
 use serde::{Deserialize, Serialize};
 
+mod audit;
+mod btlog;
 mod codec;
+mod console;
+mod minitrace;
 mod replay;
+#[cfg(feature = "sqlite")]
+mod sqlite;
+pub use audit::{AuditLogLine, TimestampType, read_audit_jsonl, read_audit_jsonl_file};
+pub use btlog::{
+    BTLOG_MAGIC, BtLogError, BtLogFile, BtLogTransition, FileLogger2, read_btlog, read_btlog_file,
+};
 pub use codec::{JsonLogValueCodec, LogValueCodec};
+pub use console::StdCoutLogger;
+pub use minitrace::MinitraceLogger;
 pub use replay::{
     LogNodeError, LogReadError, LogReplay, LogReplayState, read_jsonl, read_jsonl_file,
 };
+#[cfg(feature = "sqlite")]
+pub use sqlite::{SqliteExtraContext, SqliteLogError, SqliteLogger};
 
 // ---------------------------------------------------------------------------
 // JSON Lines 事件日志
@@ -206,6 +223,11 @@ pub struct JsonlLogger {
     codecs: Vec<Box<dyn LogValueCodec>>,
     rotation: Option<RotationState>,
     lock_file: Option<File>,
+    enabled: bool,
+    show_transition_to_idle: bool,
+    timestamp_type: TimestampType,
+    audit_metadata: bool,
+    first_elapsed: Option<Duration>,
 }
 
 impl JsonlLogger {
@@ -218,7 +240,64 @@ impl JsonlLogger {
             codecs: Vec::new(),
             rotation: None,
             lock_file: None,
+            enabled: true,
+            show_transition_to_idle: true,
+            timestamp_type: TimestampType::Absolute,
+            audit_metadata: false,
+            first_elapsed: None,
         }
+    }
+
+    /// 启用/禁用日志记录（禁用后忽略所有事件）。
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// 设置时间戳语义（默认 `Absolute`：自树创建起的引擎耗时）。
+    pub fn set_timestamp_type(&mut self, timestamp_type: TimestampType) {
+        self.timestamp_type = timestamp_type;
+    }
+
+    pub fn timestamp_type(&self) -> TimestampType {
+        self.timestamp_type
+    }
+
+    /// 是否记录转换到 `Idle` 的状态事件（默认 `true`）。
+    pub fn enable_transition_to_idle(&mut self, enable: bool) {
+        self.show_transition_to_idle = enable;
+    }
+
+    pub fn shows_transition_to_idle(&self) -> bool {
+        self.show_transition_to_idle
+    }
+
+    /// 是否在每行附带 `tick_duration_us` 等审计字段（默认 `false`，保持既有 JSONL 行格式）。
+    pub fn set_audit_metadata(&mut self, audit_metadata: bool) {
+        self.audit_metadata = audit_metadata;
+    }
+
+    pub fn with_audit_metadata(mut self, audit_metadata: bool) -> Self {
+        self.audit_metadata = audit_metadata;
+        self
+    }
+
+    pub fn audit_metadata(&self) -> bool {
+        self.audit_metadata
+    }
+
+    fn timestamp_us(&mut self, meta: &EventMeta) -> u64 {
+        let elapsed = match self.timestamp_type {
+            TimestampType::Absolute => meta.elapsed,
+            TimestampType::Relative => {
+                let first = *self.first_elapsed.get_or_insert(meta.elapsed);
+                meta.elapsed.saturating_sub(first)
+            }
+        };
+        elapsed.as_micros().min(u64::MAX as u128) as u64
     }
 
     /// 追加自定义黑板值编码器；按注册顺序调用，首个返回 `Some` 的 codec 生效。
@@ -374,12 +453,41 @@ impl JsonlLogger {
 
 impl Observer for JsonlLogger {
     fn on_event(&mut self, event: &ObserverEvent) {
-        let elapsed = self.started.elapsed().as_micros().min(u64::MAX as u128) as u64;
-        let line = LogLine {
-            elapsed_us: elapsed,
-            event: LogEvent::from_event_with(event, &self.codecs),
+        let meta = EventMeta {
+            timestamp: Instant::now(),
+            elapsed: self.started.elapsed(),
+            tick_duration: None,
         };
-        let text = match serde_json::to_string(&line) {
+        self.on_event_with_meta(event, &meta);
+    }
+
+    fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
+        if !self.enabled {
+            return;
+        }
+        if let ObserverEvent::NodeStateChanged(change) = event
+            && change.new == NodeState::Idle
+            && !self.show_transition_to_idle
+        {
+            return;
+        }
+        let elapsed_us = self.timestamp_us(meta);
+        let tick_duration_us = meta
+            .tick_duration
+            .map(|duration| duration.as_micros().min(u64::MAX as u128) as u64);
+        let event = LogEvent::from_event_with(event, &self.codecs);
+        let text = if self.audit_metadata {
+            let line = AuditLogLine {
+                elapsed_us,
+                tick_duration_us,
+                event,
+            };
+            serde_json::to_string(&line)
+        } else {
+            let line = LogLine { elapsed_us, event };
+            serde_json::to_string(&line)
+        };
+        let text = match text {
             Ok(text) => text,
             Err(err) => {
                 self.last_error = Some(err.to_string());
@@ -403,6 +511,12 @@ impl Observer for JsonlLogger {
             self.last_error = Some(err.to_string());
         }
     }
+
+    fn flush(&mut self) {
+        if let Err(err) = JsonlLogger::flush(self) {
+            self.last_error = Some(err.to_string());
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -423,12 +537,16 @@ pub struct NodeStatistics {
     pub last_result: LogNodeState,
     /// 状态转换次数（不含转换到 `Idle`）。
     pub transitions_count: u64,
+    /// 最近一次状态转换时的引擎时钟时间（自树创建起）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_timestamp: Option<Duration>,
 }
 
 impl NodeStatistics {
-    fn record_state(&mut self, state: NodeState) {
+    fn record_state(&mut self, state: NodeState, timestamp: Option<Duration>) {
         let state = LogNodeState::from(state);
         self.current_status = state;
+        self.last_timestamp = timestamp;
         match state {
             LogNodeState::Idle => {}
             LogNodeState::Running => self.running += 1,
@@ -453,34 +571,93 @@ pub struct TreeStatistics {
     pub nodes: BTreeMap<u32, NodeStatistics>,
 }
 
+#[derive(Default)]
+struct StatisticsState {
+    stats: TreeStatistics,
+    path_to_uid: BTreeMap<String, u32>,
+    uid_to_path: BTreeMap<u32, String>,
+}
+
+impl StatisticsState {
+    fn reset(&mut self) {
+        self.stats = TreeStatistics::default();
+    }
+
+    fn get_by_path(&self, path: &str) -> Option<NodeStatistics> {
+        let uid = self.path_to_uid.get(path)?;
+        self.stats.nodes.get(uid).cloned()
+    }
+
+    fn get_by_uid(&self, uid: NodeId) -> Option<NodeStatistics> {
+        self.stats.nodes.get(&uid.raw()).cloned()
+    }
+}
+
 /// 可跨线程查询统计的句柄（可 Clone）。
 #[derive(Clone)]
 pub struct StatisticsHandle {
-    inner: Arc<Mutex<TreeStatistics>>,
+    inner: Arc<Mutex<StatisticsState>>,
 }
 
 impl StatisticsHandle {
     /// 当前统计快照。
     pub fn stats(&self) -> TreeStatistics {
-        self.inner.lock().unwrap().clone()
+        self.inner.lock().unwrap().stats.clone()
     }
 
-    /// 清零统计。
+    /// 当前统计快照（`stats()` 的别名）。
+    pub fn statistics(&self) -> TreeStatistics {
+        self.stats()
+    }
+
+    /// 清零统计（保留节点路径映射）。
     pub fn reset(&self) {
-        *self.inner.lock().unwrap() = TreeStatistics::default();
+        self.inner.lock().unwrap().reset();
+    }
+
+    /// 清零统计（`reset()` 的别名）。
+    pub fn reset_statistics(&self) {
+        self.reset();
+    }
+
+    pub fn path_to_uid(&self, path: &str) -> Option<NodeId> {
+        self.inner
+            .lock()
+            .unwrap()
+            .path_to_uid
+            .get(path)
+            .copied()
+            .map(NodeId::new)
+    }
+
+    pub fn uid_to_path(&self, uid: NodeId) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .uid_to_path
+            .get(&uid.raw())
+            .cloned()
+    }
+
+    pub fn get_statistics_by_path(&self, path: &str) -> Option<NodeStatistics> {
+        self.inner.lock().unwrap().get_by_path(path)
+    }
+
+    pub fn get_statistics_by_uid(&self, uid: NodeId) -> Option<NodeStatistics> {
+        self.inner.lock().unwrap().get_by_uid(uid)
     }
 }
 
 /// 统计观察者：累计树 tick 计数与节点状态转换/错误计数。
 #[derive(Clone)]
 pub struct StatisticsObserver {
-    inner: Arc<Mutex<TreeStatistics>>,
+    inner: Arc<Mutex<StatisticsState>>,
 }
 
 impl StatisticsObserver {
     pub fn new() -> Self {
         Self {
-            inner: Arc::new(Mutex::new(TreeStatistics::default())),
+            inner: Arc::new(Mutex::new(StatisticsState::default())),
         }
     }
 
@@ -493,14 +670,51 @@ impl StatisticsObserver {
 
     /// 当前统计快照。
     pub fn stats(&self) -> TreeStatistics {
-        self.inner.lock().unwrap().clone()
+        self.inner.lock().unwrap().stats.clone()
+    }
+
+    /// 当前统计快照（`stats()` 的别名）。
+    pub fn statistics(&self) -> TreeStatistics {
+        self.stats()
+    }
+
+    /// 清零统计（保留节点路径映射）。
+    pub fn reset_statistics(&self) {
+        self.inner.lock().unwrap().reset();
+    }
+
+    pub fn path_to_uid(&self, path: &str) -> Option<NodeId> {
+        self.inner
+            .lock()
+            .unwrap()
+            .path_to_uid
+            .get(path)
+            .copied()
+            .map(NodeId::new)
+    }
+
+    pub fn uid_to_path(&self, uid: NodeId) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .uid_to_path
+            .get(&uid.raw())
+            .cloned()
+    }
+
+    pub fn get_statistics_by_path(&self, path: &str) -> Option<NodeStatistics> {
+        self.inner.lock().unwrap().get_by_path(path)
+    }
+
+    pub fn get_statistics_by_uid(&self, uid: NodeId) -> Option<NodeStatistics> {
+        self.inner.lock().unwrap().get_by_uid(uid)
     }
 
     /// 消费观察者得到统计（若还有句柄存在则返回克隆）。
     pub fn into_stats(self) -> TreeStatistics {
         match Arc::try_unwrap(self.inner) {
-            Ok(mutex) => mutex.into_inner().unwrap(),
-            Err(inner) => inner.lock().unwrap().clone(),
+            Ok(mutex) => mutex.into_inner().unwrap().stats,
+            Err(inner) => inner.lock().unwrap().stats.clone(),
         }
     }
 }
@@ -513,21 +727,50 @@ impl Default for StatisticsObserver {
 
 impl Observer for StatisticsObserver {
     fn on_event(&mut self, event: &ObserverEvent) {
-        let mut stats = self.inner.lock().unwrap();
+        let meta = EventMeta {
+            timestamp: Instant::now(),
+            elapsed: Duration::ZERO,
+            tick_duration: None,
+        };
+        self.on_event_with_meta(event, &meta);
+    }
+
+    fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
+        let mut state = self.inner.lock().unwrap();
         match event {
-            ObserverEvent::TreeTickStarted { .. } => stats.ticks_started += 1,
-            ObserverEvent::TreeTickFinished { .. } => stats.ticks_finished += 1,
+            ObserverEvent::TreeTickStarted { .. } => state.stats.ticks_started += 1,
+            ObserverEvent::TreeTickFinished { .. } => state.stats.ticks_finished += 1,
             ObserverEvent::NodeStateChanged(change) => {
-                stats
+                state
+                    .stats
                     .nodes
                     .entry(change.node.raw())
                     .or_default()
-                    .record_state(change.new);
+                    .record_state(change.new, Some(meta.elapsed));
             }
             ObserverEvent::NodeError(error) => {
-                stats.nodes.entry(error.node.raw()).or_default().errors += 1;
+                state
+                    .stats
+                    .nodes
+                    .entry(error.node.raw())
+                    .or_default()
+                    .errors += 1;
             }
             ObserverEvent::BlackboardChanged(_) => {}
+        }
+    }
+
+    fn on_tree_snapshot(&mut self, snapshot: &TreeSnapshot) {
+        let mut state = self.inner.lock().unwrap();
+        state.path_to_uid.clear();
+        state.uid_to_path.clear();
+        for node in &snapshot.nodes {
+            let uid = node.id.raw();
+            state
+                .path_to_uid
+                .entry(node.full_path.clone())
+                .or_insert(uid);
+            state.uid_to_path.insert(uid, node.full_path.clone());
         }
     }
 }

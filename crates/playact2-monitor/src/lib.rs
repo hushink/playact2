@@ -22,5 +22,8 @@ mod server;
 pub use codec::{JsonValueCodec, MonitorValueCodec};
 pub use monitor::{Monitor, MonitorObserver};
 pub use protocol::*;
-pub use replay::{Replay, ReplayNodeError, ReplayState};
+pub use replay::{
+    AuditRecording, AuditReplay, AuditReplayState, ControlAuditAction, ControlAuditRecord,
+    RecordedMonitorEvent, Replay, ReplayNodeError, ReplayState,
+};
 pub use server::{MonitorError, MonitorServer, MonitorServerConfig};

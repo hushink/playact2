@@ -1,8 +1,12 @@
 //! 同步观察者回调与事件类型。
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use crate::api::manifest::NodeKind;
 use crate::api::node::NodeId;
-use crate::api::status::NodeState;
+use crate::api::status::{NodeState, Status};
 use crate::api::value::ValueView;
 
 /// 节点状态转换事件。
@@ -66,9 +70,76 @@ pub enum ObserverEvent {
     NodeError(NodeErrorEvent),
 }
 
+/// 事件附带的引擎时钟时间元数据。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventMeta {
+    /// 事件发生时注入时钟的 `Instant`。
+    pub timestamp: Instant,
+    /// 自 `Tree` 构建以来的引擎时钟耗时。
+    pub elapsed: Duration,
+    /// 仅 `TreeTickFinished` 事件携带本次根 tick 耗时；其他事件为 `None`。
+    pub tick_duration: Option<Duration>,
+}
+
+/// 节点 tick 监视回调收到的信息。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TickMonitorInfo {
+    pub node: NodeId,
+    /// 节点 `tick()` 返回的原始状态（post-tick hook 覆盖前）。
+    pub status: Status,
+    /// 本次节点 `tick()` 的引擎时钟耗时。
+    pub duration: Duration,
+    /// tick 结束时的引擎时钟时刻。
+    pub timestamp: Instant,
+    /// 所属树 tick 序号。
+    pub tick_seq: u64,
+}
+
 /// 同步观察者回调 trait；由引擎在事件发生时同步调用。
 pub trait Observer {
     fn on_event(&mut self, event: &ObserverEvent);
+
+    /// 带引擎时钟元数据的回调；默认转发到 [`Observer::on_event`]。
+    fn on_event_with_meta(&mut self, event: &ObserverEvent, _meta: &EventMeta) {
+        self.on_event(event);
+    }
+
+    /// 树构建完成或运行期追加观察者时收到当前树快照（默认忽略）。
+    fn on_tree_snapshot(&mut self, _snapshot: &TreeSnapshot) {}
+
+    /// 刷出缓冲（默认无操作）。
+    fn flush(&mut self) {}
+}
+
+/// 逐节点状态订阅句柄；`cancel()` 或 `Drop` 后不再收到回调。
+#[derive(Debug)]
+pub struct StatusSubscription {
+    id: u64,
+    active: Arc<AtomicBool>,
+}
+
+impl StatusSubscription {
+    pub(crate) fn new(id: u64, active: Arc<AtomicBool>) -> Self {
+        Self { id, active }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    pub fn cancel(&self) {
+        self.active.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Drop for StatusSubscription {
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }
 
 /// 运行期追加观察者的句柄标识（由 `Tree::add_observer` 返回，用于 `Tree::remove_observer`）。

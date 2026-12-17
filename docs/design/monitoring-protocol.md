@@ -51,15 +51,17 @@
 | `unset_blackboard` | `request_id?`, `key` | 在线删除黑板条目（应用时机同上） |
 | `clear_blackboard` | `request_id?` | 在线清空黑板全部条目（应用时机同上；`command_result.key` 为 `"*"`） |
 | `halt` | `request_id?`, `node?` | 在线中止整棵树（省略 `node`，结果 key 为 `"*"`）或指定节点（结果 key 为节点编号，节点越界报错）；在宿主 tick 边界应用 |
-| `start_recording` | — | 清空并开始录制观察者事件 |
+| `start_recording` | — | 清空并开始录制观察者事件（同时捕获初始树/黑板快照） |
 | `stop_recording` | — | 停止录制（保留已录制事件） |
 | `get_recording` | — | 取回已录制事件列表 |
+| `get_audit_recording` | — | 取回完整 `AuditRecording`（初始快照 + 带时间戳事件 + 控制命令审计） |
+| `set_event_timestamps` | `enabled: bool` | 切换实时事件流为 `timestamped_event`，服务端返回 `event_timestamps` 确认 |
 
 ### 3.2 服务器 → 客户端（`ServerMessage`）
 
 | type | 字段 | 说明 |
 |---|---|---|
-| `welcome` | `server_version`, `capabilities: [String]` | 握手成功；capabilities 为 `tree_snapshot`、`state_stream`、`blackboard_snapshot`、`blackboard_changes`、`interactive`、`control`、`breakpoints`、`blackboard_edit`、`recording` |
+| `welcome` | `server_version`, `capabilities: [String]` | 握手成功；capabilities 为 `tree_snapshot`、`state_stream`、`blackboard_snapshot`、`blackboard_changes`、`interactive`、`control`、`breakpoints`、`blackboard_edit`、`recording`、`audit_recording`、`event_timestamps`、`heartbeat` |
 | `tree_snapshot` | `tree: MonitorTreeSnapshot` | `{root: u32, nodes: [{id, name, full_path, kind, state, children}]}` |
 | `blackboard_snapshot` | `blackboard: {entries: [{key, value}]}` | 按 key 排序；`value: {type_name, value?: any}` |
 | `event` | `event: MonitorEvent` | 握手成功后自动推送的实时事件流 |
@@ -68,6 +70,10 @@
 | `blackboard_breakpoint_hit` | `id`, `key`, `message` | 黑板变更断点命中通知（`key` 为实际发生变更的条目名；同时控制状态置为暂停） |
 | `command_result` | `request_id?`, `key`, `ok`, `error?` | 在线黑板编辑/中止结果 |
 | `recording` | `events: [MonitorEvent]` | 回应 `get_recording` |
+| `audit_recording` | `recording: AuditRecording` | 回应 `get_audit_recording` |
+| `timestamped_event` | `record: RecordedMonitorEvent` | 开启 `set_event_timestamps` 后的实时事件（含 `elapsed_us` / `tick_duration_us?`） |
+| `event_timestamps` | `enabled: bool` | 对 `set_event_timestamps` 的确认 |
+| `heartbeat` | `elapsed_ms: u64` | 配置 `with_heartbeat_interval` 后周期性发送 |
 | `error` | `code`, `message` | 稳定 code：`invalid_message`、`unsupported_protocol_version`、`hello_expected`、`unauthorized`、`unexpected_message`、`snapshot_unavailable`、`events_lagged`、`unknown_breakpoint`、`control_lagged` |
 
 `event.type` 取值：
@@ -87,6 +93,22 @@
   `MonitorValueCodec`（`JsonValueCodec<T>` 基于 `serde::Serialize`/`DeserializeOwned`），使自定义类型
   在快照、实时事件流、录制与回放中附带 JSON `value`；未注册 codec 的自定义类型 `value` 省略（`None`）。
 - `Monitor::monitor_value` / `Monitor::monitor_event` 使用已注册 codec 做编码（服务器事件推送与录制均走此路径）。
+
+### 3.4 审计录制与时间戳
+
+- `Monitor::with_clock(Arc<dyn Clock>)` 可注入时钟（默认 `SystemClock`）；事件时间来自核心 `EventMeta`（引擎注入时钟），
+  控制命令时间以同一时钟相对树起始时刻计算。
+- `AuditRecording`：
+  - `initial_tree: Option<MonitorTreeSnapshot>`、`initial_blackboard: Option<MonitorBlackboardSnapshot>`（`start_recording` 时捕获）；
+  - `events: Vec<RecordedMonitorEvent>`，每项 `{ elapsed_us, tick_duration_us?, event }`；
+  - `commands: Vec<ControlAuditRecord>`，每项 `{ elapsed_us, action }`，`action` 覆盖暂停/恢复/单步、
+    添加/删除断点、黑板编辑/删除/清空、halt 与停止录制。
+- 访问接口：`Monitor::audit_recording()`、`recorded_records()`、`recorded_commands()`、`replay_audit_recording()`；
+  `AuditRecording::{to_json, from_json, to_json_file, from_json_file}`；`AuditReplay` 从初始快照开始回放，
+  `AuditReplayState` 包含 `tree`、`nodes`、`blackboard`、`root_state`、`tick_sequence`、`elapsed_us`、
+  `tick_duration_us`、`commands`、`events_applied` 与 `errors`。
+- `MonitorServerConfig::with_heartbeat_interval(Duration)` 周期发送 `heartbeat`；
+  `with_handshake_timeout(Duration)` 限制完成 `Hello` 握手的等待时间，超时关闭连接。
 
 ## 4. 接入方式
 
@@ -114,6 +136,12 @@ tokio::spawn(server.run());
   调用时发出 `BlackboardChanged` 事件；`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入/删除
   不会产生事件（镜像也不会更新）；若只需本进程内感知任意写入（含 `blackboard_mut()`），可使用
   `Blackboard::subscribe_entry` 条目订阅。
+
+### 4.1 审计测试覆盖
+
+`tests/audit_recording.rs`（2）：初始快照/时间戳/tick 耗时/控制审计与 `AuditReplay`/JSON 往返；
+`tests/protocol_audit.rs`（1）：`get_audit_recording`/`audit_recording`/`timestamped_event`/`event_timestamps`/`heartbeat` 线格式与 schema；
+`tests/audit_server.rs`（4）：协议获取审计录制、实时时间戳事件流、心跳、握手超时关闭。
 
 ## 5. 连接生命周期
 

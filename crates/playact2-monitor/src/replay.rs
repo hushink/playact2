@@ -5,7 +5,14 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::protocol::{MonitorBlackboardChange, MonitorEvent, MonitorNodeState, MonitorValue};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::protocol::{
+    BreakpointCondition, MonitorBlackboardChange, MonitorBlackboardSnapshot, MonitorEvent,
+    MonitorNodeState, MonitorTreeSnapshot, MonitorValue,
+};
 
 /// 回放中累计的节点错误。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +80,280 @@ impl ReplayState {
             state.apply(event);
         }
         state
+    }
+}
+
+/// 带时间戳/tick 耗时的录制事件记录。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RecordedMonitorEvent {
+    pub elapsed_us: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_duration_us: Option<u64>,
+    pub event: MonitorEvent,
+}
+
+/// 控制面操作的审计动作。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ControlAuditAction {
+    Pause,
+    Resume,
+    Step,
+    AddBreakpoint {
+        id: String,
+        condition: BreakpointCondition,
+    },
+    RemoveBreakpoint {
+        id: String,
+        removed: bool,
+    },
+    SetBlackboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        key: String,
+        value: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value_type: Option<String>,
+    },
+    UnsetBlackboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        key: String,
+    },
+    ClearBlackboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
+    Halt {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+    },
+    StopRecording,
+}
+
+/// 带时间戳的控制面审计记录。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ControlAuditRecord {
+    pub elapsed_us: u64,
+    pub action: ControlAuditAction,
+}
+
+/// 完整审计录制文档：初始树/黑板快照 + 带时间戳事件 + 控制命令审计。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AuditRecording {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_tree: Option<MonitorTreeSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_blackboard: Option<MonitorBlackboardSnapshot>,
+    #[serde(default)]
+    pub events: Vec<RecordedMonitorEvent>,
+    #[serde(default)]
+    pub commands: Vec<ControlAuditRecord>,
+}
+
+impl AuditRecording {
+    pub fn to_json(&self) -> Result<String, io::Error> {
+        serde_json::to_string(self)
+            .map_err(|err| io::Error::other(format!("failed to serialize audit recording: {err}")))
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, io::Error> {
+        serde_json::from_str(json).map_err(|err| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid audit recording JSON: {err}"),
+            )
+        })
+    }
+
+    pub fn to_json_file(&self, path: impl AsRef<Path>) -> Result<(), io::Error> {
+        fs::write(path, self.to_json()?)
+    }
+
+    pub fn from_json_file(path: impl AsRef<Path>) -> Result<Self, io::Error> {
+        let text = fs::read_to_string(path)?;
+        Self::from_json(&text)
+    }
+}
+
+/// 审计回放状态（包含初始树/黑板快照与控制审计）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AuditReplayState {
+    pub tree: Option<MonitorTreeSnapshot>,
+    pub tick_sequence: u64,
+    pub root_state: Option<MonitorNodeState>,
+    pub nodes: BTreeMap<u32, MonitorNodeState>,
+    pub blackboard: BTreeMap<String, MonitorValue>,
+    pub errors: Vec<ReplayNodeError>,
+    pub events_applied: usize,
+    pub elapsed_us: u64,
+    pub tick_duration_us: Option<u64>,
+    pub commands: Vec<ControlAuditRecord>,
+}
+
+impl AuditReplayState {
+    fn from_recording(recording: &AuditRecording) -> Self {
+        let mut state = Self {
+            tree: recording.initial_tree.clone(),
+            commands: recording.commands.clone(),
+            ..Self::default()
+        };
+        if let Some(tree) = &recording.initial_tree {
+            for node in &tree.nodes {
+                state.nodes.insert(node.id, node.state);
+            }
+        }
+        if let Some(blackboard) = &recording.initial_blackboard {
+            for entry in &blackboard.entries {
+                state
+                    .blackboard
+                    .insert(entry.key.clone(), entry.value.clone());
+            }
+        }
+        state
+    }
+
+    pub fn apply(&mut self, record: &RecordedMonitorEvent) {
+        self.elapsed_us = record.elapsed_us;
+        if let Some(duration) = record.tick_duration_us {
+            self.tick_duration_us = Some(duration);
+        }
+        match &record.event {
+            MonitorEvent::NodeStateChanged { node, new, .. } => {
+                self.nodes.insert(*node, *new);
+            }
+            MonitorEvent::TreeTickStarted { sequence } => {
+                self.tick_sequence = *sequence;
+            }
+            MonitorEvent::TreeTickFinished {
+                sequence,
+                root_state,
+            } => {
+                self.tick_sequence = *sequence;
+                self.root_state = Some(*root_state);
+            }
+            MonitorEvent::BlackboardChanged { key, change } => match change {
+                MonitorBlackboardChange::Written { value } => {
+                    self.blackboard.insert(key.clone(), value.clone());
+                }
+                MonitorBlackboardChange::Removed => {
+                    self.blackboard.remove(key);
+                }
+            },
+            MonitorEvent::NodeError { node, message } => {
+                self.errors.push(ReplayNodeError {
+                    node: *node,
+                    message: message.clone(),
+                });
+            }
+        }
+        self.events_applied += 1;
+    }
+}
+
+/// 审计录制回放会话。
+#[derive(Debug, Clone)]
+pub struct AuditReplay {
+    recording: AuditRecording,
+    cursor: usize,
+    state: AuditReplayState,
+}
+
+impl AuditReplay {
+    pub fn new(recording: AuditRecording) -> Self {
+        let state = AuditReplayState::from_recording(&recording);
+        Self {
+            recording,
+            cursor: 0,
+            state,
+        }
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, io::Error> {
+        AuditRecording::from_json(json).map(Self::new)
+    }
+
+    pub fn from_json_file(path: impl AsRef<Path>) -> Result<Self, io::Error> {
+        AuditRecording::from_json_file(path).map(Self::new)
+    }
+
+    pub fn to_json(&self) -> Result<String, io::Error> {
+        self.recording.to_json()
+    }
+
+    pub fn to_json_file(&self, path: impl AsRef<Path>) -> Result<(), io::Error> {
+        self.recording.to_json_file(path)
+    }
+
+    pub fn recording(&self) -> &AuditRecording {
+        &self.recording
+    }
+
+    pub fn event_count(&self) -> usize {
+        self.recording.events.len()
+    }
+
+    pub fn events(&self) -> &[RecordedMonitorEvent] {
+        &self.recording.events
+    }
+
+    pub fn commands(&self) -> &[ControlAuditRecord] {
+        &self.recording.commands
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    pub fn state(&self) -> &AuditReplayState {
+        &self.state
+    }
+
+    pub fn current_event(&self) -> Option<&RecordedMonitorEvent> {
+        self.cursor
+            .checked_sub(1)
+            .and_then(|index| self.recording.events.get(index))
+    }
+
+    pub fn next_event(&self) -> Option<&RecordedMonitorEvent> {
+        self.recording.events.get(self.cursor)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.cursor == self.recording.events.len()
+    }
+
+    pub fn step(&mut self) -> Option<&RecordedMonitorEvent> {
+        if self.cursor >= self.recording.events.len() {
+            return None;
+        }
+        let index = self.cursor;
+        self.state.apply(&self.recording.events[index]);
+        self.cursor += 1;
+        Some(&self.recording.events[index])
+    }
+
+    pub fn finish(&mut self) -> &AuditReplayState {
+        while self.step().is_some() {}
+        &self.state
+    }
+
+    pub fn rewind(&mut self) {
+        self.cursor = 0;
+        self.state = AuditReplayState::from_recording(&self.recording);
+    }
+
+    pub fn seek(&mut self, applied_events: usize) -> bool {
+        if applied_events > self.recording.events.len() {
+            return false;
+        }
+        self.rewind();
+        while self.cursor < applied_events {
+            self.step();
+        }
+        true
     }
 }
 

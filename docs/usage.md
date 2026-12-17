@@ -213,6 +213,9 @@ tree.unset_blackboard("x");             // 删除条目并发出 Removed 事件
 - `BlackboardChanged`（`Written(ValueView)` / `Removed`）
 - `NodeError`
 
+需要引擎时钟元数据时实现 `on_event_with_meta(event, meta: &EventMeta)`（默认转发到 `on_event`）：
+`meta.timestamp` 为注入时钟时刻，`meta.elapsed` 为自树构建起的耗时，`meta.tick_duration` 在 `TreeTickFinished` 上为本次根 tick 耗时；也可在 tick 后调用 `tree.last_tick_duration()`。`on_tree_snapshot(&TreeSnapshot)` 在树构建完成或运行期 `add_observer` 时回调；`flush()` 用于统一刷出。
+
 安装方式：
 
 ```rust
@@ -247,7 +250,9 @@ tree.remove_hook(root, hook_id)?;
 ```
 
 - `Guard::check` 返回 `GuardOutcome::{Continue, Skip, Failure, Success}`；`scope()` 默认 `Always`，可改为 `ActivationOnly`。
-- `Hook` 提供 `before_tick`、`after_tick(ctx, status)`、`after_halt` 回调。
+- `Hook` 提供 `before_tick`、`after_tick(ctx, status)`、`after_halt` 回调；`after_tick_override(ctx, status) -> Result<Option<Status>, _>` 可覆盖本次状态，`after_tick_with_duration(ctx, status, duration)` 可取得节点 `tick()` 耗时。
+- `Tree::subscribe_status_change(node, |change, meta| ...)` 提供逐节点状态订阅，返回 RAII `StatusSubscription`（`cancel()` 或 drop 后停止回调）。
+- `Tree::set_tick_monitor_callback(node, |info| ...)` 在节点真实 `tick()` 成功后回调 `TickMonitorInfo { node, status, duration, timestamp, tick_seq }`；`clear_tick_monitor_callback(node)` 清除。
 - 还提供 `clear_guards(node)` / `clear_hooks(node)` 批量清理。
 
 ### 5.5 快照、访问器与备份恢复
@@ -455,6 +460,8 @@ tokio::spawn(server.run_with_shutdown(shutdown_future));
 按需配置：
 
 - **录制/回放**：`monitor.start_recording()` / `stop_recording()` / `recorded_events()`；`Monitor::set_recording_limit(Some(n))` 限制事件数；`playact2_monitor::Replay` 支持离线回放与 JSON 持久化。
+- **审计录制**：`monitor.audit_recording()` 返回 `AuditRecording`（初始树/黑板快照 + 每条带 `elapsed_us`/`tick_duration_us` 的事件 + 暂停/恢复/单步/断点/黑板编辑/halt 等控制命令审计）；`AuditReplay` 可从初始快照完整回放；协议端提供 `GetAuditRecording` 与 `SetEventTimestamps`（实时推送 `timestamped_event`）。
+- **心跳/超时**：`MonitorServerConfig::with_heartbeat_interval(duration)` 周期发送 `heartbeat`；`with_handshake_timeout(duration)` 限制 `Hello` 握手等待时间。
 - **自定义类型编解码**：实现 `MonitorValueCodec`，或使用 `JsonValueCodec<T>` 让自定义黑板值在监控 JSON 中可见/可编辑。
 - **服务器配置**：默认仅监听 loopback；非 loopback 必须设置 token（`MonitorServerConfig::new(addr, Some(token))`）。
 - **TLS（`wss://`）**：`MonitorServerConfig::with_tls_pem(...)` / `with_tls_files(cert, key)`（基于 rustls/ring）。
@@ -483,11 +490,12 @@ let state = replay.finish();
 println!("ticks={} root={:?}", state.tick_sequence, state.root_state);
 ```
 
-- `JsonlLogger`：`new(writer)`、`to_file(path)`、`append_file(path)`、`to_rotating_file_with_backups(path, max_bytes, max_backups)`、`stdout()`；写文件/追加/轮转时自动持有 `<path>.lock` 跨进程文件锁。
+- `JsonlLogger`：`new(writer)`、`to_file(path)`、`append_file(path)`、`to_rotating_file_with_backups(path, max_bytes, max_backups)`、`stdout()`；写文件/追加/轮转时自动持有 `<path>.lock` 跨进程文件锁。审计控制：`set_enabled`、`enable_transition_to_idle`、`set_timestamp_type(TimestampType::Absolute | Relative)`、`set_audit_metadata(true)`（写入 `tick_duration_us`）、`flush`；审计行可用 `read_audit_jsonl` / `read_audit_jsonl_file` 读取。
 - 自定义类型：实现 `LogValueCodec` 或用 `JsonLogValueCodec<T>` 注册编解码。
-- `StatisticsObserver`：统计树 tick 数与各节点状态计数、`current_status`、`last_result`、`transitions_count`；`handle()` 可跨线程读取。
+- `StatisticsObserver`：统计树 tick 数与各节点状态计数、`current_status`、`last_result`、`transitions_count`、`last_timestamp`；支持 `path_to_uid`/`uid_to_path`、`get_statistics_by_path`/`get_statistics_by_uid`、`reset_statistics`；`handle()` 可跨线程读取。
 - `LogReplay` / `LogReplayState`：逐行 `step()`、`seek(n)`、`finish()` 重建节点状态、黑板与错误。
-- 写入/序列化错误不会 panic，可通过 `JsonlLogger::last_error()` 查看（观察者回调不能返回错误）。
+- 其他内置 logger（对齐上游 v4）：`StdCoutLogger`（人类可读文本）、`MinitraceLogger`（Chrome Trace JSON）、`FileLogger2` + `read_btlog`/`read_btlog_file`（`.btlog` 二进制兼容）、`SqliteLogger`（可选 feature `sqlite`，SQLite 会话/节点/转换表与自定义回调）。
+- 写入/序列化错误不会 panic，可通过各 logger 的 `last_error()` 查看（观察者回调不能返回错误）。
 
 ## 13. 示例清单
 

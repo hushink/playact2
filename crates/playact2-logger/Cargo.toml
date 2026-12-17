@@ -8,7 +8,12 @@ license.workspace = true
 repository.workspace = true
 description = "Optional JSON Lines event logger and statistics observer for playact2"
 
+[features]
+default = []
+sqlite = ["dep:rusqlite"]
+
 [dependencies]
 playact2 = { path = "../playact2" }
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
+rusqlite = { version = "0.44", optional = true, default-features = false, features = ["bundled"] }

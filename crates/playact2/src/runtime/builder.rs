@@ -115,7 +115,9 @@ impl TreeBuilder {
     pub fn build(self, root: NodeBuilder) -> Result<Tree, Error> {
         let mut slots = Vec::new();
         let root_id = insert_node(root, None, &mut slots)?;
-        Ok(Tree {
+        let clock: Box<dyn Clock> = self.clock.unwrap_or_else(|| Box::new(SystemClock::new()));
+        let started_at = clock.now();
+        let mut tree = Tree {
             slots,
             root: root_id,
             blackboard: self.blackboard.unwrap_or_default(),
@@ -124,13 +126,21 @@ impl TreeBuilder {
             next_observer_id: 1,
             next_guard_id: 1,
             next_hook_id: 1,
-            clock: self.clock.unwrap_or_else(|| Box::new(SystemClock::new())),
+            next_subscription_id: 1,
+            clock,
             executor: self
                 .executor
                 .unwrap_or_else(|| Box::new(ThreadExecutor::new())),
             tick_seq: 0,
+            started_at,
+            last_tick_duration: None,
             wake_up: crate::api::WakeUpSignal::new(),
-        })
+        };
+        let snapshot = tree.tree_snapshot();
+        for observer in &mut tree.observers {
+            observer.on_tree_snapshot(&snapshot);
+        }
+        Ok(tree)
     }
 }
 
@@ -168,6 +178,7 @@ fn insert_node(
         guard_ids,
         hooks,
         hook_ids,
+        tick_monitor: None,
     });
 
     let mut child_ids = Vec::with_capacity(children.len());

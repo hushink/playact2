@@ -1,10 +1,21 @@
 //! 真实运行时内核：按 docs/design/milestone-1-abstractions.md 第 4 节实现 tick/halt 状态机。
 
+use std::time::{Duration, Instant};
+
 use crate::api::{
-    Blackboard, Clock, Executor, Guard, GuardId, GuardOutcome, GuardScope, Hook, HookId, Node,
-    NodeContext, NodeError, NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange, Observer,
-    ObserverEvent, Status, TickOutcome,
+    Blackboard, Clock, EventMeta, Executor, Guard, GuardId, GuardOutcome, GuardScope, Hook, HookId,
+    Node, NodeContext, NodeError, NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange,
+    Observer, ObserverEvent, Status, TickMonitorInfo, TickOutcome,
 };
+
+pub(crate) type TickMonitorCallback = Box<dyn FnMut(&TickMonitorInfo)>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Runtime<'a> {
+    pub clock: &'a dyn Clock,
+    pub executor: &'a dyn Executor,
+    pub started_at: Instant,
+}
 
 pub(crate) struct Slot {
     pub node: Option<Box<dyn Node>>,
@@ -17,12 +28,40 @@ pub(crate) struct Slot {
     pub guard_ids: Vec<Option<GuardId>>,
     pub hooks: Vec<Box<dyn Hook>>,
     pub hook_ids: Vec<Option<HookId>>,
+    pub tick_monitor: Option<TickMonitorCallback>,
 }
 
-pub(crate) fn emit(observers: &mut [Box<dyn Observer>], event: &ObserverEvent) {
-    for observer in observers.iter_mut() {
-        observer.on_event(event);
+pub(crate) fn build_meta(
+    clock: &dyn Clock,
+    started_at: Instant,
+    tick_duration: Option<Duration>,
+) -> EventMeta {
+    let timestamp = clock.now();
+    EventMeta {
+        timestamp,
+        elapsed: timestamp.saturating_duration_since(started_at),
+        tick_duration,
     }
+}
+
+pub(crate) fn emit_with_meta(
+    observers: &mut [Box<dyn Observer>],
+    event: &ObserverEvent,
+    meta: &EventMeta,
+) {
+    for observer in observers.iter_mut() {
+        observer.on_event_with_meta(event, meta);
+    }
+}
+
+pub(crate) fn emit(
+    observers: &mut [Box<dyn Observer>],
+    event: &ObserverEvent,
+    clock: &dyn Clock,
+    started_at: Instant,
+) {
+    let meta = build_meta(clock, started_at, None);
+    emit_with_meta(observers, event, &meta);
 }
 
 fn ensure_path(err: NodeError, full_path: &str) -> NodeError {
@@ -33,19 +72,29 @@ fn ensure_path(err: NodeError, full_path: &str) -> NodeError {
     }
 }
 
-fn emit_node_error(observers: &mut [Box<dyn Observer>], id: NodeId, err: &NodeError) {
+fn emit_node_error(
+    observers: &mut [Box<dyn Observer>],
+    clock: &dyn Clock,
+    started_at: Instant,
+    id: NodeId,
+    err: &NodeError,
+) {
     emit(
         observers,
         &ObserverEvent::NodeError(NodeErrorEvent {
             node: id,
             message: err.to_string(),
         }),
+        clock,
+        started_at,
     );
 }
 
 fn set_state(
     slots: &mut [Slot],
     observers: &mut [Box<dyn Observer>],
+    clock: &dyn Clock,
+    started_at: Instant,
     tick_seq: u64,
     id: NodeId,
     new_state: NodeState,
@@ -62,6 +111,8 @@ fn set_state(
                 new: new_state,
                 tick_seq,
             }),
+            clock,
+            started_at,
         );
     }
 }
@@ -73,6 +124,7 @@ struct RuntimeCtx<'a> {
     observers: &'a mut [Box<dyn Observer>],
     clock: &'a dyn Clock,
     executor: &'a dyn Executor,
+    started_at: Instant,
     tick_seq: u64,
 }
 
@@ -104,8 +156,11 @@ impl NodeContext for RuntimeCtx<'_> {
             &mut *self.slots,
             &mut *self.blackboard,
             &mut *self.observers,
-            self.clock,
-            self.executor,
+            Runtime {
+                clock: self.clock,
+                executor: self.executor,
+                started_at: self.started_at,
+            },
             self.tick_seq,
             child,
         )
@@ -122,8 +177,11 @@ impl NodeContext for RuntimeCtx<'_> {
             &mut *self.slots,
             &mut *self.blackboard,
             &mut *self.observers,
-            self.clock,
-            self.executor,
+            Runtime {
+                clock: self.clock,
+                executor: self.executor,
+                started_at: self.started_at,
+            },
             self.tick_seq,
             child,
         )
@@ -138,7 +196,7 @@ impl NodeContext for RuntimeCtx<'_> {
     }
 
     fn notify(&mut self, event: ObserverEvent) {
-        emit(self.observers, &event);
+        emit(self.observers, &event, self.clock, self.started_at);
     }
 
     fn clock(&self) -> &dyn Clock {
@@ -158,11 +216,15 @@ pub(crate) fn execute_tick(
     slots: &mut [Slot],
     blackboard: &mut Blackboard,
     observers: &mut [Box<dyn Observer>],
-    clock: &dyn Clock,
-    executor: &dyn Executor,
+    runtime: Runtime<'_>,
     tick_seq: u64,
     id: NodeId,
 ) -> Result<TickOutcome, NodeError> {
+    let Runtime {
+        clock,
+        executor,
+        started_at,
+    } = runtime;
     let idx = id.raw() as usize;
     let full_path = slots[idx].full_path.clone();
 
@@ -177,6 +239,7 @@ pub(crate) fn execute_tick(
             observers,
             clock,
             executor,
+            started_at,
             tick_seq,
         };
         let mut out = Ok(None);
@@ -205,31 +268,34 @@ pub(crate) fn execute_tick(
             let had_path = err.node().is_some();
             let err = ensure_path(err, &full_path);
             if !had_path {
-                emit_node_error(observers, id, &err);
+                emit_node_error(observers, clock, started_at, id, &err);
             }
             return Err(err);
         }
         Ok(Some(outcome)) => {
             if slots[idx].state == NodeState::Running {
-                halt_node(slots, blackboard, observers, clock, executor, tick_seq, id)?;
+                halt_node(
+                    slots,
+                    blackboard,
+                    observers,
+                    Runtime {
+                        clock,
+                        executor,
+                        started_at,
+                    },
+                    tick_seq,
+                    id,
+                )?;
             }
-            let (new_state, tick_outcome, post_status) = match outcome {
-                GuardOutcome::Skip => (NodeState::Skipped, TickOutcome::Skipped, None),
-                GuardOutcome::Failure => (
-                    NodeState::Failure,
-                    TickOutcome::Failure,
-                    Some(Status::Failure),
-                ),
-                GuardOutcome::Success => (
-                    NodeState::Success,
-                    TickOutcome::Success,
-                    Some(Status::Success),
-                ),
+            let post_status = match outcome {
+                GuardOutcome::Skip => None,
+                GuardOutcome::Failure => Some(Status::Failure),
+                GuardOutcome::Success => Some(Status::Success),
                 GuardOutcome::Continue => unreachable!(),
             };
-            if let Some(status) = post_status {
+            let final_status = if let Some(status) = post_status {
                 let mut hooks = std::mem::take(&mut slots[idx].hooks);
-                let after_result: Result<(), NodeError> = {
+                let after_result: Result<Status, NodeError> = {
                     let mut ctx = RuntimeCtx {
                         id,
                         slots,
@@ -237,28 +303,36 @@ pub(crate) fn execute_tick(
                         observers,
                         clock,
                         executor,
+                        started_at,
                         tick_seq,
                     };
-                    let mut out = Ok(());
+                    let mut current = status;
+                    let mut out = Ok(current);
                     for hook in hooks.iter_mut() {
-                        if let Err(err) = hook.after_tick(&mut ctx, status) {
-                            out = Err(err);
-                            break;
+                        match hook.after_tick_with_duration(&mut ctx, current, Duration::ZERO) {
+                            Ok(Some(updated)) => {
+                                current = updated;
+                                out = Ok(updated);
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                out = Err(err);
+                                break;
+                            }
                         }
                     }
                     out
                 };
                 slots[idx].hooks = hooks;
-                if let Err(err) = after_result {
-                    let had_path = err.node().is_some();
-                    let err = ensure_path(err, &full_path);
-                    if !had_path {
-                        emit_node_error(observers, id, &err);
-                    }
-                    return Err(err);
-                }
-            }
-            set_state(slots, observers, tick_seq, id, new_state);
+                Some(after_result?)
+            } else {
+                None
+            };
+            let (new_state, tick_outcome) = match final_status {
+                Some(status) => (NodeState::from(status), TickOutcome::from(status)),
+                None => (NodeState::Skipped, TickOutcome::Skipped),
+            };
+            set_state(slots, observers, clock, started_at, tick_seq, id, new_state);
             return Ok(tick_outcome);
         }
         Ok(None) => {}
@@ -274,6 +348,7 @@ pub(crate) fn execute_tick(
             observers,
             clock,
             executor,
+            started_at,
             tick_seq,
         };
         let mut out = Ok(());
@@ -290,13 +365,15 @@ pub(crate) fn execute_tick(
         let had_path = err.node().is_some();
         let err = ensure_path(err, &full_path);
         if !had_path {
-            emit_node_error(observers, id, &err);
+            emit_node_error(observers, clock, started_at, id, &err);
         }
         return Err(err);
     }
 
     // 3. node.tick
     let mut node = slots[idx].node.take().expect("node slot is empty");
+    let mut tick_monitor = slots[idx].tick_monitor.take();
+    let tick_started = clock.now();
     let tick_result = {
         let mut ctx = RuntimeCtx {
             id,
@@ -305,18 +382,34 @@ pub(crate) fn execute_tick(
             observers,
             clock,
             executor,
+            started_at,
             tick_seq,
         };
         node.tick(&mut ctx)
     };
+    let tick_finished = clock.now();
+    let node_tick_duration = tick_finished.saturating_duration_since(tick_started);
     slots[idx].node = Some(node);
     let status = match tick_result {
-        Ok(status) => status,
+        Ok(status) => {
+            if let Some(callback) = tick_monitor.as_mut() {
+                callback(&TickMonitorInfo {
+                    node: id,
+                    status,
+                    duration: node_tick_duration,
+                    timestamp: tick_finished,
+                    tick_seq,
+                });
+            }
+            slots[idx].tick_monitor = tick_monitor;
+            status
+        }
         Err(err) => {
+            slots[idx].tick_monitor = tick_monitor;
             let had_path = err.node().is_some();
             let err = ensure_path(err, &full_path);
             if !had_path {
-                emit_node_error(observers, id, &err);
+                emit_node_error(observers, clock, started_at, id, &err);
             }
             return Err(err);
         }
@@ -324,7 +417,7 @@ pub(crate) fn execute_tick(
 
     // 4. after_tick hooks
     let mut hooks = std::mem::take(&mut slots[idx].hooks);
-    let after_result: Result<(), NodeError> = {
+    let after_result: Result<Status, NodeError> = {
         let mut ctx = RuntimeCtx {
             id,
             slots,
@@ -332,29 +425,49 @@ pub(crate) fn execute_tick(
             observers,
             clock,
             executor,
+            started_at,
             tick_seq,
         };
-        let mut out = Ok(());
+        let mut current = status;
+        let mut out = Ok(current);
         for hook in hooks.iter_mut() {
-            if let Err(err) = hook.after_tick(&mut ctx, status) {
-                out = Err(err);
-                break;
+            match hook.after_tick_with_duration(&mut ctx, current, node_tick_duration) {
+                Ok(Some(updated)) => {
+                    current = updated;
+                    out = Ok(updated);
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    out = Err(err);
+                    break;
+                }
             }
         }
         out
     };
     slots[idx].hooks = hooks;
-    if let Err(err) = after_result {
-        let had_path = err.node().is_some();
-        let err = ensure_path(err, &full_path);
-        if !had_path {
-            emit_node_error(observers, id, &err);
+    let status = match after_result {
+        Ok(status) => status,
+        Err(err) => {
+            let had_path = err.node().is_some();
+            let err = ensure_path(err, &full_path);
+            if !had_path {
+                emit_node_error(observers, clock, started_at, id, &err);
+            }
+            return Err(err);
         }
-        return Err(err);
-    }
+    };
 
     // 5. state update
-    set_state(slots, observers, tick_seq, id, NodeState::from(status));
+    set_state(
+        slots,
+        observers,
+        clock,
+        started_at,
+        tick_seq,
+        id,
+        NodeState::from(status),
+    );
     Ok(TickOutcome::from(status))
 }
 
@@ -362,16 +475,28 @@ pub(crate) fn halt_node(
     slots: &mut [Slot],
     blackboard: &mut Blackboard,
     observers: &mut [Box<dyn Observer>],
-    clock: &dyn Clock,
-    executor: &dyn Executor,
+    runtime: Runtime<'_>,
     tick_seq: u64,
     id: NodeId,
 ) -> Result<(), NodeError> {
+    let Runtime {
+        clock,
+        executor,
+        started_at,
+    } = runtime;
     let idx = id.raw() as usize;
     let full_path = slots[idx].full_path.clone();
 
     if slots[idx].state != NodeState::Running {
-        set_state(slots, observers, tick_seq, id, NodeState::Idle);
+        set_state(
+            slots,
+            observers,
+            clock,
+            started_at,
+            tick_seq,
+            id,
+            NodeState::Idle,
+        );
         return Ok(());
     }
 
@@ -384,6 +509,7 @@ pub(crate) fn halt_node(
             observers,
             clock,
             executor,
+            started_at,
             tick_seq,
         };
         node.halt(&mut ctx)
@@ -391,11 +517,19 @@ pub(crate) fn halt_node(
     slots[idx].node = Some(node);
 
     if let Err(err) = halt_result {
-        set_state(slots, observers, tick_seq, id, NodeState::Idle);
+        set_state(
+            slots,
+            observers,
+            clock,
+            started_at,
+            tick_seq,
+            id,
+            NodeState::Idle,
+        );
         let had_path = err.node().is_some();
         let err = ensure_path(err, &full_path);
         if !had_path {
-            emit_node_error(observers, id, &err);
+            emit_node_error(observers, clock, started_at, id, &err);
         }
         return Err(err);
     }
@@ -409,6 +543,7 @@ pub(crate) fn halt_node(
             observers,
             clock,
             executor,
+            started_at,
             tick_seq,
         };
         let mut out = Ok(());
@@ -422,15 +557,31 @@ pub(crate) fn halt_node(
     };
     slots[idx].hooks = hooks;
     if let Err(err) = hook_result {
-        set_state(slots, observers, tick_seq, id, NodeState::Idle);
+        set_state(
+            slots,
+            observers,
+            clock,
+            started_at,
+            tick_seq,
+            id,
+            NodeState::Idle,
+        );
         let had_path = err.node().is_some();
         let err = ensure_path(err, &full_path);
         if !had_path {
-            emit_node_error(observers, id, &err);
+            emit_node_error(observers, clock, started_at, id, &err);
         }
         return Err(err);
     }
 
-    set_state(slots, observers, tick_seq, id, NodeState::Idle);
+    set_state(
+        slots,
+        observers,
+        clock,
+        started_at,
+        tick_seq,
+        id,
+        NodeState::Idle,
+    );
     Ok(())
 }

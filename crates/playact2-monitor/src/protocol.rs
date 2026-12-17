@@ -9,6 +9,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::replay::{AuditRecording, RecordedMonitorEvent};
+
 /// 当前协议版本（开发阶段统一为 1）。
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -23,6 +25,9 @@ pub const CAPABILITIES: &[&str] = &[
     "breakpoints",
     "blackboard_edit",
     "recording",
+    "audit_recording",
+    "event_timestamps",
+    "heartbeat",
 ];
 
 /// 客户端 → 服务器 envelope（每条消息携带协议版本）。
@@ -93,6 +98,12 @@ pub enum ClientMessage {
     StartRecording,
     StopRecording,
     GetRecording,
+    /// 获取带时间戳、初始快照与控制命令审计的完整录制文档。
+    GetAuditRecording,
+    /// 切换实时事件流是否携带时间元数据（开启后改为推送 `timestamped_event`）。
+    SetEventTimestamps {
+        enabled: bool,
+    },
 }
 
 /// 断点触发条件（事件断点在观察者事件到达时求值；`node_before_tick` 由运行期 hook 在节点 tick 前求值）。
@@ -223,6 +234,14 @@ pub enum ServerMessage {
     },
     /// 录制事件列表。
     Recording { events: Vec<MonitorEvent> },
+    /// 完整审计录制文档（初始快照 + 带时间戳事件 + 控制命令审计）。
+    AuditRecording { recording: AuditRecording },
+    /// 带时间戳与 tick 耗时的实时事件（客户端开启 `SetEventTimestamps` 后发送）。
+    TimestampedEvent { record: RecordedMonitorEvent },
+    /// 对 `SetEventTimestamps` 的确认。
+    EventTimestamps { enabled: bool },
+    /// 服务器心跳（启用 `with_heartbeat_interval` 时周期性发送）。
+    Heartbeat { elapsed_ms: u64 },
     /// 错误（code 为稳定的机器可读标识）。
     Error { code: String, message: String },
 }

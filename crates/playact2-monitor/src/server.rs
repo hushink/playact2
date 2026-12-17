@@ -5,6 +5,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
@@ -83,6 +84,8 @@ pub struct MonitorServerConfig {
     bind_addr: SocketAddr,
     token: Option<String>,
     tls: Option<TlsCredentials>,
+    heartbeat_interval: Option<Duration>,
+    handshake_timeout: Option<Duration>,
 }
 
 impl MonitorServerConfig {
@@ -98,6 +101,8 @@ impl MonitorServerConfig {
             bind_addr,
             token,
             tls: None,
+            heartbeat_interval: None,
+            handshake_timeout: None,
         })
     }
 
@@ -107,6 +112,8 @@ impl MonitorServerConfig {
             bind_addr: SocketAddr::from(([127, 0, 0, 1], port)),
             token: None,
             tls: None,
+            heartbeat_interval: None,
+            handshake_timeout: None,
         }
     }
 
@@ -116,6 +123,26 @@ impl MonitorServerConfig {
 
     pub fn token(&self) -> Option<&str> {
         self.token.as_deref()
+    }
+
+    /// 周期性向已连接客户端发送 `ServerMessage::Heartbeat`。
+    pub fn with_heartbeat_interval(mut self, interval: Duration) -> Self {
+        self.heartbeat_interval = Some(interval);
+        self
+    }
+
+    pub fn heartbeat_interval(&self) -> Option<Duration> {
+        self.heartbeat_interval
+    }
+
+    /// 限制客户端完成 `Hello` 握手的等待时间；超时后关闭连接。
+    pub fn with_handshake_timeout(mut self, timeout: Duration) -> Self {
+        self.handshake_timeout = Some(timeout);
+        self
+    }
+
+    pub fn handshake_timeout(&self) -> Option<Duration> {
+        self.handshake_timeout
     }
 
     /// 使用 PEM 文本启用 TLS（`wss://`）；证书必须为 X.509，私钥支持 PKCS#8/ECDSA/RSA PEM。
@@ -188,6 +215,8 @@ pub struct MonitorServer {
     monitor: Monitor,
     token: Option<String>,
     tls: Option<TlsAcceptor>,
+    heartbeat_interval: Option<Duration>,
+    handshake_timeout: Option<Duration>,
 }
 
 impl MonitorServer {
@@ -203,6 +232,8 @@ impl MonitorServer {
             monitor,
             token: config.token,
             tls,
+            heartbeat_interval: config.heartbeat_interval,
+            handshake_timeout: config.handshake_timeout,
         })
     }
 
@@ -227,6 +258,8 @@ impl MonitorServer {
             monitor,
             token,
             tls,
+            heartbeat_interval,
+            handshake_timeout,
         } = self;
         let mut connections = tokio::task::JoinSet::new();
         tokio::pin!(shutdown);
@@ -251,7 +284,14 @@ impl MonitorServer {
                             },
                             None => Box::new(stream),
                         };
-                        let _ = handle_connection(stream, monitor, token).await;
+                        let _ = handle_connection(
+                            stream,
+                            monitor,
+                            token,
+                            heartbeat_interval,
+                            handshake_timeout,
+                        )
+                        .await;
                     });
                 }
             }
@@ -270,13 +310,21 @@ async fn handle_connection(
     stream: Stream,
     monitor: Monitor,
     token: Option<String>,
+    heartbeat_interval: Option<Duration>,
+    handshake_timeout: Option<Duration>,
 ) -> Result<(), MonitorError> {
     let ws = accept_async(stream)
         .await
         .map_err(|err| MonitorError::WebSocket(err.to_string()))?;
     let (mut writer, mut reader) = ws.split();
 
-    let Some(first_text) = recv_text(&mut reader).await else {
+    let first_text = match handshake_timeout {
+        Some(timeout) => tokio::time::timeout(timeout, recv_text(&mut reader))
+            .await
+            .unwrap_or_default(),
+        None => recv_text(&mut reader).await,
+    };
+    let Some(first_text) = first_text else {
         return Ok(());
     };
     let envelope: ClientEnvelope = match serde_json::from_str(&first_text) {
@@ -353,14 +401,57 @@ async fn handle_connection(
     )
     .await?;
 
+    let mut heartbeat_timer = heartbeat_interval.map(tokio::time::interval);
+    if let Some(timer) = &mut heartbeat_timer {
+        timer.tick().await;
+    }
+    let has_heartbeat = heartbeat_timer.is_some();
+    let connection_started = Instant::now();
+    let mut timestamped = false;
+    let mut record_events = monitor.subscribe_records();
+
     loop {
         tokio::select! {
+            _ = async {
+                if let Some(timer) = heartbeat_timer.as_mut() {
+                    timer.tick().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }, if has_heartbeat => {
+                let elapsed_ms = connection_started
+                    .elapsed()
+                    .as_millis()
+                    .min(u64::MAX as u128) as u64;
+                let envelope = ServerEnvelope {
+                    protocol_version: PROTOCOL_VERSION,
+                    message: ServerMessage::Heartbeat { elapsed_ms },
+                };
+                if send_message(&mut writer, envelope).await.is_err() {
+                    break;
+                }
+            }
             incoming = reader.next() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         let text = text.to_string();
                         match serde_json::from_str::<ClientEnvelope>(&text) {
                             Ok(envelope) => {
+                                if let ClientMessage::SetEventTimestamps { enabled } = &envelope.message {
+                                    let enabled = *enabled;
+                                    timestamped = enabled;
+                                    if enabled {
+                                        record_events = monitor.subscribe_records();
+                                    }
+                                    let ack = ServerEnvelope {
+                                        protocol_version: PROTOCOL_VERSION,
+                                        message: ServerMessage::EventTimestamps { enabled },
+                                    };
+                                    if send_message(&mut writer, ack).await.is_err() {
+                                        break;
+                                    }
+                                    continue;
+                                }
                                 if handle_client_message(&mut writer, &monitor, envelope).await.is_err() {
                                     break;
                                 }
@@ -377,12 +468,31 @@ async fn handle_connection(
                     Some(Err(_)) => break,
                 }
             }
-            event = events.recv() => {
+            event = events.recv(), if !timestamped => {
                 match event {
                     Ok(event) => {
                         let envelope = ServerEnvelope {
                             protocol_version: PROTOCOL_VERSION,
                             message: ServerMessage::Event { event: monitor.monitor_event(event) },
+                        };
+                        if send_message(&mut writer, envelope).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(RecvError::Lagged(_)) => {
+                        if send_error(&mut writer, "events_lagged", "client fell behind the event stream".into()).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(RecvError::Closed) => break,
+                }
+            }
+            record = record_events.recv(), if timestamped => {
+                match record {
+                    Ok(record) => {
+                        let envelope = ServerEnvelope {
+                            protocol_version: PROTOCOL_VERSION,
+                            message: ServerMessage::TimestampedEvent { record },
                         };
                         if send_message(&mut writer, envelope).await.is_err() {
                             break;
@@ -543,6 +653,19 @@ async fn handle_client_message(
             )
             .await
         }
+        ClientMessage::GetAuditRecording => {
+            send_message(
+                writer,
+                ServerEnvelope {
+                    protocol_version: PROTOCOL_VERSION,
+                    message: ServerMessage::AuditRecording {
+                        recording: monitor.audit_recording(),
+                    },
+                },
+            )
+            .await
+        }
+        ClientMessage::SetEventTimestamps { .. } => Ok(()),
     }
 }
 

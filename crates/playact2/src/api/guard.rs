@@ -1,5 +1,7 @@
 //! 前置守卫与后置钩子：Rust 原生、类型安全的前后置条件机制。
 
+use std::time::Duration;
+
 use crate::api::error::{Error, NodeError};
 use crate::api::loader::{PostconditionKind, PreconditionKind};
 use crate::api::node::NodeContext;
@@ -93,6 +95,26 @@ pub trait Hook: Send + 'static {
     /// 节点 tick 返回 `Ok(status)` 后调用。
     fn after_tick(&mut self, _ctx: &mut dyn NodeContext, _status: Status) -> Result<(), NodeError> {
         Ok(())
+    }
+
+    /// 节点 tick 后回调，可覆盖本次状态（默认调用 [`Hook::after_tick`] 且不覆盖）。
+    fn after_tick_override(
+        &mut self,
+        ctx: &mut dyn NodeContext,
+        status: Status,
+    ) -> Result<Option<Status>, NodeError> {
+        self.after_tick(ctx, status)?;
+        Ok(None)
+    }
+
+    /// 带本次节点 tick 耗时的后置回调；默认转发到 [`Hook::after_tick_override`]。
+    fn after_tick_with_duration(
+        &mut self,
+        ctx: &mut dyn NodeContext,
+        status: Status,
+        _duration: Duration,
+    ) -> Result<Option<Status>, NodeError> {
+        self.after_tick_override(ctx, status)
     }
 
     /// 运行中的节点成功 halt 后调用。

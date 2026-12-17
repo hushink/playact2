@@ -4,11 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use playact2::{
-    Blackboard, BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Hook, Key, NodeContext,
-    NodeError, NodeId, NodeState, NodeStateChange, Observer, ObserverEvent, Status, Tree,
-    TreeSnapshot, ValueView,
+    Blackboard, BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Clock, EventMeta, Hook,
+    Key, NodeContext, NodeError, NodeId, NodeState, NodeStateChange, Observer, ObserverEvent,
+    Status, SystemClock, Tree, TreeSnapshot, ValueView,
 };
 use tokio::sync::broadcast;
 
@@ -17,6 +18,9 @@ use crate::protocol::{
     BlackboardBreakpointHitInfo, BreakpointCondition, BreakpointHitInfo, BreakpointInfo,
     CommandResultInfo, ControlNotification, ControlStateInfo, MonitorBlackboardEntry,
     MonitorBlackboardSnapshot, MonitorEvent, MonitorNodeState, MonitorTreeSnapshot, MonitorValue,
+};
+use crate::replay::{
+    AuditRecording, AuditReplay, ControlAuditAction, ControlAuditRecord, RecordedMonitorEvent,
 };
 
 const EVENT_BUFFER_CAPACITY: usize = 1024;
@@ -34,6 +38,10 @@ struct MonitorState {
 struct RecordingState {
     active: bool,
     events: Vec<MonitorEvent>,
+    records: Vec<RecordedMonitorEvent>,
+    commands: Vec<ControlAuditRecord>,
+    initial_tree: Option<MonitorTreeSnapshot>,
+    initial_blackboard: Option<MonitorBlackboardSnapshot>,
     limit: Option<usize>,
 }
 
@@ -73,6 +81,7 @@ struct ControlState {
 struct MonitorInner {
     state: Mutex<MonitorState>,
     events: broadcast::Sender<ObserverEvent>,
+    event_records: broadcast::Sender<RecordedMonitorEvent>,
     control: Mutex<ControlState>,
     condvar: Condvar,
     control_events: broadcast::Sender<ControlNotification>,
@@ -80,10 +89,43 @@ struct MonitorInner {
     installed_node_hooks: Mutex<BTreeSet<u32>>,
     event_counter: AtomicU64,
     codecs: Mutex<CodecMap>,
+    clock: Arc<dyn Clock>,
+    created_at: Instant,
+    origin: Mutex<Option<Instant>>,
+}
+
+fn micros(duration: Duration) -> u64 {
+    duration.as_micros().min(u64::MAX as u128) as u64
 }
 
 impl MonitorInner {
+    fn elapsed_us_now(&self) -> u64 {
+        let base = self.origin.lock().unwrap().unwrap_or(self.created_at);
+        micros(self.clock.now().saturating_duration_since(base))
+    }
+
+    fn meta_now(&self) -> EventMeta {
+        let timestamp = self.clock.now();
+        let base = self.origin.lock().unwrap().unwrap_or(self.created_at);
+        EventMeta {
+            timestamp,
+            elapsed: timestamp.saturating_duration_since(base),
+            tick_duration: None,
+        }
+    }
+
     fn handle_event(&self, event: ObserverEvent) {
+        let meta = self.meta_now();
+        self.handle_event_with_meta(event, meta);
+    }
+
+    fn handle_event_with_meta(&self, event: ObserverEvent, meta: EventMeta) {
+        if let Some(origin) = meta.timestamp.checked_sub(meta.elapsed) {
+            let mut guard = self.origin.lock().unwrap();
+            if guard.is_none() {
+                *guard = Some(origin);
+            }
+        }
         self.event_counter.fetch_add(1, Ordering::Relaxed);
         {
             let mut state = self.state.lock().unwrap();
@@ -108,15 +150,23 @@ impl MonitorInner {
             }
         }
         {
+            let converted = self.monitor_event(event.clone());
+            let record = RecordedMonitorEvent {
+                elapsed_us: micros(meta.elapsed),
+                tick_duration_us: meta.tick_duration.map(micros),
+                event: converted.clone(),
+            };
             let mut recording = self.recording.lock().unwrap();
             if recording.active
                 && recording
                     .limit
                     .is_none_or(|limit| recording.events.len() < limit)
             {
-                let converted = self.monitor_event(event.clone());
                 recording.events.push(converted);
+                recording.records.push(record.clone());
             }
+            drop(recording);
+            let _ = self.event_records.send(record);
         }
 
         enum PendingHit {
@@ -293,18 +343,38 @@ pub struct Monitor {
 
 impl Monitor {
     pub fn new() -> Self {
-        Self::with_buffer_capacities(EVENT_BUFFER_CAPACITY, CONTROL_BUFFER_CAPACITY)
+        Self::with_clock(Arc::new(SystemClock::new()))
+    }
+
+    /// 使用指定时钟创建监控（用于命令审计时间戳与确定性测试）。
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        Self::with_clock_and_capacities(clock, EVENT_BUFFER_CAPACITY, CONTROL_BUFFER_CAPACITY)
     }
 
     /// 使用自定义广播缓冲容量创建监控（事件流与事件/控制通知；容量至少为 1，默认 1024/256）。
     /// 慢客户端超过容量时会收到 `Lagged`/`events_lagged`/`control_lagged`。
     pub fn with_buffer_capacities(event_capacity: usize, control_capacity: usize) -> Self {
+        Self::with_clock_and_capacities(
+            Arc::new(SystemClock::new()),
+            event_capacity,
+            control_capacity,
+        )
+    }
+
+    fn with_clock_and_capacities(
+        clock: Arc<dyn Clock>,
+        event_capacity: usize,
+        control_capacity: usize,
+    ) -> Self {
         let (events, _) = broadcast::channel(event_capacity.max(1));
+        let (event_records, _) = broadcast::channel(event_capacity.max(1));
         let (control_events, _) = broadcast::channel(control_capacity.max(1));
+        let created_at = clock.now();
         Self {
             inner: Arc::new(MonitorInner {
                 state: Mutex::new(MonitorState::default()),
                 events,
+                event_records,
                 control: Mutex::new(ControlState::default()),
                 condvar: Condvar::new(),
                 control_events,
@@ -312,7 +382,20 @@ impl Monitor {
                 installed_node_hooks: Mutex::new(BTreeSet::new()),
                 event_counter: AtomicU64::new(0),
                 codecs: Mutex::new(BTreeMap::new()),
+                clock,
+                created_at,
+                origin: Mutex::new(None),
             }),
+        }
+    }
+
+    fn audit(&self, action: ControlAuditAction) {
+        let elapsed_us = self.inner.elapsed_us_now();
+        let mut recording = self.inner.recording.lock().unwrap();
+        if recording.active {
+            recording
+                .commands
+                .push(ControlAuditRecord { elapsed_us, action });
         }
     }
 
@@ -353,6 +436,11 @@ impl Monitor {
     /// 订阅原始观察者事件广播（服务器通过此方法订阅）。
     pub fn subscribe(&self) -> broadcast::Receiver<ObserverEvent> {
         self.inner.events.subscribe()
+    }
+
+    /// 订阅带时间戳与 tick 耗时的录制事件广播。
+    pub fn subscribe_records(&self) -> broadcast::Receiver<RecordedMonitorEvent> {
+        self.inner.event_records.subscribe()
     }
 
     /// 订阅控制面通知（控制状态变化、断点命中、黑板编辑结果）。
@@ -402,6 +490,7 @@ impl Monitor {
             control.paused = true;
         }
         self.inner.broadcast_control_state();
+        self.audit(ControlAuditAction::Pause);
     }
 
     /// 恢复运行，并清空未消费的单步许可。
@@ -413,6 +502,7 @@ impl Monitor {
         }
         self.inner.broadcast_control_state();
         self.inner.condvar.notify_all();
+        self.audit(ControlAuditAction::Resume);
     }
 
     /// 单步：允许宿主再执行一次 tick（未暂停时会先暂停）。
@@ -428,11 +518,14 @@ impl Monitor {
         }
         self.inner.broadcast_control_state();
         self.inner.condvar.notify_all();
+        self.audit(ControlAuditAction::Step);
     }
 
     /// 添加或更新断点（同 id 覆盖条件）。
     pub fn add_breakpoint(&self, id: impl Into<String>, condition: BreakpointCondition) {
         let id = id.into();
+        let audit_id = id.clone();
+        let audit_condition = condition.clone();
         {
             let mut control = self.inner.control.lock().unwrap();
             if let Some(existing) = control.breakpoints.iter_mut().find(|bp| bp.id == id) {
@@ -442,6 +535,10 @@ impl Monitor {
             }
         }
         self.inner.broadcast_control_state();
+        self.audit(ControlAuditAction::AddBreakpoint {
+            id: audit_id,
+            condition: audit_condition,
+        });
     }
 
     /// 删除断点；返回是否存在并被删除。
@@ -455,6 +552,10 @@ impl Monitor {
         if removed {
             self.inner.broadcast_control_state();
         }
+        self.audit(ControlAuditAction::RemoveBreakpoint {
+            id: id.to_string(),
+            removed,
+        });
         removed
     }
 
@@ -471,13 +572,20 @@ impl Monitor {
         value: serde_json::Value,
         value_type: Option<String>,
     ) {
+        let key = key.into();
+        self.audit(ControlAuditAction::SetBlackboard {
+            request_id: request_id.clone(),
+            key: key.clone(),
+            value: value.clone(),
+            value_type: value_type.clone(),
+        });
         {
             let mut control = self.inner.control.lock().unwrap();
             control
                 .pending_commands
                 .push_back(PendingCommand::Set(BlackboardEditCommand {
                     request_id,
-                    key: key.into(),
+                    key,
                     value,
                     value_type,
                 }));
@@ -487,18 +595,25 @@ impl Monitor {
 
     /// 排队一次在线黑板删除（由宿主下一次 `before_tick`/`apply_pending_commands` 或节点 hook 等待循环应用）。
     pub fn queue_blackboard_unset(&self, request_id: Option<String>, key: impl Into<String>) {
+        let key = key.into();
+        self.audit(ControlAuditAction::UnsetBlackboard {
+            request_id: request_id.clone(),
+            key: key.clone(),
+        });
         {
             let mut control = self.inner.control.lock().unwrap();
-            control.pending_commands.push_back(PendingCommand::Unset {
-                request_id,
-                key: key.into(),
-            });
+            control
+                .pending_commands
+                .push_back(PendingCommand::Unset { request_id, key });
         }
         self.inner.condvar.notify_all();
     }
 
     /// 排队一次在线清空黑板（应用时机同上；结果 key 固定为 `"*"`）。
     pub fn queue_blackboard_clear(&self, request_id: Option<String>) {
+        self.audit(ControlAuditAction::ClearBlackboard {
+            request_id: request_id.clone(),
+        });
         {
             let mut control = self.inner.control.lock().unwrap();
             control
@@ -511,6 +626,10 @@ impl Monitor {
     /// 排队一次在线中止（宿主 tick 边界应用；`node` 为 `None` 时中止整棵树，结果 key 为 `"*"`，
     /// 否则结果 key 为节点编号）。
     pub fn queue_halt(&self, request_id: Option<String>, node: Option<u32>) {
+        self.audit(ControlAuditAction::Halt {
+            request_id: request_id.clone(),
+            node,
+        });
         {
             let mut control = self.inner.control.lock().unwrap();
             control
@@ -649,11 +768,17 @@ impl Monitor {
         self.inner.recording.lock().unwrap().limit = limit;
     }
 
-    /// 开始录制（清空旧缓冲区），记录后续观察者事件。
+    /// 开始录制（清空旧缓冲区并捕获当前树/黑板快照），记录后续观察者事件与控制命令审计。
     pub fn start_recording(&self) {
+        let initial_tree = self.tree_snapshot();
+        let initial_blackboard = Some(self.blackboard_snapshot());
         {
             let mut recording = self.inner.recording.lock().unwrap();
             recording.events.clear();
+            recording.records.clear();
+            recording.commands.clear();
+            recording.initial_tree = initial_tree;
+            recording.initial_blackboard = initial_blackboard;
             recording.active = true;
         }
         self.inner.broadcast_control_state();
@@ -661,8 +786,16 @@ impl Monitor {
 
     /// 停止录制（保留已录制内容）。
     pub fn stop_recording(&self) {
+        let elapsed_us = self.inner.elapsed_us_now();
         {
-            self.inner.recording.lock().unwrap().active = false;
+            let mut recording = self.inner.recording.lock().unwrap();
+            if recording.active {
+                recording.commands.push(ControlAuditRecord {
+                    elapsed_us,
+                    action: ControlAuditAction::StopRecording,
+                });
+                recording.active = false;
+            }
         }
         self.inner.broadcast_control_state();
     }
@@ -670,6 +803,32 @@ impl Monitor {
     /// 当前已录制的事件（协议线格式）。
     pub fn recorded_events(&self) -> Vec<MonitorEvent> {
         self.inner.recording.lock().unwrap().events.clone()
+    }
+
+    /// 带时间戳与 tick 耗时的录制事件记录。
+    pub fn recorded_records(&self) -> Vec<RecordedMonitorEvent> {
+        self.inner.recording.lock().unwrap().records.clone()
+    }
+
+    /// 录制期间的控制命令审计记录。
+    pub fn recorded_commands(&self) -> Vec<ControlAuditRecord> {
+        self.inner.recording.lock().unwrap().commands.clone()
+    }
+
+    /// 当前完整审计录制文档（初始快照 + 带时间戳事件 + 控制命令审计）。
+    pub fn audit_recording(&self) -> AuditRecording {
+        let recording = self.inner.recording.lock().unwrap();
+        AuditRecording {
+            initial_tree: recording.initial_tree.clone(),
+            initial_blackboard: recording.initial_blackboard.clone(),
+            events: recording.records.clone(),
+            commands: recording.commands.clone(),
+        }
+    }
+
+    /// 基于当前审计录制文档创建离线回放会话。
+    pub fn replay_audit_recording(&self) -> AuditReplay {
+        AuditReplay::new(self.audit_recording())
     }
 
     /// 基于当前已录制事件创建离线回放会话。
@@ -878,6 +1037,10 @@ pub struct MonitorObserver {
 impl Observer for MonitorObserver {
     fn on_event(&mut self, event: &ObserverEvent) {
         self.inner.handle_event(event.clone());
+    }
+
+    fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
+        self.inner.handle_event_with_meta(event.clone(), *meta);
     }
 }
 
