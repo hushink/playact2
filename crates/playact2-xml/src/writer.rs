@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use playact2::{LoaderError, NodeDef, NodeDefKind, NodeModel, PortValueDef, TreeDefinition};
+use playact2::{
+    Factory, LoaderError, NodeDef, NodeDefKind, NodeModel, PortValueDef, TreeDefinition,
+};
 
 /// 将 `TreeDefinition` 写为 BT.CPP v4 兼容 XML。
 #[derive(Debug, Clone, Copy, Default)]
@@ -58,11 +60,30 @@ impl XmlWriter {
         fs::write(path, xml)
             .map_err(|err| LoaderError::new(format!("failed to write '{}': {err}", path.display())))
     }
+
+    /// 将节点模型列表写为仅含 `<TreeNodesModel>` 的 `<root BTCPP_format="4">` 文档。
+    pub fn write_node_models(&self, models: &[NodeModel]) -> Result<String, LoaderError> {
+        let mut out = String::from("<root BTCPP_format=\"4\">\n");
+        if !models.is_empty() {
+            out.push_str("  <TreeNodesModel>\n");
+            for model in models {
+                render_model(model, 2, &mut out)?;
+            }
+            out.push_str("  </TreeNodesModel>\n");
+        }
+        out.push_str("</root>\n");
+        Ok(out)
+    }
 }
 
 /// 便捷函数：等价于 `XmlWriter::new().write(def)`。
 pub fn write_xml(def: &TreeDefinition) -> Result<String, LoaderError> {
     XmlWriter::new().write(def)
+}
+
+/// 从已注册 `Factory` 的节点清单生成 `TreeNodesModel` XML（包含所有已注册节点）。
+pub fn write_nodes_model_xml(factory: &Factory) -> Result<String, LoaderError> {
+    XmlWriter::new().write_node_models(&factory.node_models())
 }
 
 #[derive(Debug, Clone, PartialEq)]

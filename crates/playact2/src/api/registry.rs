@@ -7,9 +7,12 @@ use std::sync::Arc;
 use crate::api::config::FromPortValues;
 use crate::api::error::{Error, LoaderError, RegistryError};
 use crate::api::guard::ConditionCompiler;
-use crate::api::loader::{PortValueDef, TreeDefinition};
-use crate::api::manifest::{NodeManifest, NodeManifestInfo};
+use crate::api::loader::{
+    NodeModel, NodeModelKind, PortModel, PortModelDirection, PortValueDef, TreeDefinition,
+};
+use crate::api::manifest::{NodeKind, NodeManifest, NodeManifestInfo};
 use crate::api::node::Node;
+use crate::api::port::PortDirection;
 
 type BuildFn = Arc<dyn Fn() -> Result<Box<dyn Node>, Error> + Send + Sync>;
 type PortsBuildFn = Arc<dyn Fn(&[PortValueDef]) -> Result<Box<dyn Node>, Error> + Send + Sync>;
@@ -245,6 +248,46 @@ impl Factory {
     /// 查询节点清单。
     pub fn manifest(&self, name: &str) -> Option<NodeManifestInfo> {
         self.entries.get(name).map(|entry| entry.manifest)
+    }
+
+    /// 从所有已注册节点的静态清单生成 `TreeNodesModel` 节点模型（按注册名排序）。
+    pub fn node_models(&self) -> Vec<NodeModel> {
+        let mut models: Vec<NodeModel> = self
+            .entries
+            .values()
+            .map(|entry| {
+                let manifest = entry.manifest;
+                let kind = match manifest.kind {
+                    NodeKind::Action => NodeModelKind::Action,
+                    NodeKind::Condition => NodeModelKind::Condition,
+                    NodeKind::Control => NodeModelKind::Control,
+                    NodeKind::Decorator => NodeModelKind::Decorator,
+                };
+                let mut model = NodeModel::new(kind, manifest.name);
+                if !manifest.description.is_empty() {
+                    model = model.with_description(manifest.description);
+                }
+                for port in manifest.ports {
+                    let direction = match port.direction {
+                        PortDirection::Input => PortModelDirection::Input,
+                        PortDirection::Output => PortModelDirection::Output,
+                        PortDirection::InOut => PortModelDirection::InOut,
+                    };
+                    let mut port_model =
+                        PortModel::new(direction, port.name).with_type(port.type_name());
+                    if let Some(default) = port.default_value {
+                        port_model = port_model.with_default(default);
+                    }
+                    if !port.description.is_empty() {
+                        port_model = port_model.with_description(port.description);
+                    }
+                    model = model.with_port(port_model);
+                }
+                model
+            })
+            .collect();
+        models.sort_by(|a, b| a.id.cmp(&b.id));
+        models
     }
 
     /// 是否已注册。

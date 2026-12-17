@@ -118,7 +118,7 @@
 - `register_with::<T>(RegisterOptions { allow_replace })` 显式覆写。
 - `register_builder(manifest: NodeManifestInfo, build)` / `register_builder_with(manifest, build, options)`：`build: Fn() -> Result<Box<dyn Node>, Error> + Send + Sync + 'static`。
 - 重名默认返回 `RegistryError::DuplicateName`；`allow_replace = true` 才替换。
-- 查询：`manifest(name) -> Option<NodeManifestInfo>`、`contains(name)`、`build(name) -> Result<Box<dyn Node>, Error>`（未知返回 `RegistryError::UnknownNode`）。
+- 查询：`manifest(name) -> Option<NodeManifestInfo>`、`node_models() -> Vec<NodeModel>`（由全部已注册 manifest 生成 `TreeNodesModel` 模型，按注册名排序）、`contains(name)`、`build(name) -> Result<Box<dyn Node>, Error>`（未知返回 `RegistryError::UnknownNode`）。
 
 ### 2.11 加载抽象：`TreeDefinition` / `TreeLoader`
 

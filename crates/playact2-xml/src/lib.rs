@@ -17,7 +17,7 @@
 
 mod writer;
 
-pub use writer::{XmlWriter, write_xml};
+pub use writer::{XmlWriter, write_nodes_model_xml, write_xml};
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -82,6 +82,13 @@ impl XmlLoader {
         let mut ctx = ParseContext::new(base_dir, self.script_conditions);
         let main = ctx.parse_document(xml, true)?;
         ctx.finish(main)
+    }
+
+    /// 仅提取文档（或仅模型文档）中的所有 `TreeNodesModel` 模型，不要求定义行为树。
+    pub fn load_models(&self, xml: &str) -> Result<Vec<NodeModel>, LoaderError> {
+        let mut ctx = ParseContext::new(self.base_dir.clone(), self.script_conditions);
+        ctx.parse_document(xml, true)?;
+        Ok(ctx.models)
     }
 }
 

@@ -8,16 +8,19 @@
 
 ```rust
 use playact2::TreeLoader;
-use playact2_xml::{XmlLoader, XmlWriter, write_xml};
+use playact2_xml::{XmlLoader, XmlWriter, write_nodes_model_xml, write_xml};
 
 let loader = XmlLoader::new();
 let def = loader.load(xml_text)?;               // 文本（include 需基准目录）
 let def = XmlLoader::with_base_dir(dir).load(xml_text)?;
 let def = loader.load_file("path/to/tree.xml")?; // 文件（include 相对各自文件所在目录解析）
+let models = loader.load_models(xml_text)?;      // 仅提取 TreeNodesModel（支持完整树文档或无树模型文档）
 
 let xml = XmlWriter::new().write(&def)?;          // 写回 BT.CPP v4 XML 文本
 let xml = write_xml(&def)?;                       // 便捷函数
 XmlWriter::new().write_file(&def, "out.xml")?;    // 写文件
+let models_xml = XmlWriter::new().write_node_models(&models)?; // 写模型文档
+let models_xml = write_nodes_model_xml(&factory)?;             // 由 Factory 已注册清单生成
 
 let factory = /* 已注册节点（register_builtins / register_ports 等） */;
 let tree = factory.instantiate_tree(&def)?;
@@ -67,7 +70,13 @@ let tree = factory.instantiate_tree(&def)?;
   - 因此加载 → 写出 → 再加载在常见情形下一次往返结构完全相等；同 ID 不同重映射的子树往返后引用 ID 可能被重命名，但语义等价。
 - 属性值与 ID 会做 XML 转义（`& < > " '`）；元素名/端口名必须是合法 XML 名称（`[A-Za-z_][A-Za-z0-9_.-]*`），否则返回 `LoaderError`。
 - 若 `models` 非空，在所有 `<BehaviorTree>` 之后写出 `<TreeNodesModel>`：模型标签为
-  `Action`/`Condition`/`Control`/`Decorator`/`SubTree`，端口描述写为元素文本，模型描述写为 `<description>` 子元素；空描述/空 `type`/空 `default` 省略。
+  `Action`/`Condition`/`Control`/`Decorator`/`SubTree`，端口描述写为元素文本，模型描述写为 `<description>` 子元素；空描述/空 `type` 省略，`default=""` 保留。
+- `XmlWriter::write_node_models(models)` 生成仅含 `<TreeNodesModel>` 的 `<root BTCPP_format="4">` 文档（空列表省略 `TreeNodesModel`）；
+  `write_nodes_model_xml(&factory)` 等价于用 `factory.node_models()` 调用它：
+  - 包含 Factory 中**所有**已注册节点（含内置节点），按注册名排序，端口按 manifest 声明顺序；
+  - 端口 `type` 为 Rust 的 `std::any::type_name::<T>()` 文本（如 `f64`、`alloc::string::String`）；
+  - 仅映射 manifest 的 `name`/`kind`/`description`/端口 direction/default/description；不表达 `required` 标志，也不包含子树定义模型。
+- `XmlLoader::load_models(xml)` 复用树加载的根/格式/include 校验与模型校验，但不要求定义 `BehaviorTree`。
 - 未展开的 `SubTreeRef` 节点、缺 `ID` 端口或子节点数不为 1 的 `SubTree` 包装节点返回 `LoaderError`。
 - 输出不包含 XML 声明与注释。
 
@@ -116,3 +125,8 @@ let tree = factory.instantiate_tree(&def)?;
 - 模型默认端口填充缺失重映射、显式重映射优先、`default=""` 与 `inout_port` 默认值；
 - `_autoremap="true"` 跳过默认值保持恒等映射、`_autoremap="false"` 应用默认值且包装节点不泄漏 `_autoremap`；
 - 空 `default=""` 在模型解析与写出往返中保留。
+
+`crates/playact2-xml/tests/xml_nodes_model.rs`（3 个测试）：
+- `Factory::node_models()` 从自定义/内置节点 manifest 生成模型（排序、四类 kind 映射、type/default/description）；
+- `write_nodes_model_xml` 与 `XmlWriter::write_node_models` 输出转义正确并经 `XmlLoader::load_models` 往返相等；
+- `load_models` 支持完整树文档、拒绝非法根/格式/多 `TreeNodesModel`/未知元素。
