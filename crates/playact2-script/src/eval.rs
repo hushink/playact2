@@ -116,6 +116,110 @@ fn eval_expr(expr: &Expr, env: &mut dyn ScriptEnv) -> Result<ScriptValue, Script
                 }
             }
         }
+        Expr::Call(name, args) => {
+            let mut values = Vec::with_capacity(args.len());
+            for arg in args {
+                values.push(eval_expr(arg, env)?);
+            }
+            eval_call(name, &values)
+        }
+    }
+}
+
+fn ensure_arity(name: &str, args: &[ScriptValue], expected: usize) -> Result<(), ScriptError> {
+    if args.len() != expected {
+        return Err(ScriptError::eval(format!(
+            "function '{name}' expects {expected} argument{}, got {}",
+            if expected == 1 { "" } else { "s" },
+            args.len()
+        )));
+    }
+    Ok(())
+}
+
+fn double_to_int(value: f64) -> Result<i64, ScriptError> {
+    if !value.is_finite() || value < i64::MIN as f64 || value >= 9_223_372_036_854_775_808.0 {
+        return Err(ScriptError::eval("cannot convert value to int"));
+    }
+    Ok(value.trunc() as i64)
+}
+
+fn convert_to_int(value: &ScriptValue) -> Result<i64, ScriptError> {
+    match value {
+        ScriptValue::Int(value) => Ok(*value),
+        ScriptValue::Double(value) => double_to_int(*value),
+        ScriptValue::String(text) => {
+            if let Ok(value) = text.parse::<i64>() {
+                Ok(value)
+            } else if let Ok(value) = text.parse::<f64>() {
+                double_to_int(value)
+            } else {
+                Err(ScriptError::eval(format!(
+                    "cannot convert string '{text}' to int"
+                )))
+            }
+        }
+    }
+}
+
+fn convert_to_double(value: &ScriptValue) -> Result<f64, ScriptError> {
+    match value {
+        ScriptValue::Int(value) => Ok(*value as f64),
+        ScriptValue::Double(value) => Ok(*value),
+        ScriptValue::String(text) => text
+            .parse::<f64>()
+            .map_err(|_| ScriptError::eval(format!("cannot convert string '{text}' to double"))),
+    }
+}
+
+fn eval_call(name: &str, args: &[ScriptValue]) -> Result<ScriptValue, ScriptError> {
+    match name {
+        "abs" => {
+            ensure_arity(name, args, 1)?;
+            match to_num(&args[0])? {
+                Num::Int(value) => value
+                    .checked_abs()
+                    .map(ScriptValue::Int)
+                    .ok_or_else(|| ScriptError::eval("integer overflow in abs")),
+                Num::Double(value) => Ok(ScriptValue::Double(value.abs())),
+            }
+        }
+        "min" | "max" => {
+            ensure_arity(name, args, 2)?;
+            let left = to_num(&args[0])?;
+            let right = to_num(&args[1])?;
+            let is_min = name == "min";
+            match (left, right) {
+                (Num::Int(a), Num::Int(b)) => {
+                    Ok(ScriptValue::Int(if is_min { a.min(b) } else { a.max(b) }))
+                }
+                (a, b) => {
+                    let x = a.as_f64();
+                    let y = b.as_f64();
+                    if x.is_nan() || y.is_nan() {
+                        return Err(ScriptError::eval("cannot compare NaN values"));
+                    }
+                    Ok(ScriptValue::Double(if is_min {
+                        x.min(y)
+                    } else {
+                        x.max(y)
+                    }))
+                }
+            }
+        }
+        "int" => {
+            ensure_arity(name, args, 1)?;
+            convert_to_int(&args[0]).map(ScriptValue::Int)
+        }
+        "double" => {
+            ensure_arity(name, args, 1)?;
+            convert_to_double(&args[0]).map(ScriptValue::Double)
+        }
+        "string" => {
+            ensure_arity(name, args, 1)?;
+            Ok(ScriptValue::String(format_value(&args[0])))
+        }
+        other => Err(ScriptError::eval(format!("unknown function '{other}'"))),
     }
 }
 

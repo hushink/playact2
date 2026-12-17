@@ -37,6 +37,7 @@ pub(crate) enum Expr {
     CompareChain(Vec<Expr>, Vec<BinaryOp>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
     Assign(AssignOp, String, Box<Expr>),
+    Call(String, Vec<Expr>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -99,6 +100,7 @@ enum Token {
     Ident(String),
     LParen,
     RParen,
+    Comma,
     Semi,
     Question,
     Colon,
@@ -213,6 +215,7 @@ impl<'a> Lexer<'a> {
         match byte {
             b'(' => self.single(Token::LParen),
             b')' => self.single(Token::RParen),
+            b',' => self.single(Token::Comma),
             b';' => self.single(Token::Semi),
             b'?' => self.single(Token::Question),
             b'\'' | b'"' => self.lex_string(byte),
@@ -715,7 +718,34 @@ impl Parser {
             Token::Int(value) => Ok(Expr::Int(value)),
             Token::Float(value) => Ok(Expr::Double(value)),
             Token::Str(value) => Ok(Expr::Str(value)),
-            Token::Ident(name) => Ok(Expr::Var(name)),
+            Token::Ident(name) => {
+                if matches!(self.peek(), Token::LParen) {
+                    self.bump();
+                    check_depth(depth + 1)?;
+                    let mut args = Vec::new();
+                    if !matches!(self.peek(), Token::RParen) {
+                        loop {
+                            args.push(self.parse_expr(depth + 1)?);
+                            match self.peek() {
+                                Token::Comma => {
+                                    self.bump();
+                                }
+                                Token::RParen => break,
+                                _ => {
+                                    return Err(ScriptError::parse(format!(
+                                        "expected ',' or ')' in call to '{name}' but found {:?}",
+                                        self.peek()
+                                    )));
+                                }
+                            }
+                        }
+                    }
+                    self.bump();
+                    Ok(Expr::Call(name, args))
+                } else {
+                    Ok(Expr::Var(name))
+                }
+            }
             Token::LParen => {
                 let inner = self.parse_expr(depth + 1)?;
                 if !matches!(self.peek(), Token::RParen) {
