@@ -213,6 +213,19 @@ impl Blackboard {
         self.entries.get(key).map(|entry| &entry.view)
     }
 
+    /// 用另一块黑板的条目与序列号替换当前内容（保留订阅者并通知受影响 key）。
+    pub(crate) fn replace_entries_from(&mut self, source: &Blackboard) {
+        let mut keys: Vec<String> = self.entries.keys().cloned().collect();
+        keys.extend(source.entries.keys().cloned());
+        keys.sort();
+        keys.dedup();
+        self.entries = source.entries.clone();
+        self.next_sequence = source.next_sequence;
+        for key in keys {
+            self.notify_listeners(&key);
+        }
+    }
+
     /// 条目最近一次写入的序号；条目不存在返回 `None`。
     ///
     /// 每次 `set` / `copy_entry` 成功写入都会分配新的全局递增序号。

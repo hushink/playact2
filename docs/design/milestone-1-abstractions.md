@@ -155,7 +155,8 @@
   - `tick_seq(&self) -> u64`：当前 tick 序号（`Tree` 从 0 开始，首次 tick 后为 1，与节点上下文/观察者事件一致）。
   - `tick_until_complete(&mut self) -> Result<NodeState, Error>`：循环调用内部 tick 步骤直到根节点状态不再是 `Running`；**不内置 sleep/节流**，循环节奏由调用方控制。
   - `halt(&mut self) -> Result<(), Error>`：中止整棵树（根节点按 4.3 处理，控制/装饰节点向运行中的子节点传播）。
-  - 只读/注入访问：`root_id()`、`node_count()`、`node_id(full_path)`、`state(id)`、`full_path(id)`、`blackboard()`、`blackboard_mut()`、`tree_snapshot()`、`blackboard_snapshot()`、`add_observer(Box<dyn Observer>) -> ObserverId`（运行期追加观察者）、`remove_observer(ObserverId) -> bool`（移除运行期追加的观察者）。
+  - 只读/注入访问：`root_id()`、`node_count()`、`node_id(full_path)`、`state(id)`、`full_path(id)`、`blackboard()`、`blackboard_mut()`、`tree_snapshot()`、`blackboard_snapshot()`、`add_observer(Box<dyn Observer>) -> ObserverId`（运行期追加观察者）、`remove_observer(ObserverId) -> bool`（移除运行期追加的观察者）、`apply_visitor(|&NodeSnapshot| ..)`（按节点顺序遍历快照）。
+  - 黑板备份/恢复：`blackboard_backup() -> Blackboard` 克隆条目与写入序号（不复制订阅）；`restore_blackboard(&Blackboard)` 替换当前内容并按 key 通知观察者（移除备份中不存在的旧 key，写入备份条目）。
   - 带事件通知的黑板变更（供宿主/工具在 tick 外同步观察者与监控镜像）：`set_blackboard(&Key<T>, T)`、`remove_blackboard(&Key<T>)`、`unset_blackboard(&str)`、`copy_blackboard_entry(source, target)`、`clear_blackboard() -> Vec<String>`。成功变更时发出 `BlackboardChanged(Written/Removed)`；类型不匹配/条目不存在时不发事件；`clear_blackboard` 按排序后的 key 逐个发出 `Removed`。
 - **Rust 原生类型安全构建**（`runtime/builder.rs`）：
   - `NodeBuilder::new(node)` / 自由函数 `node(node)`：包装节点实例；`.named(...)`、`.child(...)`、`.with_guard(Box<dyn Guard>)`、`.with_hook(Box<dyn Hook>)`。
@@ -254,6 +255,7 @@
 - `crates/playact2/tests/simple_nodes_ports.rs`（4 个）：带端口闭包 Action/Condition/Decorator 读取字面量/指针输入、写入输出指针并发事件、端口校验与错误传播。
 - `crates/playact2/tests/node_error_conversions.rs`（3 个）：`BlackboardError`/`PortError` 转换为 `NodeError`（含 source 链）及闭包内 `?` 直接传播黑板错误。
 - `crates/playact2/tests/instantiate_tree_with.rs`（2 个）：`Factory::instantiate_tree_with` 注入 `ManualClock`（驱动 `Sleep`）与 `Observer`。
+- `crates/playact2/tests/tree_helpers.rs`（2 个）：`Tree::apply_visitor` 遍历节点快照；`blackboard_backup`/`restore_blackboard` 恢复条目并通知观察者。
 - `crates/playact2/tests/builtin_port_pointers.rs`（5 个）：`Sleep`/`Delay`/`Timeout`/`Repeat`/`RetryUntilSuccessful`/`Parallel`/`ParallelAll`/`RunOnce`/`Loop* if_empty`/`Finally halt_timeout_msec` 参数端口通过 `{key}` 黑板指针读取。
 - compile-fail 用例验证第 3 节类型安全不变量。
 - 后续里程碑：过程宏、真实 Tree 运行时（实现本契约）、核心节点集、加载器实现、自有监控协议。

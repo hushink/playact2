@@ -106,6 +106,41 @@ impl Tree {
         &mut self.blackboard
     }
 
+    /// 备份黑板（条目与写入序号；不复制订阅回调）。
+    pub fn blackboard_backup(&self) -> Blackboard {
+        self.blackboard.clone()
+    }
+
+    /// 恢复黑板到备份状态，并按 key 顺序通知观察者（移除备份中不存在的旧 key，写入备份中的条目）。
+    pub fn restore_blackboard(&mut self, backup: &Blackboard) {
+        let before_keys = self.blackboard.keys();
+        self.blackboard.replace_entries_from(backup);
+        for key in before_keys {
+            if !backup.contains(&key) {
+                emit(
+                    &mut self.observers,
+                    &ObserverEvent::BlackboardChanged(BlackboardChange::removed(key)),
+                );
+            }
+        }
+        for (key, view) in backup.snapshot().entries {
+            emit(
+                &mut self.observers,
+                &ObserverEvent::BlackboardChanged(BlackboardChange::written(key, view)),
+            );
+        }
+    }
+
+    /// 以快照形式遍历树上每个节点（按 arena 节点顺序）。
+    pub fn apply_visitor<F>(&self, mut visitor: F)
+    where
+        F: FnMut(&NodeSnapshot),
+    {
+        for node in self.tree_snapshot().nodes {
+            visitor(&node);
+        }
+    }
+
     /// 写入黑板并发出 `BlackboardChanged(Written)` 观察者事件（类型不匹配时不写入也不发事件）。
     pub fn set_blackboard<T>(&mut self, key: &Key<T>, value: T) -> Result<(), BlackboardError>
     where
