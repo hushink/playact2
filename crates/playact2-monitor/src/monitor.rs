@@ -25,6 +25,11 @@ use crate::replay::{
 
 const EVENT_BUFFER_CAPACITY: usize = 1024;
 const CONTROL_BUFFER_CAPACITY: usize = 256;
+const MAX_BREAKPOINTS: usize = 1024;
+const MAX_PENDING_COMMANDS: usize = 1024;
+const MAX_COMMAND_KEY_BYTES: usize = 1024;
+const MAX_COMMAND_VALUE_BYTES: usize = 64 * 1024;
+const DEFAULT_RECORDING_LIMIT: usize = 100_000;
 
 type CodecMap = BTreeMap<String, Arc<dyn MonitorValueCodec>>;
 
@@ -34,7 +39,6 @@ struct MonitorState {
     blackboard: BTreeMap<String, ValueView>,
 }
 
-#[derive(Default)]
 struct RecordingState {
     active: bool,
     events: Vec<MonitorEvent>,
@@ -43,6 +47,20 @@ struct RecordingState {
     initial_tree: Option<MonitorTreeSnapshot>,
     initial_blackboard: Option<MonitorBlackboardSnapshot>,
     limit: Option<usize>,
+}
+
+impl Default for RecordingState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            events: Vec::new(),
+            records: Vec::new(),
+            commands: Vec::new(),
+            initial_tree: None,
+            initial_blackboard: None,
+            limit: Some(DEFAULT_RECORDING_LIMIT),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -67,6 +85,50 @@ enum PendingCommand {
         request_id: Option<String>,
         node: Option<u32>,
     },
+}
+
+impl PendingCommand {
+    fn audit_action(&self) -> ControlAuditAction {
+        match self {
+            PendingCommand::Set(command) => ControlAuditAction::SetBlackboard {
+                request_id: command.request_id.clone(),
+                key: command.key.clone(),
+                value: command.value.clone(),
+                value_type: command.value_type.clone(),
+            },
+            PendingCommand::Unset { request_id, key } => ControlAuditAction::UnsetBlackboard {
+                request_id: request_id.clone(),
+                key: key.clone(),
+            },
+            PendingCommand::Clear { request_id } => ControlAuditAction::ClearBlackboard {
+                request_id: request_id.clone(),
+            },
+            PendingCommand::Halt { request_id, node } => ControlAuditAction::Halt {
+                request_id: request_id.clone(),
+                node: *node,
+            },
+        }
+    }
+}
+
+fn payload_within_limits(
+    key: Option<&str>,
+    request_id: Option<&str>,
+    value: Option<&serde_json::Value>,
+) -> bool {
+    if key.is_some_and(|key| key.len() > MAX_COMMAND_KEY_BYTES) {
+        return false;
+    }
+    if request_id.is_some_and(|id| id.len() > MAX_COMMAND_KEY_BYTES) {
+        return false;
+    }
+    if let Some(value) = value {
+        match serde_json::to_string(value) {
+            Ok(encoded) if encoded.len() <= MAX_COMMAND_VALUE_BYTES => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[derive(Default)]
@@ -99,6 +161,16 @@ fn micros(duration: Duration) -> u64 {
 }
 
 impl MonitorInner {
+    fn audit(&self, action: ControlAuditAction) {
+        let elapsed_us = self.elapsed_us_now();
+        let mut recording = self.recording.lock().unwrap();
+        if recording.active {
+            recording
+                .commands
+                .push(ControlAuditRecord { elapsed_us, action });
+        }
+    }
+
     fn elapsed_us_now(&self) -> u64 {
         let base = self.origin.lock().unwrap().unwrap_or(self.created_at);
         micros(self.clock.now().saturating_duration_since(base))
@@ -306,7 +378,7 @@ impl MonitorInner {
     }
 
     fn encode_value(&self, view: &ValueView) -> Option<serde_json::Value> {
-        let codecs = self.codecs.lock().unwrap();
+        let codecs = self.codec_map();
         if let Some(codec) = codecs.get(view.type_name())
             && let Some(value) = codec.encode(view)
         {
@@ -390,13 +462,7 @@ impl Monitor {
     }
 
     fn audit(&self, action: ControlAuditAction) {
-        let elapsed_us = self.inner.elapsed_us_now();
-        let mut recording = self.inner.recording.lock().unwrap();
-        if recording.active {
-            recording
-                .commands
-                .push(ControlAuditRecord { elapsed_us, action });
-        }
+        self.inner.audit(action);
     }
 
     /// 注册自定义黑板值的监控 JSON 编解码器；同一 `type_name` 重复注册会覆盖。
@@ -451,6 +517,7 @@ impl Monitor {
     /// 发布树的初始结构快照（在构建树之后、开始服务之前调用）。
     pub fn set_tree_snapshot(&self, snapshot: TreeSnapshot) {
         self.inner.state.lock().unwrap().tree = Some(snapshot.into());
+        self.inner.installed_node_hooks.lock().unwrap().clear();
     }
 
     /// 发布黑板的初始快照。
@@ -469,13 +536,19 @@ impl Monitor {
 
     /// 当前黑板只读快照（由初始快照 + `BlackboardChanged` 事件维护）。
     pub fn blackboard_snapshot(&self) -> MonitorBlackboardSnapshot {
-        let state = self.inner.state.lock().unwrap();
-        let entries = state
-            .blackboard
-            .iter()
+        let entries: Vec<(String, ValueView)> = {
+            let state = self.inner.state.lock().unwrap();
+            state
+                .blackboard
+                .iter()
+                .map(|(key, view)| (key.clone(), view.clone()))
+                .collect()
+        };
+        let entries = entries
+            .into_iter()
             .map(|(key, view)| MonitorBlackboardEntry {
-                key: key.clone(),
-                value: self.inner.monitor_value(view),
+                key,
+                value: self.inner.monitor_value(&view),
             })
             .collect();
         MonitorBlackboardSnapshot { entries }
@@ -521,9 +594,12 @@ impl Monitor {
         self.audit(ControlAuditAction::Step);
     }
 
-    /// 添加或更新断点（同 id 覆盖条件）。
-    pub fn add_breakpoint(&self, id: impl Into<String>, condition: BreakpointCondition) {
+    /// 添加或更新断点（同 id 覆盖条件）；达到上限时拒绝并返回 `false`。
+    pub fn add_breakpoint(&self, id: impl Into<String>, condition: BreakpointCondition) -> bool {
         let id = id.into();
+        if id.len() > MAX_COMMAND_KEY_BYTES {
+            return false;
+        }
         let audit_id = id.clone();
         let audit_condition = condition.clone();
         {
@@ -531,6 +607,9 @@ impl Monitor {
             if let Some(existing) = control.breakpoints.iter_mut().find(|bp| bp.id == id) {
                 existing.condition = condition;
             } else {
+                if control.breakpoints.len() >= MAX_BREAKPOINTS {
+                    return false;
+                }
                 control.breakpoints.push(BreakpointInfo { id, condition });
             }
         }
@@ -539,6 +618,7 @@ impl Monitor {
             id: audit_id,
             condition: audit_condition,
         });
+        true
     }
 
     /// 删除断点；返回是否存在并被删除。
@@ -564,79 +644,92 @@ impl Monitor {
         self.inner.control_state()
     }
 
-    /// 排队一次在线黑板编辑（由宿主下一次 `before_tick`/`apply_pending_commands` 应用）。
+    /// 排队一次在线黑板编辑（由宿主下一次 `before_tick`/`apply_pending_commands` 应用）；
+    /// 队列已满或 key/value 超过限制时拒绝并返回 `false`。
     pub fn queue_blackboard_edit(
         &self,
         request_id: Option<String>,
         key: impl Into<String>,
         value: serde_json::Value,
         value_type: Option<String>,
-    ) {
+    ) -> bool {
         let key = key.into();
-        self.audit(ControlAuditAction::SetBlackboard {
-            request_id: request_id.clone(),
-            key: key.clone(),
-            value: value.clone(),
-            value_type: value_type.clone(),
-        });
-        {
-            let mut control = self.inner.control.lock().unwrap();
-            control
-                .pending_commands
-                .push_back(PendingCommand::Set(BlackboardEditCommand {
-                    request_id,
-                    key,
-                    value,
-                    value_type,
-                }));
+        if !payload_within_limits(
+            Some(&key),
+            request_id.as_deref(),
+            Some(&value),
+        ) {
+            return false;
         }
+        let mut control = self.inner.control.lock().unwrap();
+        if control.pending_commands.len() >= MAX_PENDING_COMMANDS {
+            return false;
+        }
+        control
+            .pending_commands
+            .push_back(PendingCommand::Set(BlackboardEditCommand {
+                request_id,
+                key,
+                value,
+                value_type,
+            }));
+        drop(control);
         self.inner.condvar.notify_all();
+        true
     }
 
-    /// 排队一次在线黑板删除（由宿主下一次 `before_tick`/`apply_pending_commands` 或节点 hook 等待循环应用）。
-    pub fn queue_blackboard_unset(&self, request_id: Option<String>, key: impl Into<String>) {
+    /// 排队一次在线黑板删除（由宿主下一次 `before_tick`/`apply_pending_commands` 或节点 hook 等待循环应用）；
+    /// 队列已满或 key 超过限制时拒绝并返回 `false`。
+    pub fn queue_blackboard_unset(&self, request_id: Option<String>, key: impl Into<String>) -> bool {
         let key = key.into();
-        self.audit(ControlAuditAction::UnsetBlackboard {
-            request_id: request_id.clone(),
-            key: key.clone(),
-        });
-        {
-            let mut control = self.inner.control.lock().unwrap();
-            control
-                .pending_commands
-                .push_back(PendingCommand::Unset { request_id, key });
+        if !payload_within_limits(Some(&key), request_id.as_deref(), None) {
+            return false;
         }
+        let mut control = self.inner.control.lock().unwrap();
+        if control.pending_commands.len() >= MAX_PENDING_COMMANDS {
+            return false;
+        }
+        control
+            .pending_commands
+            .push_back(PendingCommand::Unset { request_id, key });
+        drop(control);
         self.inner.condvar.notify_all();
+        true
     }
 
-    /// 排队一次在线清空黑板（应用时机同上；结果 key 固定为 `"*"`）。
-    pub fn queue_blackboard_clear(&self, request_id: Option<String>) {
-        self.audit(ControlAuditAction::ClearBlackboard {
-            request_id: request_id.clone(),
-        });
-        {
-            let mut control = self.inner.control.lock().unwrap();
-            control
-                .pending_commands
-                .push_back(PendingCommand::Clear { request_id });
+    /// 排队一次在线清空黑板（应用时机同上；结果 key 固定为 `"*"`）；队列已满时返回 `false`。
+    pub fn queue_blackboard_clear(&self, request_id: Option<String>) -> bool {
+        if !payload_within_limits(None, request_id.as_deref(), None) {
+            return false;
         }
+        let mut control = self.inner.control.lock().unwrap();
+        if control.pending_commands.len() >= MAX_PENDING_COMMANDS {
+            return false;
+        }
+        control
+            .pending_commands
+            .push_back(PendingCommand::Clear { request_id });
+        drop(control);
         self.inner.condvar.notify_all();
+        true
     }
 
     /// 排队一次在线中止（宿主 tick 边界应用；`node` 为 `None` 时中止整棵树，结果 key 为 `"*"`，
-    /// 否则结果 key 为节点编号）。
-    pub fn queue_halt(&self, request_id: Option<String>, node: Option<u32>) {
-        self.audit(ControlAuditAction::Halt {
-            request_id: request_id.clone(),
-            node,
-        });
-        {
-            let mut control = self.inner.control.lock().unwrap();
-            control
-                .pending_commands
-                .push_back(PendingCommand::Halt { request_id, node });
+    /// 否则结果 key 为节点编号）；队列已满时返回 `false`。
+    pub fn queue_halt(&self, request_id: Option<String>, node: Option<u32>) -> bool {
+        if !payload_within_limits(None, request_id.as_deref(), None) {
+            return false;
         }
+        let mut control = self.inner.control.lock().unwrap();
+        if control.pending_commands.len() >= MAX_PENDING_COMMANDS {
+            return false;
+        }
+        control
+            .pending_commands
+            .push_back(PendingCommand::Halt { request_id, node });
+        drop(control);
         self.inner.condvar.notify_all();
+        true
     }
 
     /// 宿主 tick 循环的入口：应用挂起的黑板编辑，并在暂停/等待单步时阻塞。
@@ -692,6 +785,7 @@ impl Monitor {
         };
         let codecs = self.inner.codec_map();
         for command in commands {
+            let action = command.audit_action();
             let before = self.inner.event_counter.load(Ordering::Relaxed);
             let (request_id, key, result) = if let PendingCommand::Halt { .. } = &command {
                 let before_states: Vec<(u32, NodeState)> = tree
@@ -735,6 +829,7 @@ impl Monitor {
             };
             match result {
                 Ok(()) => {
+                    self.inner.audit(action);
                     let _ = self
                         .inner
                         .control_events
@@ -770,17 +865,32 @@ impl Monitor {
 
     /// 开始录制（清空旧缓冲区并捕获当前树/黑板快照），记录后续观察者事件与控制命令审计。
     pub fn start_recording(&self) {
-        let initial_tree = self.tree_snapshot();
-        let initial_blackboard = Some(self.blackboard_snapshot());
-        {
-            let mut recording = self.inner.recording.lock().unwrap();
-            recording.events.clear();
-            recording.records.clear();
-            recording.commands.clear();
-            recording.initial_tree = initial_tree;
-            recording.initial_blackboard = initial_blackboard;
-            recording.active = true;
-        }
+        let mut recording = self.inner.recording.lock().unwrap();
+        let (initial_tree, entries) = {
+            let state = self.inner.state.lock().unwrap();
+            let entries: Vec<(String, ValueView)> = state
+                .blackboard
+                .iter()
+                .map(|(key, view)| (key.clone(), view.clone()))
+                .collect();
+            (state.tree.clone(), entries)
+        };
+        let initial_blackboard = Some(MonitorBlackboardSnapshot {
+            entries: entries
+                .into_iter()
+                .map(|(key, view)| MonitorBlackboardEntry {
+                    key,
+                    value: self.inner.monitor_value(&view),
+                })
+                .collect(),
+        });
+        recording.events.clear();
+        recording.records.clear();
+        recording.commands.clear();
+        recording.initial_tree = initial_tree;
+        recording.initial_blackboard = initial_blackboard;
+        recording.active = true;
+        drop(recording);
         self.inner.broadcast_control_state();
     }
 
@@ -946,10 +1056,12 @@ impl Hook for NodePauseHook {
 impl MonitorInner {
     fn apply_command_in_context(&self, ctx: &mut dyn NodeContext, command: PendingCommand) {
         let codecs = self.codec_map();
+        let action = command.audit_action();
         let (request_id, key, result) =
             execute_pending_command(ctx.blackboard_mut(), &command, &codecs);
         match result {
             Ok(events) => {
+                self.audit(action);
                 let before = self.event_counter.load(Ordering::Relaxed);
                 for event in &events {
                     ctx.notify(event.clone());

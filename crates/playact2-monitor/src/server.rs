@@ -10,11 +10,20 @@ use std::time::{Duration, Instant};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{WebSocketStream, accept_async};
+use tokio_tungstenite::tungstenite::handshake::server::{
+    ErrorResponse, Request as WsRequest, Response as WsResponse,
+};
+use tokio_tungstenite::tungstenite::http::{Response as HttpResponse, StatusCode};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::{WebSocketStream, accept_hdr_async_with_config};
+
+const DEFAULT_MAX_CONNECTIONS: usize = 64;
+const DEFAULT_MAX_MESSAGE_SIZE: usize = 1024 * 1024;
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 use crate::monitor::Monitor;
 use crate::protocol::{
@@ -64,9 +73,19 @@ impl From<std::io::Error> for MonitorError {
 }
 
 #[derive(Clone)]
+struct ConnectionSettings {
+    token: Option<String>,
+    allowed_origins: Arc<Vec<String>>,
+    max_message_size: usize,
+    heartbeat_interval: Option<Duration>,
+    handshake_timeout: Option<Duration>,
+}
+
+#[derive(Clone)]
 struct TlsCredentials {
     cert_pem: Vec<u8>,
     key_pem: Vec<u8>,
+    client_ca_pem: Option<Vec<u8>>,
 }
 
 impl fmt::Debug for TlsCredentials {
@@ -79,13 +98,31 @@ impl fmt::Debug for TlsCredentials {
 }
 
 /// 服务器配置与安全策略。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct MonitorServerConfig {
     bind_addr: SocketAddr,
     token: Option<String>,
     tls: Option<TlsCredentials>,
     heartbeat_interval: Option<Duration>,
     handshake_timeout: Option<Duration>,
+    allowed_origins: Vec<String>,
+    max_connections: usize,
+    max_message_size: usize,
+}
+
+impl fmt::Debug for MonitorServerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MonitorServerConfig")
+            .field("bind_addr", &self.bind_addr)
+            .field("has_token", &self.token.is_some())
+            .field("tls", &self.tls)
+            .field("heartbeat_interval", &self.heartbeat_interval)
+            .field("handshake_timeout", &self.handshake_timeout)
+            .field("allowed_origins", &self.allowed_origins)
+            .field("max_connections", &self.max_connections)
+            .field("max_message_size", &self.max_message_size)
+            .finish()
+    }
 }
 
 impl MonitorServerConfig {
@@ -102,7 +139,10 @@ impl MonitorServerConfig {
             token,
             tls: None,
             heartbeat_interval: None,
-            handshake_timeout: None,
+            handshake_timeout: Some(Duration::from_secs(10)),
+            allowed_origins: Vec::new(),
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_message_size: DEFAULT_MAX_MESSAGE_SIZE,
         })
     }
 
@@ -113,7 +153,10 @@ impl MonitorServerConfig {
             token: None,
             tls: None,
             heartbeat_interval: None,
-            handshake_timeout: None,
+            handshake_timeout: Some(Duration::from_secs(10)),
+            allowed_origins: Vec::new(),
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_message_size: DEFAULT_MAX_MESSAGE_SIZE,
         }
     }
 
@@ -125,9 +168,9 @@ impl MonitorServerConfig {
         self.token.as_deref()
     }
 
-    /// 周期性向已连接客户端发送 `ServerMessage::Heartbeat`。
+    /// 周期性向已连接客户端发送 `ServerMessage::Heartbeat`（零间隔将钳制为 1ms）。
     pub fn with_heartbeat_interval(mut self, interval: Duration) -> Self {
-        self.heartbeat_interval = Some(interval);
+        self.heartbeat_interval = Some(interval.max(Duration::from_millis(1)));
         self
     }
 
@@ -135,14 +178,36 @@ impl MonitorServerConfig {
         self.heartbeat_interval
     }
 
-    /// 限制客户端完成 `Hello` 握手的等待时间；超时后关闭连接。
+    /// 限制客户端完成 TLS/WebSocket/`Hello` 握手的等待时间；超时后关闭连接。
     pub fn with_handshake_timeout(mut self, timeout: Duration) -> Self {
-        self.handshake_timeout = Some(timeout);
+        self.handshake_timeout = Some(timeout.max(Duration::from_millis(1)));
         self
     }
 
     pub fn handshake_timeout(&self) -> Option<Duration> {
         self.handshake_timeout
+    }
+
+    /// 允许的浏览器 `Origin` 列表；默认拒绝带 `Origin` 头的跨站 WebSocket 请求。
+    pub fn with_allowed_origins<I, S>(mut self, origins: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.allowed_origins = origins.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// 最大并发连接数（至少为 1，默认 64）。
+    pub fn with_max_connections(mut self, max_connections: usize) -> Self {
+        self.max_connections = max_connections.max(1);
+        self
+    }
+
+    /// 单条入站 WebSocket 消息/帧的最大字节数（至少为 64，默认 1 MiB）。
+    pub fn with_max_message_size(mut self, bytes: usize) -> Self {
+        self.max_message_size = bytes.max(64);
+        self
     }
 
     /// 使用 PEM 文本启用 TLS（`wss://`）；证书必须为 X.509，私钥支持 PKCS#8/ECDSA/RSA PEM。
@@ -151,9 +216,11 @@ impl MonitorServerConfig {
         cert_pem: impl Into<Vec<u8>>,
         key_pem: impl Into<Vec<u8>>,
     ) -> Self {
+        let client_ca_pem = self.tls.take().and_then(|tls| tls.client_ca_pem);
         self.tls = Some(TlsCredentials {
             cert_pem: cert_pem.into(),
             key_pem: key_pem.into(),
+            client_ca_pem,
         });
         self
     }
@@ -178,7 +245,40 @@ impl MonitorServerConfig {
                 key_path.display()
             ))
         })?;
-        self.tls = Some(TlsCredentials { cert_pem, key_pem });
+        let client_ca_pem = self.tls.take().and_then(|tls| tls.client_ca_pem);
+        self.tls = Some(TlsCredentials {
+            cert_pem,
+            key_pem,
+            client_ca_pem,
+        });
+        Ok(self)
+    }
+
+    /// 启用 mTLS：要求客户端提供由指定 CA PEM 签发并通过验证的客户端证书。
+    pub fn with_client_ca_pem(mut self, ca_pem: impl Into<Vec<u8>>) -> Self {
+        let ca_pem = ca_pem.into();
+        if let Some(tls) = &mut self.tls {
+            tls.client_ca_pem = Some(ca_pem);
+        } else {
+            self.tls = Some(TlsCredentials {
+                cert_pem: Vec::new(),
+                key_pem: Vec::new(),
+                client_ca_pem: Some(ca_pem),
+            });
+        }
+        self
+    }
+
+    /// 从 PEM 文件加载客户端 CA 证书并启用 mTLS；读取失败返回错误。
+    pub fn with_client_ca_files(mut self, ca_path: impl AsRef<Path>) -> Result<Self, MonitorError> {
+        let ca_path = ca_path.as_ref();
+        let ca_pem = std::fs::read(ca_path).map_err(|err| {
+            MonitorError::Tls(format!(
+                "failed to read TLS client CA '{}': {err}",
+                ca_path.display()
+            ))
+        })?;
+        self = self.with_client_ca_pem(ca_pem);
         Ok(self)
     }
 }
@@ -200,10 +300,36 @@ fn build_tls_acceptor(credentials: TlsCredentials) -> Result<TlsAcceptor, Monito
     let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(credentials.key_pem))
         .map_err(|err| MonitorError::Tls(format!("failed to parse TLS private key: {err}")))?
         .ok_or_else(|| MonitorError::Tls("no private key found in TLS private key PEM".into()))?;
-    let config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+    let provider = crypto_provider();
+    let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
-        .map_err(|err| MonitorError::Tls(format!("failed to configure TLS versions: {err}")))?
-        .with_no_client_auth()
+        .map_err(|err| MonitorError::Tls(format!("failed to configure TLS versions: {err}")))?;
+    let builder = if let Some(ca_pem) = credentials.client_ca_pem {
+        let client_certs = rustls_pemfile::certs(&mut std::io::Cursor::new(ca_pem))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| MonitorError::Tls(format!("failed to parse TLS client CA: {err}")))?;
+        if client_certs.is_empty() {
+            return Err(MonitorError::Tls(
+                "no certificates found in TLS client CA PEM".into(),
+            ));
+        }
+        let mut roots = rustls::RootCertStore::empty();
+        for cert in client_certs {
+            roots
+                .add(cert)
+                .map_err(|err| MonitorError::Tls(format!("invalid TLS client CA: {err}")))?;
+        }
+        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            Arc::new(roots),
+            provider,
+        )
+        .build()
+        .map_err(|err| MonitorError::Tls(format!("failed to configure mTLS verifier: {err}")))?;
+        builder.with_client_cert_verifier(verifier)
+    } else {
+        builder.with_no_client_auth()
+    };
+    let config = builder
         .with_single_cert(certs, key)
         .map_err(|err| MonitorError::Tls(format!("invalid TLS certificate/key pair: {err}")))?;
     Ok(TlsAcceptor::from(Arc::new(config)))
@@ -217,6 +343,9 @@ pub struct MonitorServer {
     tls: Option<TlsAcceptor>,
     heartbeat_interval: Option<Duration>,
     handshake_timeout: Option<Duration>,
+    allowed_origins: Arc<Vec<String>>,
+    max_connections: usize,
+    max_message_size: usize,
 }
 
 impl MonitorServer {
@@ -234,6 +363,9 @@ impl MonitorServer {
             tls,
             heartbeat_interval: config.heartbeat_interval,
             handshake_timeout: config.handshake_timeout,
+            allowed_origins: Arc::new(config.allowed_origins),
+            max_connections: config.max_connections,
+            max_message_size: config.max_message_size,
         })
     }
 
@@ -260,6 +392,9 @@ impl MonitorServer {
             tls,
             heartbeat_interval,
             handshake_timeout,
+            allowed_origins,
+            max_connections,
+            max_message_size,
         } = self;
         let mut connections = tokio::task::JoinSet::new();
         tokio::pin!(shutdown);
@@ -273,30 +408,32 @@ impl MonitorServer {
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
                 accepted = listener.accept() => {
                     let (stream, _peer) = accepted?;
+                    if connections.len() >= max_connections {
+                        drop(stream);
+                        continue;
+                    }
                     let monitor = monitor.clone();
-                    let token = token.clone();
                     let tls = tls.clone();
+                    let settings = ConnectionSettings {
+                        token: token.clone(),
+                        allowed_origins: Arc::clone(&allowed_origins),
+                        max_message_size,
+                        heartbeat_interval,
+                        handshake_timeout,
+                    };
                     connections.spawn(async move {
-                        let stream: Stream = match tls {
-                            Some(acceptor) => match acceptor.accept(stream).await {
-                                Ok(stream) => Box::new(stream),
-                                Err(_) => return,
-                            },
-                            None => Box::new(stream),
-                        };
-                        let _ = handle_connection(
-                            stream,
-                            monitor,
-                            token,
-                            heartbeat_interval,
-                            handshake_timeout,
-                        )
-                        .await;
+                        let _ = handle_connection(stream, tls, monitor, settings).await;
                     });
                 }
             }
         }
     }
+}
+
+fn forbidden_response(message: &str) -> ErrorResponse {
+    let mut response = HttpResponse::new(Some(message.to_string()));
+    *response.status_mut() = StatusCode::FORBIDDEN;
+    response
 }
 
 trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -307,19 +444,57 @@ type Writer = SplitSink<WebSocketStream<Stream>, Message>;
 type Reader = SplitStream<WebSocketStream<Stream>>;
 
 async fn handle_connection(
-    stream: Stream,
+    stream: TcpStream,
+    tls: Option<TlsAcceptor>,
     monitor: Monitor,
-    token: Option<String>,
-    heartbeat_interval: Option<Duration>,
-    handshake_timeout: Option<Duration>,
+    settings: ConnectionSettings,
 ) -> Result<(), MonitorError> {
-    let ws = accept_async(stream)
-        .await
-        .map_err(|err| MonitorError::WebSocket(err.to_string()))?;
+    let ConnectionSettings {
+        token,
+        allowed_origins,
+        max_message_size,
+        heartbeat_interval,
+        handshake_timeout,
+    } = settings;
+    let deadline = handshake_timeout.map(|timeout| tokio::time::Instant::now() + timeout);
+    let upgraded = async {
+        let stream: Stream = match tls {
+            Some(acceptor) => Box::new(
+                acceptor
+                    .accept(stream)
+                    .await
+                    .map_err(|err| MonitorError::Tls(err.to_string()))?,
+            ),
+            None => Box::new(stream),
+        };
+        let mut config = WebSocketConfig::default();
+        config.max_message_size = Some(max_message_size);
+        config.max_frame_size = Some(max_message_size);
+        let callback = move |request: &WsRequest, response: WsResponse| {
+            if let Some(origin) = request.headers().get("origin") {
+                let origin = origin
+                    .to_str()
+                    .map_err(|_| forbidden_response("invalid origin"))?;
+                if !allowed_origins.iter().any(|allowed| allowed == origin) {
+                    return Err(forbidden_response("origin not allowed"));
+                }
+            }
+            Ok(response)
+        };
+        accept_hdr_async_with_config(stream, callback, Some(config))
+            .await
+            .map_err(|err| MonitorError::WebSocket(err.to_string()))
+    };
+    let ws = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, upgraded)
+            .await
+            .map_err(|_| MonitorError::WebSocket("handshake timed out".into()))??,
+        None => upgraded.await?,
+    };
     let (mut writer, mut reader) = ws.split();
 
-    let first_text = match handshake_timeout {
-        Some(timeout) => tokio::time::timeout(timeout, recv_text(&mut reader))
+    let first_text = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, recv_text(&mut reader))
             .await
             .unwrap_or_default(),
         None => recv_text(&mut reader).await,
@@ -438,10 +613,25 @@ async fn handle_connection(
                         match serde_json::from_str::<ClientEnvelope>(&text) {
                             Ok(envelope) => {
                                 if let ClientMessage::SetEventTimestamps { enabled } = &envelope.message {
+                                    if envelope.protocol_version != PROTOCOL_VERSION {
+                                        if send_error(
+                                            &mut writer,
+                                            "unsupported_protocol_version",
+                                            format!("server supports protocol version {PROTOCOL_VERSION}"),
+                                        )
+                                        .await
+                                        .is_err()
+                                        {
+                                            break;
+                                        }
+                                        continue;
+                                    }
                                     let enabled = *enabled;
                                     timestamped = enabled;
                                     if enabled {
                                         record_events = monitor.subscribe_records();
+                                    } else {
+                                        events = monitor.subscribe();
                                     }
                                     let ack = ServerEnvelope {
                                         protocol_version: PROTOCOL_VERSION,
@@ -597,8 +787,16 @@ async fn handle_client_message(
             Ok(())
         }
         ClientMessage::AddBreakpoint { id, condition } => {
-            monitor.add_breakpoint(id, condition);
-            Ok(())
+            if monitor.add_breakpoint(id, condition) {
+                Ok(())
+            } else {
+                send_error(
+                    writer,
+                    "invalid_message",
+                    "breakpoint limit exceeded or invalid id".into(),
+                )
+                .await
+            }
         }
         ClientMessage::RemoveBreakpoint { id } => {
             if monitor.remove_breakpoint(&id) {
@@ -618,20 +816,52 @@ async fn handle_client_message(
             value,
             value_type,
         } => {
-            monitor.queue_blackboard_edit(request_id, key, value, value_type);
-            Ok(())
+            if monitor.queue_blackboard_edit(request_id, key, value, value_type) {
+                Ok(())
+            } else {
+                send_error(
+                    writer,
+                    "invalid_message",
+                    "command rejected: queue full or payload too large".into(),
+                )
+                .await
+            }
         }
         ClientMessage::UnsetBlackboard { request_id, key } => {
-            monitor.queue_blackboard_unset(request_id, key);
-            Ok(())
+            if monitor.queue_blackboard_unset(request_id, key) {
+                Ok(())
+            } else {
+                send_error(
+                    writer,
+                    "invalid_message",
+                    "command rejected: queue full or payload too large".into(),
+                )
+                .await
+            }
         }
         ClientMessage::ClearBlackboard { request_id } => {
-            monitor.queue_blackboard_clear(request_id);
-            Ok(())
+            if monitor.queue_blackboard_clear(request_id) {
+                Ok(())
+            } else {
+                send_error(
+                    writer,
+                    "invalid_message",
+                    "command rejected: queue full or invalid request id".into(),
+                )
+                .await
+            }
         }
         ClientMessage::Halt { request_id, node } => {
-            monitor.queue_halt(request_id, node);
-            Ok(())
+            if monitor.queue_halt(request_id, node) {
+                Ok(())
+            } else {
+                send_error(
+                    writer,
+                    "invalid_message",
+                    "command rejected: queue full or invalid request id".into(),
+                )
+                .await
+            }
         }
         ClientMessage::StartRecording => {
             monitor.start_recording();
@@ -680,19 +910,22 @@ async fn recv_text(reader: &mut Reader) -> Option<String> {
     }
 }
 
-/// 常量时间比较 token（仅长度信息可能泄漏）。
+/// 常量时间比较 token（固定窗口迭代以避免按长度提前返回）。
 fn token_matches(expected: &str, provided: Option<&str>) -> bool {
+    const WINDOW: usize = 4096;
     let Some(provided) = provided else {
         return false;
     };
     let expected = expected.as_bytes();
     let provided = provided.as_bytes();
-    if expected.len() != provided.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (a, b) in expected.iter().zip(provided.iter()) {
+    let mut diff = u8::from(expected.len() != provided.len());
+    let mut index = 0usize;
+    while index < WINDOW || (expected.len() > WINDOW && index < expected.len().max(provided.len()))
+    {
+        let a = expected.get(index).copied().unwrap_or(0);
+        let b = provided.get(index).copied().unwrap_or(0);
         diff |= a ^ b;
+        index += 1;
     }
     diff == 0
 }
@@ -700,10 +933,11 @@ fn token_matches(expected: &str, provided: Option<&str>) -> bool {
 async fn send_message(writer: &mut Writer, envelope: ServerEnvelope) -> Result<(), MonitorError> {
     let text =
         serde_json::to_string(&envelope).map_err(|err| MonitorError::WebSocket(err.to_string()))?;
-    writer
-        .send(Message::text(text))
-        .await
-        .map_err(|err| MonitorError::WebSocket(err.to_string()))
+    match tokio::time::timeout(WRITE_TIMEOUT, writer.send(Message::text(text))).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(MonitorError::WebSocket(err.to_string())),
+        Err(_) => Err(MonitorError::WebSocket("write timed out".into())),
+    }
 }
 
 async fn send_error(writer: &mut Writer, code: &str, message: String) -> Result<(), MonitorError> {

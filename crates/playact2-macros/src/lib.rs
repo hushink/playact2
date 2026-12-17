@@ -2,6 +2,7 @@
 
 use proc_macro::TokenStream;
 use quote::quote;
+use syn::ext::IdentExt;
 use syn::{
     Attribute, Data, DeriveInput, Fields, GenericArgument, Ident, LitBool, LitStr, PathArguments,
     Type, parse_macro_input,
@@ -159,10 +160,75 @@ fn extract_inner_type(ty: &Type, direction: Direction) -> syn::Result<Type> {
     let PathArguments::AngleBracketed(args) = &segment.arguments else {
         return Err(err());
     };
+    if args.args.len() != 1 {
+        return Err(err());
+    }
     match args.args.first() {
         Some(GenericArgument::Type(inner)) => Ok(inner.clone()),
         _ => Err(err()),
     }
+}
+
+fn validate_builtin_default(ty: &Type, lit: &LitStr) -> syn::Result<()> {
+    let Type::Path(type_path) = ty else {
+        return Ok(());
+    };
+    let Some(segment) = type_path.path.segments.last() else {
+        return Ok(());
+    };
+    if !segment.arguments.is_empty() {
+        return Ok(());
+    }
+    let text = lit.value();
+    let invalid = |expected: &str| {
+        syn::Error::new_spanned(
+            lit,
+            format!("invalid default value '{text}' for port type {expected}"),
+        )
+    };
+    match segment.ident.to_string().as_str() {
+        "bool" => {
+            if !matches!(
+                text.as_str(),
+                "1" | "true" | "TRUE" | "True" | "0" | "false" | "FALSE" | "False"
+            ) {
+                return Err(invalid("bool"));
+            }
+        }
+        "i8" => {
+            text.parse::<i8>().map_err(|_| invalid("i8"))?;
+        }
+        "i16" => {
+            text.parse::<i16>().map_err(|_| invalid("i16"))?;
+        }
+        "i32" => {
+            text.parse::<i32>().map_err(|_| invalid("i32"))?;
+        }
+        "i64" => {
+            text.parse::<i64>().map_err(|_| invalid("i64"))?;
+        }
+        "u8" => {
+            text.parse::<u8>().map_err(|_| invalid("u8"))?;
+        }
+        "u16" => {
+            text.parse::<u16>().map_err(|_| invalid("u16"))?;
+        }
+        "u32" => {
+            text.parse::<u32>().map_err(|_| invalid("u32"))?;
+        }
+        "u64" => {
+            text.parse::<u64>().map_err(|_| invalid("u64"))?;
+        }
+        "f32" => {
+            text.parse::<f32>().map_err(|_| invalid("f32"))?;
+        }
+        "f64" => {
+            text.parse::<f64>().map_err(|_| invalid("f64"))?;
+        }
+        "String" => {}
+        _ => {}
+    }
+    Ok(())
 }
 
 fn is_builtin_convertible(ty: &Type) -> bool {
@@ -193,6 +259,8 @@ fn is_builtin_convertible(ty: &Type) -> bool {
 }
 
 fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
+    let generics = input.generics.clone();
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     let ident = input.ident;
     let node_attrs = parse_node_attrs(&input.attrs)?;
 
@@ -243,10 +311,13 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                     ));
                 }
                 let inner_ty = extract_inner_type(&field.ty, meta.direction)?;
-                let port_name = LitStr::new(&field_ident.to_string(), field_ident.span());
+                let port_ident = field_ident.unraw();
+                let port_name = LitStr::new(&port_ident.to_string(), field_ident.span());
                 let dir_ident = meta.direction.ident();
                 let required = meta.required;
-                let auto_convertible = meta.convertible || is_builtin_convertible(&inner_ty);
+                let auto_convertible = meta.convertible
+                    || meta.default.is_some()
+                    || is_builtin_convertible(&inner_ty);
                 let ctor = if auto_convertible {
                     quote!(::playact2::PortManifest::convertible::<#inner_ty>(
                         #port_name,
@@ -278,13 +349,14 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 if !required {
                     init_extra = quote!(#init_extra.optional());
                 }
-                if let Some(default) = &meta.default {
-                    init_extra = quote!(#init_extra.with_default(
+                let init = if let Some(default) = &meta.default {
+                    validate_builtin_default(&inner_ty, default)?;
+                    quote!(#base #init_extra.with_default_result(
                         <#inner_ty as ::playact2::PortValue>::from_port_str(#default)
-                            .expect("invalid default port value")
-                    ));
-                }
-                let init = quote!(#base #init_extra);
+                    ))
+                } else {
+                    quote!(#base #init_extra)
+                };
                 field_inits.push(quote!(#field_ident: #init));
 
                 let apply = match meta.direction {
@@ -360,17 +432,17 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     };
 
     Ok(quote! {
-        impl ::playact2::NodeManifest for #ident {
+        impl #impl_generics ::playact2::NodeManifest for #ident #ty_generics #where_clause {
             const MANIFEST: ::playact2::NodeManifestInfo = #manifest_expr;
         }
 
-        impl ::core::default::Default for #ident {
+        impl #impl_generics ::core::default::Default for #ident #ty_generics #where_clause {
             fn default() -> Self {
                 #default_body
             }
         }
 
-        impl ::playact2::FromPortValues for #ident {
+        impl #impl_generics ::playact2::FromPortValues for #ident #ty_generics #where_clause {
             fn from_port_values(
                 ports: &[::playact2::PortValueDef],
             ) -> ::core::result::Result<Self, ::playact2::Error> {

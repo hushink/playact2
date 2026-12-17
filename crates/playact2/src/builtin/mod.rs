@@ -68,11 +68,20 @@ pub(crate) fn required_key_port(ports: &[PortValueDef], port_name: &str) -> Resu
 }
 
 /// 复位全部子节点（非运行中复位为 Idle；运行中则 halt 后复位）。
+/// 某个子节点 halt 失败不会阻止其余子节点继续复位，最终返回第一个错误。
 pub(crate) fn reset_children(ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+    let mut first_error = None;
     for index in 0..ctx.child_count() {
-        ctx.halt_child(index)?;
+        if let Err(err) = ctx.halt_child(index)
+            && first_error.is_none()
+        {
+            first_error = Some(err);
+        }
     }
-    Ok(())
+    match first_error {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn children_constraint(

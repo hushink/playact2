@@ -28,7 +28,8 @@ impl NodeBuilder {
         }
     }
 
-    pub(crate) fn from_boxed(node: Box<dyn Node>, name: String) -> Self {
+    /// 包装一个类型擦除的节点实例（例如 `Factory::build` 的返回值）。
+    pub fn from_boxed(node: Box<dyn Node>, name: String) -> Self {
         Self {
             node,
             name,
@@ -114,7 +115,7 @@ impl TreeBuilder {
     /// 校验结构并构建 `Tree`。
     pub fn build(self, root: NodeBuilder) -> Result<Tree, Error> {
         let mut slots = Vec::new();
-        let root_id = insert_node(root, None, &mut slots)?;
+        let root_id = insert_node(root, None, &mut slots, 1)?;
         let clock: Box<dyn Clock> = self.clock.unwrap_or_else(|| Box::new(SystemClock::new()));
         let started_at = clock.now();
         let mut tree = Tree {
@@ -144,11 +145,19 @@ impl TreeBuilder {
     }
 }
 
+const MAX_TREE_DEPTH: usize = 256;
+
 fn insert_node(
     builder: NodeBuilder,
     parent_path: Option<&str>,
     slots: &mut Vec<Slot>,
+    depth: usize,
 ) -> Result<NodeId, BuildError> {
+    if depth > MAX_TREE_DEPTH {
+        return Err(BuildError::new(format!(
+            "tree nesting depth exceeds maximum {MAX_TREE_DEPTH}"
+        )));
+    }
     let NodeBuilder {
         node,
         name,
@@ -183,7 +192,7 @@ fn insert_node(
 
     let mut child_ids = Vec::with_capacity(children.len());
     for child in children {
-        child_ids.push(insert_node(child, Some(&full_path), slots)?);
+        child_ids.push(insert_node(child, Some(&full_path), slots, depth + 1)?);
     }
     slots[id.raw() as usize].children = child_ids;
     Ok(id)

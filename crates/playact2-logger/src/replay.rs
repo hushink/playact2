@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
 use crate::{LogBlackboardChange, LogEvent, LogLine, LogNodeState, LogValue};
@@ -37,11 +37,48 @@ impl std::error::Error for LogReadError {
     }
 }
 
+const MAX_LOG_LINE_BYTES: usize = 4 * 1024 * 1024;
+
+pub(crate) fn read_bounded_lines<R: BufRead>(mut reader: R) -> Result<Vec<String>, LogReadError> {
+    let mut lines = Vec::new();
+    let mut line_number = 0usize;
+    loop {
+        let mut buf = Vec::new();
+        let read = {
+            let mut limited = (&mut reader).take((MAX_LOG_LINE_BYTES + 1) as u64);
+            limited
+                .read_until(b'\n', &mut buf)
+                .map_err(LogReadError::Io)?
+        };
+        if read == 0 {
+            break;
+        }
+        line_number += 1;
+        if buf.ends_with(b"\n") {
+            buf.pop();
+            if buf.ends_with(b"\r") {
+                buf.pop();
+            }
+        }
+        if buf.len() > MAX_LOG_LINE_BYTES {
+            return Err(LogReadError::Parse {
+                line: line_number,
+                message: format!("line exceeds maximum length {MAX_LOG_LINE_BYTES} bytes"),
+            });
+        }
+        let line = String::from_utf8(buf).map_err(|error| LogReadError::Parse {
+            line: line_number,
+            message: format!("line is not valid UTF-8: {error}"),
+        })?;
+        lines.push(line);
+    }
+    Ok(lines)
+}
+
 /// 从任意 `BufRead` 读取 JSON Lines 日志（跳过空行/纯空白行）。
 pub fn read_jsonl<R: BufRead>(reader: R) -> Result<Vec<LogLine>, LogReadError> {
     let mut lines = Vec::new();
-    for (index, line_result) in reader.lines().enumerate() {
-        let line = line_result.map_err(LogReadError::Io)?;
+    for (index, line) in read_bounded_lines(reader)?.into_iter().enumerate() {
         if line.trim().is_empty() {
             continue;
         }

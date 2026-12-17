@@ -959,6 +959,178 @@ factory.load_test_node_substitutions(json)?;
   `@` 前缀标识符、`abs`/`min`/`max`/`int`/`double`/`string` 内置函数、链式比较、三元/位运算、`..` 拼接。
 - 新变量必须使用 `:=` 创建；`=` 仅更新已存在条目。
 - 脚本对黑板的写入会发出 `BlackboardChanged` 观察者事件。
+- `Precondition` 装饰器的 `if`/`else` 端口既支持字面量，也支持 `{key}` 黑板指针：
+  指针指向的脚本或状态字符串每 tick 读取（脚本变化时重新解析）；子节点完成后会像上游一样被复位。
+  Rust 中可用 `with_condition_key("cond_script")` / `with_else_key("fallback_status")`。
+
+### 12.4 前置/后置条件：XML 配置与 Rust 代码对照
+
+完整语义与实现说明见 [`docs/design/conditions.md`](design/conditions.md)。以下示例使用同一棵
+“电量检查与中断状态记录”行为树，分别展示 XML 配置和等价的 Rust 代码。
+
+**1）准备条件编译器与黑板**
+
+```rust
+use std::sync::Arc;
+
+use playact2::*;
+use playact2_script::ScriptConditionCompiler;
+use playact2_xml::XmlLoader;
+
+let mut factory = Factory::new();
+factory.register_builtins()?;
+factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
+```
+
+**2）XML 配置（需显式开启 `with_script_conditions()`）**
+
+```xml
+<root BTCPP_format="4" main_tree_to_execute="Main">
+  <BehaviorTree ID="Main">
+    <Sequence>
+      <!-- 激活前跳过；_onStart 只有在未短路时才执行 -->
+      <AlwaysSuccess _skipIf="already_done" _onStart="attempts := 0"/>
+
+      <!-- _while 在运行中每 tick 复查；为假时 halt 并执行 _onHalted -->
+      <WaitForBattery _while="battery &gt; 20"
+                      _onSuccess="status := 'done'"
+                      _onFailure="status := 'failed'"
+                      _onHalted="status := 'interrupted'"
+                      _post="completed := true"/>
+
+      <!-- Precondition 装饰器：子节点运行中不重复求值；子节点完成后复位 -->
+      <Precondition if="battery &gt; 20" else="SKIPPED">
+        <AlwaysSuccess/>
+      </Precondition>
+    </Sequence>
+  </BehaviorTree>
+</root>
+```
+
+```rust
+let xml = r#"<!-- 上面的 XML 内容 -->"#;
+let def = XmlLoader::new()
+    .with_script_conditions() // 默认关闭以保持向后兼容
+    .load(xml)?;
+let mut tree = factory.instantiate_tree_with(&def, |builder| builder.with_blackboard(bb))?;
+```
+
+**3）Rust 等价写法 A：直接构造 `TreeDefinition` / 端口（与 XML 属性一一对应）**
+
+```rust
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Sequence")
+        .with_child(
+            NodeDef::new("AlwaysSuccess")
+                .with_port("_skipIf", "already_done")
+                .with_port("_onStart", "attempts := 0"),
+        )
+        .with_child(
+            NodeDef::new("WaitForBattery")
+                .with_port("_while", "battery > 20")
+                .with_port("_onSuccess", "status := 'done'")
+                .with_port("_onFailure", "status := 'failed'")
+                .with_port("_onHalted", "status := 'interrupted'")
+                .with_port("_post", "completed := true"),
+        )
+        .with_child(
+            NodeDef::new("Precondition")
+                .with_port("if", "battery > 20")
+                .with_port("else", "SKIPPED")
+                .with_child(NodeDef::new("AlwaysSuccess")),
+        ),
+);
+let mut tree = factory.instantiate_tree_with(&def, |builder| builder.with_blackboard(bb))?;
+```
+
+`playact2-config` 的 JSON / YAML / TOML / RON 也使用相同的保留端口名，例如 JSON：
+
+```json
+{
+  "id": "Main",
+  "root": {
+    "type": "AlwaysSuccess",
+    "ports": {
+      "_failureIf": "x == 1",
+      "_onFailure": "res := 'failed'",
+      "_post": "count += 1"
+    }
+  }
+}
+```
+
+配合 `ConfigLoader::new(ConfigFormat::Json).load_document(json)` 与同一个
+`ScriptConditionCompiler` 即可实例化。
+
+**4）Rust 等价写法 B：原生 `Guard` / `Hook`（不依赖脚本引擎）**
+
+```rust
+use playact2::{Guard, GuardOutcome, GuardScope, NodeError};
+
+struct BatteryGuard {
+    threshold: i64,
+}
+
+impl Guard for BatteryGuard {
+    fn check(&mut self, ctx: &mut dyn NodeContext) -> Result<GuardOutcome, NodeError> {
+        let battery = ctx
+            .blackboard()
+            .get(&Key::<i64>::new("battery"))
+            .map_err(|err| NodeError::new(err.to_string()))?
+            .unwrap_or(0);
+        Ok(if battery > self.threshold {
+            GuardOutcome::Continue
+        } else {
+            GuardOutcome::Skip
+        })
+    }
+
+    // Always = 每 tick 求值（对应 _while）；ActivationOnly = 仅激活时求值
+    fn scope(&self) -> GuardScope {
+        GuardScope::Always
+    }
+}
+
+let builder = node(WaitForBattery::new())
+    .named("WaitForBattery")
+    .with_guard(Box::new(BatteryGuard { threshold: 20 }));
+```
+
+**5）`Precondition` 装饰器：XML 与 Rust 对照**
+
+```rust
+use playact2_script::PreconditionNode;
+
+// 字面量条件与返回状态（等价于 XML 的 if="battery > 20" else="SKIPPED"）
+let prep = PreconditionNode::from_port_values(&[
+    PortValueDef { port: "if".into(), value: "battery > 20".into() },
+    PortValueDef { port: "else".into(), value: "SKIPPED".into() },
+])?;
+let builder = node(prep).named("Precondition").child(always_success());
+
+// 条件脚本与 else 状态来自黑板指针（等价于 if="{cond_script}" else="{fallback_status}"）
+let prep = PreconditionNode::new("true")?
+    .with_condition_key("cond_script")
+    .with_else_key("fallback_status");
+```
+
+| XML 属性 | 求值时机 | Rust 原生等价 |
+|---|---|---|
+| `_failureIf="expr"` | 激活时一次；真 → `Failure` | `Guard` 返回 `GuardOutcome::Failure`（`GuardScope::ActivationOnly`） |
+| `_successIf="expr"` | 激活时一次；真 → `Success` | `Guard` 返回 `GuardOutcome::Success`（`ActivationOnly`） |
+| `_skipIf="expr"` | 激活时一次；真 → `Skipped` | `Guard` 返回 `GuardOutcome::Skip`（`ActivationOnly`） |
+| `_while="expr"` | 每 tick（含运行中）；假 → halt + `Skipped` | `Guard` 返回 `Skip`（`GuardScope::Always`） |
+| `_onlyIf="expr"` | 激活时一次；假 → `Skipped` | `Guard` 返回 `Skip`（`ActivationOnly`） |
+| `_onStart="script"` | 其他前置条件未短路时执行一次副作用 | `Guard` 执行副作用后返回 `Continue`（`ActivationOnly`） |
+| `_onSuccess="script"` | 节点 `Success` 完成后 | `Hook::after_tick` 且 `status == Status::Success` |
+| `_onFailure="script"` | 节点 `Failure` 完成后 | `Hook::after_tick` 且 `status == Status::Failure` |
+| `_onHalted="script"` | 节点被 halt 后（含 `_while` 触发） | `Hook::after_halt` |
+| `_post="script"` | `Success`/`Failure` 完成后，位于 `_onSuccess`/`_onFailure` 之后；halt 时不执行 | `Hook::after_tick` 且 `status` 为 `Success` 或 `Failure` |
+
+> 注意：与上游 BehaviorTree.CPP v4 一致，`_post` 只在 `Success`/`Failure` 完成后执行，
+> halt 路径只执行 `_onHalted`（上游设计文档表格写“HALTED”，但源码 `checkPostConditions` 只对
+> completed 状态执行 `ALWAYS`）。`_skipIf`/`_onlyIf` 短路产生的 `Skipped` 不触发后置脚本。
 
 ## 13. 监控协议（WebSocket + JSON）
 
@@ -1011,10 +1183,14 @@ tokio::spawn(server.run_with_shutdown(shutdown_future));
   `AuditReplay` 可从初始快照完整回放；协议提供 `get_audit_recording` 与 `set_event_timestamps`
   （实时推送 `timestamped_event`）。
 - **心跳/超时**：`with_heartbeat_interval(duration)` 周期发送 `heartbeat`；
-  `with_handshake_timeout(duration)` 限制 `Hello` 握手时间。
+  `with_handshake_timeout(duration)` 限制整个 TLS / WebSocket / `Hello` 握手时间（默认 10 秒，
+  非零下限 1ms）；发送路径带 10 秒写超时。
 - **自定义类型编解码**：实现 `MonitorValueCodec`，或 `monitor.register_json_value_codec::<T>()`。
-- **服务器安全**：默认 loopback；非 loopback 必须提供 token；可选 TLS（`wss://`）：
-  `with_tls_pem(...)` / `with_tls_files(cert, key)`。
+- **服务器安全**：默认 loopback；非 loopback 必须提供 token；默认拒绝带 `Origin` 头的跨站
+  WebSocket 请求，需要浏览器接入时用 `with_allowed_origins([...])` 显式放行；默认最大 64 个并发连接
+  （`with_max_connections`）、单条入站消息最大 1 MiB（`with_max_message_size`）；断点与待处理命令队列
+  均有上限；可选 TLS（`wss://`）：`with_tls_pem(...)` / `with_tls_files(cert, key)`，以及 mTLS：
+  `with_client_ca_pem(ca)` / `with_client_ca_files(ca_path)` 要求并校验客户端证书。
 - **握手**：`Hello` 后返回 `Welcome` + `ControlState`；版本不符返回 `unsupported_protocol_version`；
   `protocol_schema()` 生成包含 `protocol_version: 1` 与 capabilities 的 JSON Schema。
 
@@ -1428,7 +1604,9 @@ cargo test -p playact2-xml --test upstream_examples
 - **共享黑板 vs 每子树独立黑板**：playact2 使用单一共享黑板并在加载期展开 `<SubTree>` 端口指针；
   Script 裸键的子树级重映射未实现（上游每子树独立黑板差异见 [xml-loader.md](design/xml-loader.md)）。
 - **完整路径命名**：`full_path` 包含所有祖先节点（含匿名控制节点名），与上游示例的短路径约定不同。
-- **监控 TLS**：已支持 server 端 TLS 证书加载；暂不支持 mTLS 客户端证书与独立 TLS 握手超时。
+- **监控 TLS/mTLS**：已支持服务端 TLS 证书加载（`with_tls_pem`/`with_tls_files`）与 mTLS 客户端证书
+  校验（`with_client_ca_pem`/`with_client_ca_files`）；`with_handshake_timeout` 覆盖 TLS/WebSocket/Hello
+  握手全过程（默认 10 秒）。
 - **监控 Groot2 兼容**：按既定架构使用自有 WebSocket 协议，不实现 Groot2/ZeroMQ 线协议。
 - **脚本能力**：按设计为表达式子集，暂不支持脚本内函数声明/类型声明。
 - **日志后端**：提供 JSONL/StdCout/Minitrace/FileLogger2(.btlog)/可选 SQLite；无 Minitrace 外部库依赖，

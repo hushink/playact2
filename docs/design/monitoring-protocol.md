@@ -26,6 +26,16 @@
   `MonitorServerConfig::with_tls_pem(cert_pem, key_pem)` 或 `with_tls_files(cert_path, key_path)`
   启用 TLS（`wss://`，rustls + ring）。PEM 在 `MonitorServer::bind` 时解析校验（证书缺失/私钥缺失/不匹配返回
   `MonitorError::Tls`）；TLS 握手在连接任务中执行，失败仅关闭该连接，协议与会话流程不变。
+  通过 `with_client_ca_pem(ca_pem)` / `with_client_ca_files(ca_path)` 可启用 mTLS：服务端使用
+  `WebPkiClientVerifier` 校验客户端证书，无证书或签名不受信任的客户端在 TLS 握手阶段被拒绝；
+  CA PEM 非法或为空返回 `MonitorError::Tls`。
+- 跨站 WebSocket 防护：默认拒绝携带 `Origin` 头的握手请求（非浏览器客户端通常不发送 `Origin`）；
+  如确需浏览器连接，使用 `with_allowed_origins([...])` 配置精确放行列表。
+- 资源上限：默认 `max_connections = 64`（`with_max_connections`），单条入站 WebSocket
+  消息/帧默认 1 MiB（`with_max_message_size`）；默认 `handshake_timeout = 10s` 覆盖 TLS、WebSocket
+  与 `Hello` 握手全过程；出站发送使用 10 秒写超时；断点上限 1024、待处理命令队列上限 1024，
+  单条命令 key/request_id 最长 1024 字节、JSON 值最大 64 KiB；默认录制事件上限 100000；
+  超出上限的请求返回错误或直接拒绝，避免慢连接/命令洪水导致内存无限增长。
 
 ## 3. 接线格式
 
@@ -107,8 +117,11 @@
   `AuditRecording::{to_json, from_json, to_json_file, from_json_file}`；`AuditReplay` 从初始快照开始回放，
   `AuditReplayState` 包含 `tree`、`nodes`、`blackboard`、`root_state`、`tick_sequence`、`elapsed_us`、
   `tick_duration_us`、`commands`、`events_applied` 与 `errors`。
-- `MonitorServerConfig::with_heartbeat_interval(Duration)` 周期发送 `heartbeat`；
-  `with_handshake_timeout(Duration)` 限制完成 `Hello` 握手的等待时间，超时关闭连接。
+- `MonitorServerConfig::with_heartbeat_interval(Duration)` 周期发送 `heartbeat`（零间隔钳制为 1ms）；
+  `with_handshake_timeout(Duration)` 限制从 TCP 接受到 `Hello` 完成的 TLS/WebSocket/`Hello` 握手时间
+  （默认 10 秒），超时关闭连接。
+- 待处理命令在真正应用且成功时写入审计记录；`start_recording` 在同一临界区内捕获初始树/黑板快照并
+  开启录制，避免事件与命令审计丢失。
 
 ## 4. 接入方式
 

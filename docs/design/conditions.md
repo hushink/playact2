@@ -68,6 +68,69 @@ factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
 求值错误返回 `NodeError`（`script error: ...`），由引擎附加节点路径并发出 `NodeError` 事件。
 多个前置条件按规范顺序求值，首个短路结果生效；`_onSuccess`/`_onFailure` 先于 `_post`。
 
+### `<Precondition>` 装饰器
+
+`playact2_script::PreconditionNode` 对齐上游 `ScriptPrecondition`（`script_precondition.h`）：
+
+- 激活时（子节点未处于 `Running`）求值 `if` 脚本，为真则 tick 子节点，为假则返回 `else`
+  状态（默认 `FAILURE`，支持 `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`）；
+- 子节点返回 `Running` 后后续 tick 直接续跑子节点，不再重新求值 `if`；
+- 子节点完成（`Success`/`Failure`/`Skipped`）或出错后复位激活状态，下一次 tick 重新求值条件；
+  子节点完成时执行 `halt_child` 复位，对齐上游 `resetChild()`；
+- `if` 与 `else` 端口支持 `{key}` 黑板指针：指针指向的脚本字符串/状态字符串每 tick 读取，
+  脚本内容变化时重新解析并缓存；`else` 为字符串状态名（`SUCCESS` 等）；
+- Rust 构建器提供 `with_condition_key(key)` / `with_else_key(key)`，与 XML 指针等价；
+- 字面量 `if` 脚本在构建期解析（错误类型 `PortError::ParseFailed`）；动态脚本在 tick 期解析，
+  解析/求值错误转为 `NodeError`；`halt` 清除运行中续跑状态。
+
+XML vs Rust 对照示例（完整版见 [`docs/usage.md`](../usage.md) 第 12.4 节）：
+
+```xml
+<Precondition if="battery &gt; 20" else="SKIPPED">
+  <MoveToGoal _while="battery &gt; 20" _onHalted="status := 'interrupted'"/>
+</Precondition>
+```
+
+```rust
+let prep = PreconditionNode::from_port_values(&[
+    PortValueDef { port: "if".into(), value: "battery > 20".into() },
+    PortValueDef { port: "else".into(), value: "SKIPPED".into() },
+])?;
+let tree = TreeBuilder::new().build(
+    node(prep)
+        .named("Precondition")
+        .child(node(MoveToGoal::new()).named("MoveToGoal")
+            .with_guard(Box::new(BatteryGuard { threshold: 20 }))   // 对应 _while
+            .with_hook(Box::new(RecordOnHalt::new("status", "interrupted")))), // 对应 _onHalted
+)?;
+```
+
+### 与上游 v4.11.2 对齐核对
+
+对照上游 `include/behaviortree_cpp/tree_node.h`、`src/tree_node.cpp`、
+`include/behaviortree_cpp/decorators/script_precondition.h` 与
+`tests/gtest_preconditions.cpp`、`tests/gtest_postconditions.cpp`：
+
+| 项目 | 上游行为 | playact2 |
+|---|---|---|
+| 前置条件顺序 | `_failureIf` → `_successIf` → `_skipIf` → `_while` → `_onlyIf` → `_onStart` | 一致（`PreconditionKind::ALL`） |
+| 激活型条件作用域 | `_failureIf`/`_successIf`/`_skipIf`/`_onlyIf`/`_onStart` 仅激活时一次 | 一致（`GuardScope::ActivationOnly`） |
+| `_while` | IDLE/运行中均求值；运行中为假时 halt 并返回 `SKIPPED`，触发 `_onHalted` | 一致（`GuardScope::Always` + halt hooks） |
+| 短路结果与后置 | `Failure`/`Success` 短路会执行 `_onFailure`/`_onSuccess` 与 `_post`；`Skipped` 不执行 | 一致 |
+| `_onStart` | 位于所有前置条件之后，仅未被短路时执行副作用一次 | 一致 |
+| 后置执行顺序 | 完成态先 `_onSuccess` 或 `_onFailure`，再 `_post`；halt 时仅 `_onHalted` | 一致 |
+| `Precondition` 装饰器 | 运行中不重算条件；完成后 `resetChild()`；支持 `if`/`else` 端口 | 一致（含 `{key}` 黑板指针与子节点复位） |
+| 跳过状态表示 | 跳过时保留节点内部 `IDLE`，向父节点返回 `SKIPPED` | playact2 引擎状态记录为 `NodeState::Skipped`（`Status`/`NodeState` 分离的有意改进） |
+| 非 Running 重复 tick | 仅 `IDLE`/`SKIPPED` 重新求值条件 | playact2 对任意非 `Running` 状态的新一次 tick 视为新激活动作，重新求值激活型条件（既有测试约束） |
+| 后置枚举声明顺序 | `PostCond`: `_onHalted`, `_onFailure`, `_onSuccess`, `_post` | `PostconditionKind::ALL`: `_onSuccess`, `_onFailure`, `_onHalted`, `_post`（XML/配置规范存储顺序，执行语义一致） |
+| `ThreadedAction` | 绕过前后置条件 | 异步执行器节点同样统一执行 guard/hook（有意改进，见下） |
+| XML 默认行为 | 默认识别条件属性 | 默认拒绝，需 `with_script_conditions()` 显式启用（向后兼容） |
+
+上游文档 `docs/pre_postconditions.md` 表格把 `_post` 描述为“SUCCESS, FAILURE, or HALTED”，
+但上游源码 `TreeNode::checkPostConditions` 仅在 `isStatusCompleted`（SUCCESS/FAILURE）时执行
+`ALWAYS`（`_post`），halt 路径执行 `ON_HALTED`；playact2 与上游源码及 `gtest_postconditions.cpp`
+（Issue601）保持一致。
+
 ## XML 接入（opt-in）
 
 为避免破坏 v1 默认行为（现有测试要求默认拒绝 `_failureIf` 并报 `not supported`），`XmlLoader` 提供显式开关：
@@ -91,9 +154,13 @@ let def = XmlLoader::new().with_script_conditions().load(xml)?;
 - 上游 `ThreadedAction` 会绕过前后置条件；本引擎对所有节点统一执行 guard/hook（异步执行器节点同样受控）。
 - `_description`/`_fullpath`/`_uid` 元数据属性由 XML 加载器接受并忽略（不进入条件/端口）；其他未知 `_` 属性仍报错；`<SubTree>` 上的条件脚本不进行子树端口名重映射（在共享黑板上按原脚本求值）。
 - 上游守卫短路 `Success`/`Failure` 也执行后置脚本；本实现保持一致；`_skipIf`/`_onlyIf` 的 `Skipped` 不执行后置脚本。
+- 跳过状态记录为 `NodeState::Skipped`（上游内部保留 `IDLE` 仅向父节点返回 `SKIPPED`）；行为树控制节点与观察者可见该状态。
+- 非 `Running` 状态的新 tick 在 playact2 中视为新激活（含节点上一 tick 已返回 `Success`/`Failure` 后直接再次 tick），激活型条件会重新求值；控制节点在完成时会复位子节点，因此与上游常规树执行一致。
+- `PostconditionKind::ALL` 的存储顺序为 `_onSuccess`, `_onFailure`, `_onHalted`, `_post`（与既有测试契约一致）；执行时仍在完成态先 `_onSuccess`/`_onFailure` 再 `_post`，halt 时仅 `_onHalted`。
 
 ## 测试
 
 - `crates/playact2/tests/conditions_core.rs`（6 个）：条件种类与属性名映射、`GuardScope` 激活/每次求值语义与默认值、`GuardOutcome::Success`/`Failure`/`Skip` 的短路与 `after_tick` hook 行为、`Factory` 规范顺序编译提取保留属性、缺失编译器与编译错误传播、普通未知端口仍报错。
 - `crates/playact2-script/tests/conditions.rs`（12 个）：`_failureIf`/`_successIf` 短路与 `_onFailure`/`_onSuccess`/`_post` 脚本、`_skipIf`/`_onlyIf` 不触发后置、规范求值顺序、`_onStart` 仅激活一次且被短路时跳过、激活型条件运行中不重算、`_while` 运行中 halt 并执行 `_onHalted`、空闲 `_while` 不触发 `_onHalted`、`_post` 不在 halt 执行、脚本解析/求值错误、编译器错误类型。
+- `crates/playact2-script/tests/precondition_alignment.rs`（3 个）：`Precondition` 子节点完成后复位、`if` 黑板脚本指针（含脚本变化重解析）、`else` 黑板状态指针。
 - `crates/playact2-xml/tests/xml_conditions.rs`（5 个）：默认拒绝与 opt-in 解析规范顺序、未知保留属性仍拒绝、`<SubTree>` 包装节点条件保留与端口重映射隔离、写出转义与往返、`XmlLoader + ScriptConditionCompiler + Factory` 端到端执行。

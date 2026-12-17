@@ -110,7 +110,9 @@ fn view_to_script(view: &ValueView, name: &str) -> Result<ScriptValue, ScriptErr
             )*
         };
     }
-    read_int!(i8, i16, i32, i64, u8, u16, u32, u64);
+    read_int!(
+        i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize
+    );
     if let Some(value) = view.downcast_ref::<f32>() {
         return Ok(ScriptValue::Double(*value as f64));
     }
@@ -132,10 +134,14 @@ enum ExistingKind {
     I16,
     I32,
     I64,
+    I128,
+    Isize,
     U8,
     U16,
     U32,
     U64,
+    U128,
+    Usize,
     F32,
     F64,
     String,
@@ -153,6 +159,10 @@ fn existing_kind(view: &ValueView) -> ExistingKind {
         ExistingKind::I32
     } else if view.is::<i64>() {
         ExistingKind::I64
+    } else if view.is::<i128>() {
+        ExistingKind::I128
+    } else if view.is::<isize>() {
+        ExistingKind::Isize
     } else if view.is::<u8>() {
         ExistingKind::U8
     } else if view.is::<u16>() {
@@ -161,6 +171,10 @@ fn existing_kind(view: &ValueView) -> ExistingKind {
         ExistingKind::U32
     } else if view.is::<u64>() {
         ExistingKind::U64
+    } else if view.is::<u128>() {
+        ExistingKind::U128
+    } else if view.is::<usize>() {
+        ExistingKind::Usize
     } else if view.is::<f32>() {
         ExistingKind::F32
     } else if view.is::<f64>() {
@@ -242,10 +256,14 @@ impl ScriptEnv for BlackboardEnv<'_> {
             ExistingKind::I16 => set_int!(i16),
             ExistingKind::I32 => set_int!(i32),
             ExistingKind::I64 => set_int!(i64),
+            ExistingKind::I128 => set_int!(i128),
+            ExistingKind::Isize => set_int!(isize),
             ExistingKind::U8 => set_int!(u8),
             ExistingKind::U16 => set_int!(u16),
             ExistingKind::U32 => set_int!(u32),
             ExistingKind::U64 => set_int!(u64),
+            ExistingKind::U128 => set_int!(u128),
+            ExistingKind::Usize => set_int!(usize),
             ExistingKind::F32 => match value {
                 ScriptValue::Int(number) => self.set_value(name, *number as f32),
                 ScriptValue::Double(number) => self.set_value(name, *number as f32),

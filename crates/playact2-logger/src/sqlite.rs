@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use playact2::{EventMeta, NodeId, NodeState, Observer, ObserverEvent, TreeSnapshot};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 
 /// SQLite 日志器错误。
 #[derive(Debug)]
@@ -121,10 +121,21 @@ impl SqliteLogger {
         if !valid {
             return Err(SqliteLogError::InvalidExtension(path.to_path_buf()));
         }
-        if !append && path.exists() {
-            std::fs::remove_file(path)?;
+        if !append {
+            let mut files = vec![path.to_path_buf()];
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let mut sidecar = path.as_os_str().to_os_string();
+                sidecar.push(suffix);
+                files.push(PathBuf::from(sidecar));
+            }
+            for file in files {
+                if file.exists() {
+                    std::fs::remove_file(&file)?;
+                }
+            }
         }
         let conn = Connection::open(path)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
         let now_us = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -140,6 +151,11 @@ impl SqliteLogger {
             params![date, xml],
         )?;
         let session_id = conn.last_insert_rowid();
+        let db_max: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(timestamp), ?1) FROM Transitions",
+            params![now_us.saturating_sub(1)],
+            |row| row.get(0),
+        )?;
         Ok(Self {
             conn,
             session_id,
@@ -149,7 +165,7 @@ impl SqliteLogger {
             show_transition_to_idle: true,
             paths: BTreeMap::new(),
             last_node_ts: BTreeMap::new(),
-            last_db_timestamp: now_us - 1,
+            last_db_timestamp: db_max,
             extra: None,
             last_error: None,
         })
@@ -204,7 +220,6 @@ impl SqliteLogger {
         };
         let relative_us = elapsed_us as i64;
         let candidate = self.base_timestamp_us.saturating_add(relative_us);
-        let timestamp = candidate.max(self.last_db_timestamp.saturating_add(1));
         let duration = self
             .last_node_ts
             .insert(node, elapsed_us)
@@ -219,7 +234,31 @@ impl SqliteLogger {
                 new: change.new,
             })
         });
-        let result = self.conn.execute(
+        let tx = match self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+        {
+            Ok(tx) => tx,
+            Err(err) => {
+                self.last_error = Some(err.to_string());
+                return;
+            }
+        };
+        let db_max: i64 = match tx.query_row(
+            "SELECT COALESCE(MAX(timestamp), ?1) FROM Transitions",
+            params![self.last_db_timestamp],
+            |row| row.get(0),
+        ) {
+            Ok(value) => value,
+            Err(err) => {
+                self.last_error = Some(err.to_string());
+                return;
+            }
+        };
+        let timestamp = candidate
+            .max(self.last_db_timestamp.saturating_add(1))
+            .max(db_max.saturating_add(1));
+        let result = tx.execute(
             "INSERT INTO Transitions (timestamp, session_id, node_uid, duration, state, extra_data)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -232,7 +271,10 @@ impl SqliteLogger {
             ],
         );
         match result {
-            Ok(_) => self.last_db_timestamp = timestamp,
+            Ok(_) => match tx.commit() {
+                Ok(()) => self.last_db_timestamp = timestamp,
+                Err(err) => self.last_error = Some(err.to_string()),
+            },
             Err(err) => self.last_error = Some(err.to_string()),
         }
     }
@@ -264,10 +306,13 @@ impl Observer for SqliteLogger {
 
     fn on_tree_snapshot(&mut self, snapshot: &TreeSnapshot) {
         self.paths.clear();
-        let _ = self.conn.execute(
+        if let Err(err) = self.conn.execute(
             "DELETE FROM Nodes WHERE session_id = ?1",
             params![self.session_id],
-        );
+        ) {
+            self.last_error = Some(err.to_string());
+            return;
+        }
         for node in &snapshot.nodes {
             let uid = node.id.raw();
             self.paths.insert(uid, node.full_path.clone());

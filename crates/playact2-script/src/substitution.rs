@@ -53,6 +53,13 @@ fn parse_rules(json: &str) -> Result<Vec<(String, Rule)>, LoaderError> {
     let object = value
         .as_object()
         .ok_or_else(|| LoaderError::new("test node substitutions JSON must be an object"))?;
+    for key in object.keys() {
+        if !matches!(key.as_str(), "TestNodeConfigs" | "SubstitutionRules") {
+            return Err(LoaderError::new(format!(
+                "unknown top-level field '{key}' in test node substitutions JSON"
+            )));
+        }
+    }
 
     let mut configs = HashMap::new();
     if let Some(configs_value) = object.get("TestNodeConfigs") {
@@ -80,6 +87,11 @@ fn parse_rules(json: &str) -> Result<Vec<(String, Rule)>, LoaderError> {
                 "substitution rule '{filter}' target must be a string"
             ))
         })?;
+        if target.trim().is_empty() {
+            return Err(LoaderError::new(format!(
+                "substitution rule '{filter}' target must not be empty"
+            )));
+        }
         let rule = match configs.get(target) {
             Some(config) => Rule::TestNode(config.clone()),
             None => Rule::NodeType(target.to_string()),
@@ -93,6 +105,21 @@ fn parse_config(name: &str, value: &Value) -> Result<TestNodeConfig, LoaderError
     let object = value
         .as_object()
         .ok_or_else(|| LoaderError::new(format!("TestNodeConfig '{name}' must be an object")))?;
+    for field in object.keys() {
+        if !matches!(
+            field.as_str(),
+            "return_status"
+                | "return_status_script"
+                | "success_script"
+                | "failure_script"
+                | "post_script"
+                | "async_delay"
+        ) {
+            return Err(LoaderError::new(format!(
+                "TestNodeConfig '{name}': unknown field '{field}'"
+            )));
+        }
+    }
     let optional_string = |field: &str| -> Result<Option<String>, LoaderError> {
         match object.get(field) {
             None | Some(Value::Null) => Ok(None),

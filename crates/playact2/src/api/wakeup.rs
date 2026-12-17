@@ -4,9 +4,15 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+#[derive(Default)]
+struct WakeState {
+    generation: u64,
+    pending: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct WakeUpSignal {
-    inner: Arc<(Mutex<bool>, Condvar)>,
+    inner: Arc<(Mutex<WakeState>, Condvar)>,
 }
 
 impl fmt::Debug for WakeUpSignal {
@@ -23,31 +29,49 @@ impl WakeUpSignal {
     /// 发出唤醒信号；若当前无人等待，下一次 `wait_timeout` 会立即返回 `true`。
     pub fn emit(&self) {
         let (lock, condvar) = &*self.inner;
-        let mut ready = lock.lock().unwrap_or_else(|err| err.into_inner());
-        *ready = true;
+        let mut state = lock.lock().unwrap_or_else(|err| err.into_inner());
+        state.generation = state.generation.wrapping_add(1);
+        state.pending = true;
         condvar.notify_all();
     }
 
-    /// 等待信号或超时；返回 `true` 表示收到信号（消耗该信号），`false` 表示超时。
+    /// 等待信号或超时；返回 `true` 表示收到信号，`false` 表示超时。
     pub fn wait_timeout(&self, timeout: Duration) -> bool {
         let (lock, condvar) = &*self.inner;
-        let mut ready = lock.lock().unwrap_or_else(|err| err.into_inner());
-        let deadline = Instant::now() + timeout;
+        let mut state = lock.lock().unwrap_or_else(|err| err.into_inner());
+        let start_generation = state.generation;
+        if state.pending {
+            state.pending = false;
+            return true;
+        }
+        let deadline = Instant::now().checked_add(timeout);
         loop {
-            if *ready {
-                *ready = false;
+            if state.generation != start_generation {
+                state.pending = false;
                 return true;
             }
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return false;
-            };
-            if remaining.is_zero() {
-                return false;
+            match deadline {
+                Some(deadline) => {
+                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                        return false;
+                    };
+                    if remaining.is_zero() {
+                        return false;
+                    }
+                    let (guard, wait_result) = condvar
+                        .wait_timeout(state, remaining)
+                        .unwrap_or_else(|err| err.into_inner());
+                    state = guard;
+                    if wait_result.timed_out() && state.generation == start_generation {
+                        return false;
+                    }
+                }
+                None => {
+                    state = condvar
+                        .wait(state)
+                        .unwrap_or_else(|err| err.into_inner());
+                }
             }
-            let (guard, _) = condvar
-                .wait_timeout(ready, remaining)
-                .unwrap_or_else(|err| err.into_inner());
-            ready = guard;
         }
     }
 }

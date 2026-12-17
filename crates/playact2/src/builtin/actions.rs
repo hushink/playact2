@@ -74,6 +74,7 @@ impl Node for Sleep {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let msec = self.msec.get(ctx)?;
         if msec == 0 {
+            self.started_at = None;
             return Ok(Status::Success);
         }
         let now = ctx.clock().now();

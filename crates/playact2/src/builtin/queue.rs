@@ -56,7 +56,12 @@ impl<T: Clone + Send + Sync + 'static> Node for PopFromQueue<T> {
         let Some(item) = item else {
             return Ok(Status::Failure);
         };
-        self.popped_item.set(ctx, item)?;
+        if let Err(err) = self.popped_item.set(ctx, item.clone()) {
+            if let Ok(mut guard) = queue.lock() {
+                guard.push_front(item);
+            }
+            return Err(err.into());
+        }
         Ok(Status::Success)
     }
 
@@ -191,6 +196,9 @@ impl<T: Clone + Send + Sync + 'static> Node for ConsumeQueue<T> {
                 return Ok(Status::Running);
             }
             ctx.halt_child(0)?;
+            if outcome == TickOutcome::Failure {
+                return Ok(Status::Failure);
+            }
             status_to_return = Status::from(outcome);
         }
 
@@ -206,7 +214,12 @@ impl<T: Clone + Send + Sync + 'static> Node for ConsumeQueue<T> {
             let Some(item) = item else {
                 break;
             };
-            self.popped_item.set(ctx, item)?;
+            if let Err(err) = self.popped_item.set(ctx, item.clone()) {
+                if let Ok(mut guard) = queue.lock() {
+                    guard.push_front(item);
+                }
+                return Err(err.into());
+            }
             let outcome = ctx.tick_child(0)?;
             self.running_child = outcome == TickOutcome::Running;
             if self.running_child {

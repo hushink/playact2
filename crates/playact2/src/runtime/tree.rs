@@ -1,6 +1,8 @@
 //! 行为树实例与公共运行入口。
 
+use std::cell::RefCell;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -37,7 +39,7 @@ type NodeStatusCallback = Box<dyn FnMut(&NodeStateChange, &EventMeta) + 'static>
 struct NodeStatusObserver {
     node: NodeId,
     active: Arc<AtomicBool>,
-    callback: NodeStatusCallback,
+    callback: Rc<RefCell<Option<NodeStatusCallback>>>,
 }
 
 impl Observer for NodeStatusObserver {
@@ -51,9 +53,14 @@ impl Observer for NodeStatusObserver {
         }
         if let ObserverEvent::NodeStateChanged(change) = event
             && change.node == self.node
+            && let Some(callback) = self.callback.borrow_mut().as_mut()
         {
-            (self.callback)(change, meta);
+            callback(change, meta);
         }
+    }
+
+    fn is_alive(&self) -> bool {
+        self.active.load(Ordering::SeqCst)
     }
 }
 
@@ -108,16 +115,37 @@ impl Tree {
         F: FnMut(&NodeStateChange, &EventMeta) + 'static,
     {
         self.ensure_node_exists(node)?;
+        self.prune_inactive_observers();
         let id = self.next_subscription_id;
         self.next_subscription_id += 1;
         let active = Arc::new(AtomicBool::new(true));
+        let callback: Rc<RefCell<Option<NodeStatusCallback>>> =
+            Rc::new(RefCell::new(Some(Box::new(callback))));
+        let clear_slot = Rc::clone(&callback);
+        let clear: Rc<dyn Fn()> = Rc::new(move || {
+            *clear_slot.borrow_mut() = None;
+        });
         self.observers.push(Box::new(NodeStatusObserver {
             node,
             active: Arc::clone(&active),
-            callback: Box::new(callback),
+            callback,
         }));
         self.observer_ids.push(None);
-        Ok(StatusSubscription::new(id, active))
+        Ok(StatusSubscription::new(id, active, clear))
+    }
+
+    fn prune_inactive_observers(&mut self) {
+        if self.observers.len() != self.observer_ids.len() {
+            return;
+        }
+        let observers = std::mem::take(&mut self.observers);
+        let ids = std::mem::take(&mut self.observer_ids);
+        for (observer, id) in observers.into_iter().zip(ids) {
+            if observer.is_alive() {
+                self.observers.push(observer);
+                self.observer_ids.push(id);
+            }
+        }
     }
 
     /// 设置（或替换）节点的 tick 监视回调；仅在节点真实 `tick()` 成功返回后调用。
@@ -176,9 +204,21 @@ impl Tree {
         self.slots[id.raw() as usize].state
     }
 
+    /// 安全版 [`Tree::state`]：`NodeId` 越界返回 `None`。
+    pub fn try_state(&self, id: NodeId) -> Option<NodeState> {
+        self.slots.get(id.raw() as usize).map(|slot| slot.state)
+    }
+
     /// 节点的完整路径。
     pub fn full_path(&self, id: NodeId) -> &str {
         &self.slots[id.raw() as usize].full_path
+    }
+
+    /// 安全版 [`Tree::full_path`]：`NodeId` 越界返回 `None`。
+    pub fn try_full_path(&self, id: NodeId) -> Option<&str> {
+        self.slots
+            .get(id.raw() as usize)
+            .map(|slot| slot.full_path.as_str())
     }
 
     /// 清空黑板全部条目，按排序后的 key 顺序为每个条目发出 `BlackboardChanged(Removed)` 事件，
@@ -453,14 +493,23 @@ impl Tree {
                     },
                     &finish_meta,
                 );
+                self.flush_observers();
                 Ok(root_state)
             }
             Err(err) => {
                 let tick_finished = self.clock.now();
                 self.last_tick_duration =
                     Some(tick_finished.saturating_duration_since(tick_started));
+                self.flush_observers();
                 Err(Error::Node(err))
             }
+        }
+    }
+
+    /// 立即调用所有观察者的 `flush()`（每轮 `tick_once` 结束也会自动调用）。
+    pub fn flush_observers(&mut self) {
+        for observer in &mut self.observers {
+            observer.flush();
         }
     }
 

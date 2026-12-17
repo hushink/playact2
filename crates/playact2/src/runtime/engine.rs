@@ -1,5 +1,6 @@
 //! 真实运行时内核：按 docs/design/milestone-1-abstractions.md 第 4 节实现 tick/halt 状态机。
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
 
 use crate::api::{
@@ -231,7 +232,7 @@ pub(crate) fn execute_tick(
     // 1. guards
     let mut guards = std::mem::take(&mut slots[idx].guards);
     let was_running = slots[idx].state == NodeState::Running;
-    let guard_result: Result<Option<GuardOutcome>, NodeError> = {
+    let guard_result = catch_unwind(AssertUnwindSafe(|| {
         let mut ctx = RuntimeCtx {
             id,
             slots,
@@ -242,7 +243,7 @@ pub(crate) fn execute_tick(
             started_at,
             tick_seq,
         };
-        let mut out = Ok(None);
+        let mut out: Result<Option<GuardOutcome>, NodeError> = Ok(None);
         for guard in guards.iter_mut() {
             if was_running && guard.scope() == GuardScope::ActivationOnly {
                 continue;
@@ -260,8 +261,12 @@ pub(crate) fn execute_tick(
             }
         }
         out
-    };
+    }));
     slots[idx].guards = guards;
+    let guard_result = match guard_result {
+        Ok(result) => result,
+        Err(payload) => resume_unwind(payload),
+    };
 
     match guard_result {
         Err(err) => {
@@ -295,7 +300,7 @@ pub(crate) fn execute_tick(
             };
             let final_status = if let Some(status) = post_status {
                 let mut hooks = std::mem::take(&mut slots[idx].hooks);
-                let after_result: Result<Status, NodeError> = {
+                let after_result = catch_unwind(AssertUnwindSafe(|| {
                     let mut ctx = RuntimeCtx {
                         id,
                         slots,
@@ -307,7 +312,7 @@ pub(crate) fn execute_tick(
                         tick_seq,
                     };
                     let mut current = status;
-                    let mut out = Ok(current);
+                    let mut out: Result<Status, NodeError> = Ok(current);
                     for hook in hooks.iter_mut() {
                         match hook.after_tick_with_duration(&mut ctx, current, Duration::ZERO) {
                             Ok(Some(updated)) => {
@@ -322,8 +327,12 @@ pub(crate) fn execute_tick(
                         }
                     }
                     out
-                };
+                }));
                 slots[idx].hooks = hooks;
+                let after_result = match after_result {
+                    Ok(result) => result,
+                    Err(payload) => resume_unwind(payload),
+                };
                 Some(after_result?)
             } else {
                 None
@@ -340,7 +349,7 @@ pub(crate) fn execute_tick(
 
     // 2. before_tick hooks
     let mut hooks = std::mem::take(&mut slots[idx].hooks);
-    let before_result: Result<(), NodeError> = {
+    let before_result = catch_unwind(AssertUnwindSafe(|| {
         let mut ctx = RuntimeCtx {
             id,
             slots,
@@ -351,7 +360,7 @@ pub(crate) fn execute_tick(
             started_at,
             tick_seq,
         };
-        let mut out = Ok(());
+        let mut out: Result<(), NodeError> = Ok(());
         for hook in hooks.iter_mut() {
             if let Err(err) = hook.before_tick(&mut ctx) {
                 out = Err(err);
@@ -359,8 +368,12 @@ pub(crate) fn execute_tick(
             }
         }
         out
-    };
+    }));
     slots[idx].hooks = hooks;
+    let before_result = match before_result {
+        Ok(result) => result,
+        Err(payload) => resume_unwind(payload),
+    };
     if let Err(err) = before_result {
         let had_path = err.node().is_some();
         let err = ensure_path(err, &full_path);
@@ -372,9 +385,8 @@ pub(crate) fn execute_tick(
 
     // 3. node.tick
     let mut node = slots[idx].node.take().expect("node slot is empty");
-    let mut tick_monitor = slots[idx].tick_monitor.take();
     let tick_started = clock.now();
-    let tick_result = {
+    let tick_result = catch_unwind(AssertUnwindSafe(|| {
         let mut ctx = RuntimeCtx {
             id,
             slots,
@@ -386,13 +398,17 @@ pub(crate) fn execute_tick(
             tick_seq,
         };
         node.tick(&mut ctx)
-    };
+    }));
     let tick_finished = clock.now();
     let node_tick_duration = tick_finished.saturating_duration_since(tick_started);
     slots[idx].node = Some(node);
+    let tick_result = match tick_result {
+        Ok(result) => result,
+        Err(payload) => resume_unwind(payload),
+    };
     let status = match tick_result {
         Ok(status) => {
-            if let Some(callback) = tick_monitor.as_mut() {
+            if let Some(callback) = slots[idx].tick_monitor.as_mut() {
                 callback(&TickMonitorInfo {
                     node: id,
                     status,
@@ -401,11 +417,9 @@ pub(crate) fn execute_tick(
                     tick_seq,
                 });
             }
-            slots[idx].tick_monitor = tick_monitor;
             status
         }
         Err(err) => {
-            slots[idx].tick_monitor = tick_monitor;
             let had_path = err.node().is_some();
             let err = ensure_path(err, &full_path);
             if !had_path {
@@ -417,7 +431,7 @@ pub(crate) fn execute_tick(
 
     // 4. after_tick hooks
     let mut hooks = std::mem::take(&mut slots[idx].hooks);
-    let after_result: Result<Status, NodeError> = {
+    let after_result = catch_unwind(AssertUnwindSafe(|| {
         let mut ctx = RuntimeCtx {
             id,
             slots,
@@ -429,7 +443,7 @@ pub(crate) fn execute_tick(
             tick_seq,
         };
         let mut current = status;
-        let mut out = Ok(current);
+        let mut out: Result<Status, NodeError> = Ok(current);
         for hook in hooks.iter_mut() {
             match hook.after_tick_with_duration(&mut ctx, current, node_tick_duration) {
                 Ok(Some(updated)) => {
@@ -444,8 +458,12 @@ pub(crate) fn execute_tick(
             }
         }
         out
-    };
+    }));
     slots[idx].hooks = hooks;
+    let after_result = match after_result {
+        Ok(result) => result,
+        Err(payload) => resume_unwind(payload),
+    };
     let status = match after_result {
         Ok(status) => status,
         Err(err) => {
@@ -501,7 +519,7 @@ pub(crate) fn halt_node(
     }
 
     let mut node = slots[idx].node.take().expect("node slot is empty");
-    let halt_result = {
+    let halt_result = catch_unwind(AssertUnwindSafe(|| {
         let mut ctx = RuntimeCtx {
             id,
             slots,
@@ -513,8 +531,12 @@ pub(crate) fn halt_node(
             tick_seq,
         };
         node.halt(&mut ctx)
-    };
+    }));
     slots[idx].node = Some(node);
+    let halt_result = match halt_result {
+        Ok(result) => result,
+        Err(payload) => resume_unwind(payload),
+    };
 
     if let Err(err) = halt_result {
         set_state(
@@ -535,7 +557,7 @@ pub(crate) fn halt_node(
     }
 
     let mut hooks = std::mem::take(&mut slots[idx].hooks);
-    let hook_result: Result<(), NodeError> = {
+    let hook_result = catch_unwind(AssertUnwindSafe(|| {
         let mut ctx = RuntimeCtx {
             id,
             slots,
@@ -546,7 +568,7 @@ pub(crate) fn halt_node(
             started_at,
             tick_seq,
         };
-        let mut out = Ok(());
+        let mut out: Result<(), NodeError> = Ok(());
         for hook in hooks.iter_mut() {
             if let Err(err) = hook.after_halt(&mut ctx) {
                 out = Err(err);
@@ -554,8 +576,12 @@ pub(crate) fn halt_node(
             }
         }
         out
-    };
+    }));
     slots[idx].hooks = hooks;
+    let hook_result = match hook_result {
+        Ok(result) => result,
+        Err(payload) => resume_unwind(payload),
+    };
     if let Err(err) = hook_result {
         set_state(
             slots,

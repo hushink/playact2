@@ -188,6 +188,9 @@ impl TestNode {
             self.config.return_status
         };
 
+        if status == Status::Running {
+            return Ok(status);
+        }
         if status == Status::Success
             && let Some(script) = &self.success
         {
@@ -226,11 +229,14 @@ impl Node for TestNode {
                     {
                         return Ok(Status::Running);
                     }
-                    self.started_at = None;
                 }
             }
         }
-        self.complete(ctx)
+        let status = self.complete(ctx)?;
+        if status != Status::Running {
+            self.started_at = None;
+        }
+        Ok(status)
     }
 
     fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {

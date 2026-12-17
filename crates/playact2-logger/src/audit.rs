@@ -39,8 +39,10 @@ impl AuditLogLine {
 /// 从任意 `BufRead` 读取审计日志行（兼容普通 JSONL 行，`tick_duration_us` 缺省为 `None`）。
 pub fn read_audit_jsonl<R: BufRead>(reader: R) -> Result<Vec<AuditLogLine>, LogReadError> {
     let mut lines = Vec::new();
-    for (index, line_result) in reader.lines().enumerate() {
-        let line = line_result.map_err(LogReadError::Io)?;
+    for (index, line) in crate::replay::read_bounded_lines(reader)?
+        .into_iter()
+        .enumerate()
+    {
         if line.trim().is_empty() {
             continue;
         }

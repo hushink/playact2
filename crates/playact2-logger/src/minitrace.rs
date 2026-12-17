@@ -1,6 +1,6 @@
 //! Chrome tracing / minitrace JSON 导出（对应上游 `MinitraceLogger`）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
@@ -20,7 +20,7 @@ pub struct MinitraceLogger {
     timestamp_type: TimestampType,
     first_elapsed: Option<Duration>,
     paths: BTreeMap<u32, (String, &'static str)>,
-    pending: Vec<Value>,
+    pending: VecDeque<Value>,
     written_events: usize,
     header_written: bool,
     finished: bool,
@@ -46,7 +46,7 @@ impl MinitraceLogger {
             timestamp_type: TimestampType::Absolute,
             first_elapsed: None,
             paths: BTreeMap::new(),
-            pending: Vec::new(),
+            pending: VecDeque::new(),
             written_events: 0,
             header_written: false,
             finished: false,
@@ -95,12 +95,15 @@ impl MinitraceLogger {
             self.writer.write_all(b"{\"traceEvents\":[\n")?;
             self.header_written = true;
         }
-        for event in std::mem::take(&mut self.pending) {
+        while let Some(event) = self.pending.front() {
+            let text = serde_json::to_string(event).map_err(io::Error::other)?;
+            let mut chunk = Vec::with_capacity(text.len() + 2);
             if self.written_events > 0 {
-                self.writer.write_all(b",\n")?;
+                chunk.extend_from_slice(b",\n");
             }
-            let text = serde_json::to_string(&event).map_err(io::Error::other)?;
-            self.writer.write_all(text.as_bytes())?;
+            chunk.extend_from_slice(text.as_bytes());
+            self.writer.write_all(&chunk)?;
+            self.pending.pop_front();
             self.written_events += 1;
         }
         self.writer.flush()
@@ -108,6 +111,9 @@ impl MinitraceLogger {
 
     /// 写出已缓冲事件（保持 JSON 打开；结束时需调用 `finish` 或 drop）。
     pub fn flush(&mut self) -> io::Result<()> {
+        if self.finished {
+            return Ok(());
+        }
         let result = self.write_pending();
         if let Err(err) = &result {
             self.last_error = Some(err.to_string());
@@ -143,7 +149,10 @@ impl MinitraceLogger {
     }
 
     fn push_event(&mut self, category: &str, name: &str, phase: &str, ts_us: u64) {
-        self.pending.push(json!({
+        if self.finished {
+            return;
+        }
+        self.pending.push_back(json!({
             "cat": category,
             "pid": std::process::id(),
             "tid": 0,
@@ -171,7 +180,7 @@ impl Observer for MinitraceLogger {
     }
 
     fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
-        if !self.enabled {
+        if !self.enabled || self.finished {
             return;
         }
         let ObserverEvent::NodeStateChanged(change) = event else {

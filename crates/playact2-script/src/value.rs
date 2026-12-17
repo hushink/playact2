@@ -11,11 +11,11 @@ pub enum ScriptValue {
 }
 
 impl ScriptValue {
-    /// 转换为逻辑真值：非零数值、非空字符串为真。
+    /// 转换为逻辑真值：非零数值、非空字符串为真；NaN 为假。
     pub fn truthy(&self) -> bool {
         match self {
             ScriptValue::Int(value) => *value != 0,
-            ScriptValue::Double(value) => *value != 0.0,
+            ScriptValue::Double(value) => *value != 0.0 && !value.is_nan(),
             ScriptValue::String(value) => !value.is_empty(),
         }
     }

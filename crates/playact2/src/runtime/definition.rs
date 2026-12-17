@@ -130,7 +130,9 @@ impl Factory {
                     ))
                     .into());
                 }
-                if !def.ports.is_empty() && !self.runtime_subtree_remapping {
+                if def.ports.iter().any(|port| !is_condition_attribute(&port.port))
+                    && !self.runtime_subtree_remapping
+                {
                     return Err(LoaderError::new(format!(
                         "SubTreeRef '{tree_id}' with port remapping is not supported at instantiation; \
                          expand/remap it in the loader or enable Factory::set_runtime_subtree_remapping"
@@ -176,6 +178,12 @@ impl Factory {
                             .into());
                         }
                     }
+                }
+                if stack.len() >= 64 {
+                    return Err(
+                        LoaderError::new("runtime subtree expansion depth exceeds maximum 64")
+                            .into(),
+                    );
                 }
                 stack.push(tree_id.clone());
                 let child_builder =

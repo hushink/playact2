@@ -28,9 +28,9 @@ use std::sync::Arc;
 pub use playact2::TreeDocument;
 use playact2::{
     LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
-    PortModelDirection, PortValueDef, TreeDefinition, TreeLoader,
+    PortModelDirection, PortValueDef, TreeDefinition, TreeLoader, is_condition_attribute,
 };
-use serde::de::{MapAccess, Visitor};
+use serde::de::{Error as DeError, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -118,7 +118,11 @@ impl<'de> Deserialize<'de> for PortMap {
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut entries = Vec::new();
+                let mut seen = HashSet::new();
                 while let Some((key, value)) = map.next_entry::<String, String>()? {
+                    if !seen.insert(key.clone()) {
+                        return Err(A::Error::custom(format!("duplicate key '{key}'")));
+                    }
                     entries.push((key, value));
                 }
                 Ok(PortMap(entries))
@@ -253,12 +257,34 @@ fn port_values(ports: PortMap) -> Vec<PortValueDef> {
         .collect()
 }
 
+fn validate_node_ports(ports: &[PortValueDef], path: &str) -> Result<(), LoaderError> {
+    for port in ports {
+        let name = &port.port;
+        if name.is_empty() {
+            return Err(LoaderError::new(format!(
+                "node at {path}: port name must not be empty"
+            )));
+        }
+        if matches!(name.as_str(), "name" | "xmlns")
+            || (name.starts_with('_')
+                && !is_condition_attribute(name)
+                && name != "_autoremap")
+        {
+            return Err(LoaderError::new(format!(
+                "node at {path}: reserved port name '{name}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn node_to_def(node: NodeConfig, path: &str) -> Result<NodeDef, LoaderError> {
     match (node.node_type.is_empty(), node.subtree.is_empty()) {
         (false, true) => {
             let mut def = NodeDef::new(node.node_type);
             def.instance_name = (!node.name.is_empty()).then_some(node.name);
             def.ports = port_values(node.ports);
+            validate_node_ports(&def.ports, path)?;
             for (index, child) in node.children.into_iter().enumerate() {
                 def.children
                     .push(node_to_def(child, &format!("{path}.children[{index}]"))?);
@@ -275,6 +301,7 @@ fn node_to_def(node: NodeConfig, path: &str) -> Result<NodeDef, LoaderError> {
             let mut def = NodeDef::subtree_ref(node.subtree);
             def.instance_name = (!node.name.is_empty()).then_some(node.name);
             def.ports = port_values(node.ports);
+            validate_node_ports(&def.ports, path)?;
             Ok(def)
         }
         (false, false) => Err(LoaderError::new(format!(

@@ -220,7 +220,7 @@ impl Blackboard {
         keys.sort();
         keys.dedup();
         self.entries = source.entries.clone();
-        self.next_sequence = source.next_sequence;
+        self.next_sequence = self.next_sequence.max(source.next_sequence);
         for key in keys {
             self.notify_listeners(&key);
         }

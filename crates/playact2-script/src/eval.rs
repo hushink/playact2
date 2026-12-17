@@ -7,6 +7,24 @@ use crate::error::ScriptError;
 use crate::parser::{AssignOp, BinaryOp, Expr, Script, UnaryOp};
 use crate::value::ScriptValue;
 
+const MAX_STRING_LEN: usize = 1024 * 1024;
+
+fn bounded_concat(left: &str, right: &str) -> Result<String, ScriptError> {
+    let total = left
+        .len()
+        .checked_add(right.len())
+        .filter(|len| *len <= MAX_STRING_LEN)
+        .ok_or_else(|| {
+            ScriptError::eval(format!(
+                "string length limit of {MAX_STRING_LEN} bytes exceeded"
+            ))
+        })?;
+    let mut joined = String::with_capacity(total);
+    joined.push_str(left);
+    joined.push_str(right);
+    Ok(joined)
+}
+
 /// 解析并求值脚本。
 pub fn eval_script(source: &str, env: &mut dyn ScriptEnv) -> Result<ScriptValue, ScriptError> {
     Script::parse(source)?.eval(env)
@@ -104,7 +122,17 @@ fn eval_expr(expr: &Expr, env: &mut dyn ScriptEnv) -> Result<ScriptValue, Script
                         AssignOp::Add => add_values(&current, &value)?,
                         AssignOp::Sub => sub_values(&current, &value)?,
                         AssignOp::Mul => mul_values(&current, &value)?,
-                        AssignOp::Div => div_values(&current, &value)?,
+                        AssignOp::Div => match (&current, &value) {
+                            (ScriptValue::Int(left), ScriptValue::Int(right)) => {
+                                if *right == 0 {
+                                    return Err(ScriptError::eval("division by zero"));
+                                }
+                                left.checked_div(*right)
+                                    .map(ScriptValue::Int)
+                                    .ok_or_else(|| ScriptError::eval("integer overflow in division"))?
+                            }
+                            _ => div_values(&current, &value)?,
+                        },
                         AssignOp::Rem => rem_values(&current, &value)?,
                         AssignOp::BitAnd => eval_binary(BinaryOp::BitAnd, &current, &value)?,
                         AssignOp::BitOr => eval_binary(BinaryOp::BitOr, &current, &value)?,
@@ -280,10 +308,7 @@ fn to_num(value: &ScriptValue) -> Result<Num, ScriptError> {
 
 fn add_values(left: &ScriptValue, right: &ScriptValue) -> Result<ScriptValue, ScriptError> {
     if let (ScriptValue::String(a), ScriptValue::String(b)) = (left, right) {
-        let mut joined = String::with_capacity(a.len() + b.len());
-        joined.push_str(a);
-        joined.push_str(b);
-        return Ok(ScriptValue::String(joined));
+        return Ok(ScriptValue::String(bounded_concat(a, b)?));
     }
     let a = to_num(left)?;
     let b = to_num(right)?;
@@ -338,7 +363,12 @@ fn rem_values(left: &ScriptValue, right: &ScriptValue) -> Result<ScriptValue, Sc
                 .map(ScriptValue::Int)
                 .ok_or_else(|| ScriptError::eval("integer overflow in remainder"))
         }
-        _ => Ok(ScriptValue::Double(a.as_f64() % b.as_f64())),
+        _ => {
+            if b.as_f64() == 0.0 {
+                return Err(ScriptError::eval("division by zero in remainder"));
+            }
+            Ok(ScriptValue::Double(a.as_f64() % b.as_f64()))
+        }
     }
 }
 
@@ -533,9 +563,9 @@ fn eval_binary(
         }
         BinaryOp::And | BinaryOp::Or => unreachable!("logical operators are short-circuited"),
         BinaryOp::Concat => {
-            let mut joined = format_value(left);
-            joined.push_str(&format_value(right));
-            Ok(ScriptValue::String(joined))
+            let left = format_value(left);
+            let right = format_value(right);
+            Ok(ScriptValue::String(bounded_concat(&left, &right)?))
         }
     }
 }

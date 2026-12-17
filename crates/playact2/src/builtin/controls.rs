@@ -273,6 +273,7 @@ pub struct Parallel {
     pub(crate) success_threshold: Input<i32>,
     pub(crate) failure_threshold: Input<i32>,
     completed: HashSet<usize>,
+    skipped: HashSet<usize>,
     success_count: usize,
     failure_count: usize,
 }
@@ -290,6 +291,7 @@ impl Parallel {
             success_threshold: Input::new(Key::new("success_count")).with_default(success_count),
             failure_threshold: Input::new(Key::new("failure_count")).with_default(failure_count),
             completed: HashSet::new(),
+            skipped: HashSet::new(),
             success_count: 0,
             failure_count: 0,
         }
@@ -297,7 +299,7 @@ impl Parallel {
 
     fn threshold(value: i32, children_count: usize) -> usize {
         if value < 0 {
-            (children_count as i32 + value + 1).max(0) as usize
+            (children_count as i64 + i64::from(value) + 1).max(0) as usize
         } else {
             value as usize
         }
@@ -305,6 +307,7 @@ impl Parallel {
 
     fn clear(&mut self) {
         self.completed.clear();
+        self.skipped.clear();
         self.success_count = 0;
         self.failure_count = 0;
     }
@@ -328,11 +331,12 @@ impl Node for Parallel {
             ));
         }
 
-        let mut skipped_count = 0usize;
         for index in 0..children_count {
-            if !self.completed.contains(&index) {
+            if !self.completed.contains(&index) && !self.skipped.contains(&index) {
                 match ctx.tick_child(index)? {
-                    TickOutcome::Skipped => skipped_count += 1,
+                    TickOutcome::Skipped => {
+                        self.skipped.insert(index);
+                    }
                     TickOutcome::Success => {
                         self.completed.insert(index);
                         self.success_count += 1;
@@ -345,6 +349,7 @@ impl Node for Parallel {
                 }
             }
 
+            let skipped_count = self.skipped.len();
             if self.success_count >= required_success
                 || (success_threshold < 0 && self.success_count + skipped_count >= required_success)
             {
@@ -362,11 +367,17 @@ impl Node for Parallel {
             }
         }
 
-        Ok(if skipped_count == children_count {
-            Status::Skipped
-        } else {
-            Status::Running
-        })
+        if self.completed.len() + self.skipped.len() >= children_count {
+            let status = if self.skipped.len() == children_count {
+                Status::Skipped
+            } else {
+                Status::Failure
+            };
+            self.clear();
+            reset_children(ctx)?;
+            return Ok(status);
+        }
+        Ok(Status::Running)
     }
 
     fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
@@ -539,10 +550,11 @@ impl Node for TryCatch {
             if catch_child == TickOutcome::Running {
                 return Ok(Status::Running);
             }
-            reset_children(ctx)?;
+            let reset = reset_children(ctx);
             self.current_child_idx = 0;
             self.skipped_count = 0;
             self.in_catch = false;
+            reset?;
             return Ok(Status::Failure);
         }
 
@@ -550,18 +562,20 @@ impl Node for TryCatch {
             match ctx.tick_child(self.current_child_idx)? {
                 TickOutcome::Running => return Ok(Status::Running),
                 TickOutcome::Failure => {
-                    reset_children(ctx)?;
+                    let reset = reset_children(ctx);
                     self.current_child_idx = 0;
                     self.skipped_count = 0;
                     self.in_catch = true;
+                    reset?;
                     let catch_child = ctx.tick_child(children_count - 1)?;
                     if catch_child == TickOutcome::Running {
                         return Ok(Status::Running);
                     }
-                    reset_children(ctx)?;
+                    let reset = reset_children(ctx);
                     self.current_child_idx = 0;
                     self.skipped_count = 0;
                     self.in_catch = false;
+                    reset?;
                     return Ok(Status::Failure);
                 }
                 TickOutcome::Success => self.current_child_idx += 1,
@@ -573,9 +587,10 @@ impl Node for TryCatch {
         }
 
         let all_skipped = self.skipped_count == try_count;
-        reset_children(ctx)?;
+        let reset = reset_children(ctx);
         self.current_child_idx = 0;
         self.skipped_count = 0;
+        reset?;
         Ok(if all_skipped {
             Status::Skipped
         } else {
@@ -585,21 +600,51 @@ impl Node for TryCatch {
 
     fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
         let children_count = ctx.child_count();
-        let catch_on_halt = self.catch_on_halt.get(ctx)?;
+        let mut first_error: Option<NodeError> = None;
+        let catch_on_halt = match self.catch_on_halt.get(ctx) {
+            Ok(value) => value,
+            Err(err) => {
+                first_error = Some(NodeError::from(err));
+                false
+            }
+        };
         if catch_on_halt && !self.in_catch && children_count >= 2 {
             let try_count = children_count - 1;
             for index in 0..try_count {
-                ctx.halt_child(index)?;
+                if let Err(err) = ctx.halt_child(index)
+                    && first_error.is_none()
+                {
+                    first_error = Some(err);
+                }
             }
-            let catch_status = ctx.tick_child(children_count - 1)?;
-            if catch_status == TickOutcome::Running {
-                ctx.halt_child(children_count - 1)?;
+            match ctx.tick_child(children_count - 1) {
+                Ok(TickOutcome::Running) => {
+                    if let Err(err) = ctx.halt_child(children_count - 1)
+                        && first_error.is_none()
+                    {
+                        first_error = Some(err);
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                }
             }
         }
         self.current_child_idx = 0;
         self.skipped_count = 0;
         self.in_catch = false;
-        reset_children(ctx)
+        if let Err(err) = reset_children(ctx)
+            && first_error.is_none()
+        {
+            first_error = Some(err);
+        }
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     fn kind(&self) -> NodeKind {
@@ -643,7 +688,7 @@ impl ParallelAll {
 
     fn threshold(value: i32, children_count: usize) -> usize {
         if value < 0 {
-            (children_count as i32 + value + 1).max(0) as usize
+            (children_count as i64 + i64::from(value) + 1).max(0) as usize
         } else {
             value as usize
         }
@@ -686,6 +731,7 @@ impl Node for ParallelAll {
 
         if skipped_count == children_count {
             self.clear();
+            reset_children(ctx)?;
             return Ok(Status::Skipped);
         }
         if skipped_count + self.completed.len() >= children_count {
@@ -739,10 +785,18 @@ impl Node for SequenceWithMemory {
                     return Ok(Status::Running);
                 }
                 TickOutcome::Failure => {
+                    let mut first_error = None;
                     for index in self.current_child_idx..children_count {
-                        ctx.halt_child(index)?;
+                        if let Err(err) = ctx.halt_child(index)
+                            && first_error.is_none()
+                        {
+                            first_error = Some(err);
+                        }
                     }
                     self.active = false;
+                    if let Some(err) = first_error {
+                        return Err(err);
+                    }
                     return Ok(Status::Failure);
                 }
                 TickOutcome::Success => self.current_child_idx += 1,

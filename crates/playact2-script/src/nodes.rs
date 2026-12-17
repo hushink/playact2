@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use playact2::{
-    Error, FromPortValues, Node, NodeContext, NodeError, NodeKind, NodeManifest, NodeManifestInfo,
-    ObserverEvent, PortDirection, PortError, PortManifest, PortValueDef, Status, TickOutcome,
-    optional_port_value, required_port_value, validate_ports,
+    Error, FromPortValues, Key, Node, NodeContext, NodeError, NodeKind, NodeManifest,
+    NodeManifestInfo, ObserverEvent, PortDirection, PortError, PortManifest, PortValueDef, Status,
+    TickOutcome, port_value, resolve_port_pointer, required_port_value, validate_ports,
 };
 
 use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
@@ -218,8 +218,11 @@ impl FromPortValues for ScriptConditionNode {
 /// 脚本前置装饰器：仅在子节点未处于 `Running` 续跑时求值一次条件；
 /// 为假时返回 `else` 指定状态（默认 `Failure`），为真时 tick 子节点。
 pub struct PreconditionNode {
-    script: Script,
+    script: Option<Script>,
+    script_key: Option<String>,
+    cached_script: Option<(String, Script)>,
     else_status: Status,
+    else_key: Option<String>,
     still_executing_child: bool,
     enums: Option<Arc<ScriptEnums>>,
     functions: Option<Arc<ScriptFunctions>>,
@@ -234,8 +237,11 @@ impl PreconditionNode {
     /// 编译条件脚本并指定条件为假时的返回状态。
     pub fn with_else(source: &str, else_status: Status) -> Result<Self, ScriptError> {
         Ok(Self {
-            script: Script::parse(source)?,
+            script: Some(Script::parse(source)?),
+            script_key: None,
+            cached_script: None,
             else_status,
+            else_key: None,
             still_executing_child: false,
             enums: None,
             functions: None,
@@ -245,12 +251,29 @@ impl PreconditionNode {
     /// 从已解析脚本与 `else` 状态构造。
     pub fn from_script(script: Script, else_status: Status) -> Self {
         Self {
-            script,
+            script: Some(script),
+            script_key: None,
+            cached_script: None,
             else_status,
+            else_key: None,
             still_executing_child: false,
             enums: None,
             functions: None,
         }
+    }
+
+    /// 改为从黑板字符串键读取条件脚本（每 tick 读取，脚本变化时重新解析）。
+    pub fn with_condition_key(mut self, key: impl Into<String>) -> Self {
+        self.script = None;
+        self.script_key = Some(key.into());
+        self.cached_script = None;
+        self
+    }
+
+    /// 改为从黑板字符串键读取条件为假时的返回状态。
+    pub fn with_else_key(mut self, key: impl Into<String>) -> Self {
+        self.else_key = Some(key.into());
+        self
     }
 
     /// 绑定枚举常量表。
@@ -264,28 +287,88 @@ impl PreconditionNode {
         self.functions = Some(functions);
         self
     }
+
+    fn resolve_else(&self, ctx: &dyn NodeContext) -> Result<Status, NodeError> {
+        if let Some(key) = &self.else_key {
+            let value = ctx
+                .blackboard()
+                .get(&Key::<String>::new(key.clone()))
+                .map_err(|err| NodeError::new(err.to_string()))?
+                .ok_or_else(|| {
+                    NodeError::new(format!("Precondition else key '{key}' not found in blackboard"))
+                })?;
+            parse_else_status(&value).map_err(NodeError::new)
+        } else {
+            Ok(self.else_status)
+        }
+    }
+
+    fn evaluate_condition(&mut self, ctx: &mut dyn NodeContext) -> Result<bool, NodeError> {
+        if let Some(key) = self.script_key.clone() {
+            let source = ctx
+                .blackboard()
+                .get(&Key::<String>::new(key.clone()))
+                .map_err(|err| NodeError::new(err.to_string()))?
+                .ok_or_else(|| {
+                    NodeError::new(format!("Precondition if key '{key}' not found in blackboard"))
+                })?;
+            let needs_parse = self
+                .cached_script
+                .as_ref()
+                .is_none_or(|(cached, _)| cached != &source);
+            if needs_parse {
+                let parsed = Script::parse(&source)
+                    .map_err(|err| NodeError::new(format!("script error: {err}")))?;
+                self.cached_script = Some((source, parsed));
+            }
+            let script = &self.cached_script.as_ref().expect("script was just cached").1;
+            Ok(run_script(
+                script,
+                ctx,
+                self.enums.as_deref(),
+                self.functions.as_ref(),
+            )?
+            .truthy())
+        } else {
+            let script = self.script.as_ref().expect("literal script");
+            Ok(run_script(
+                script,
+                ctx,
+                self.enums.as_deref(),
+                self.functions.as_ref(),
+            )?
+            .truthy())
+        }
+    }
 }
 
 impl Node for PreconditionNode {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         if self.still_executing_child {
-            let outcome = ctx.tick_child(0)?;
+            let outcome = match ctx.tick_child(0) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.still_executing_child = false;
+                    return Err(err);
+                }
+            };
             self.still_executing_child = outcome == TickOutcome::Running;
+            if !self.still_executing_child {
+                ctx.halt_child(0)?;
+            }
             return Ok(Status::from(outcome));
         }
 
-        let condition = run_script(
-            &self.script,
-            ctx,
-            self.enums.as_deref(),
-            self.functions.as_ref(),
-        )?;
-        if !condition.truthy() {
-            return Ok(self.else_status);
+        let else_status = self.resolve_else(ctx)?;
+        if !self.evaluate_condition(ctx)? {
+            return Ok(else_status);
         }
 
         let outcome = ctx.tick_child(0)?;
         self.still_executing_child = outcome == TickOutcome::Running;
+        if !self.still_executing_child {
+            ctx.halt_child(0)?;
+        }
         Ok(Status::from(outcome))
     }
 
@@ -304,8 +387,9 @@ impl NodeManifest for PreconditionNode {
         "Precondition",
         NodeKind::Decorator,
         &[
-            PortManifest::convertible::<String>("if", PortDirection::Input)
-                .description("Script expression evaluated when the child is not already running"),
+            PortManifest::convertible::<String>("if", PortDirection::Input).description(
+                "Script expression evaluated when the child is not already running",
+            ),
             PortManifest::convertible::<String>("else", PortDirection::Input)
                 .default_value("FAILURE")
                 .description(
@@ -319,15 +403,39 @@ impl NodeManifest for PreconditionNode {
 impl FromPortValues for PreconditionNode {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let condition = required_port_value::<String>(Self::MANIFEST, ports, "if")?;
-        let else_raw = optional_port_value::<String>(Self::MANIFEST, ports, "else")?
-            .unwrap_or_else(|| "FAILURE".to_string());
-        let else_status = parse_else_status(&else_raw).map_err(|message| {
-            Error::Port(PortError::ParseFailed {
-                port: "else".to_string(),
-                message,
+        let raw_if = port_value(ports, "if").ok_or_else(|| {
+            Error::Port(PortError::MissingRequired {
+                port: "if".to_string(),
             })
         })?;
-        Self::with_else(&condition, else_status).map_err(|error| parse_script_error("if", error))
+        let (script, script_key) = if let Some(key) = resolve_port_pointer(raw_if, "if") {
+            (None, Some(key.to_string()))
+        } else {
+            let parsed =
+                Script::parse(raw_if).map_err(|error| parse_script_error("if", error))?;
+            (Some(parsed), None)
+        };
+        let raw_else = port_value(ports, "else").unwrap_or("FAILURE");
+        let (else_status, else_key) = if let Some(key) = resolve_port_pointer(raw_else, "else") {
+            (Status::Failure, Some(key.to_string()))
+        } else {
+            let status = parse_else_status(raw_else).map_err(|message| {
+                Error::Port(PortError::ParseFailed {
+                    port: "else".to_string(),
+                    message,
+                })
+            })?;
+            (status, None)
+        };
+        Ok(Self {
+            script,
+            script_key,
+            cached_script: None,
+            else_status,
+            else_key,
+            still_executing_child: false,
+            enums: None,
+            functions: None,
+        })
     }
 }

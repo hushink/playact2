@@ -6,6 +6,7 @@ use crate::api::{
     PortValueDef, Status, TickOutcome, configure_input, port_value, resolve_port_pointer,
     validate_ports,
 };
+use crate::builtin::reset_children;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selection {
@@ -126,6 +127,16 @@ fn parse_selection_text(text: &str) -> Result<Selection, String> {
     ))
 }
 
+fn validate_selection(selection: Selection, children_count: usize) -> Result<(), NodeError> {
+    match selection {
+        Selection::Status(_) => Ok(()),
+        Selection::Child(index) if index < children_count => Ok(()),
+        Selection::Child(index) => Err(NodeError::new(format!(
+            "ManualSelector selection index {index} out of range (children: {children_count})"
+        ))),
+    }
+}
+
 fn parse_selection_index(value: i128) -> Result<Selection, String> {
     if value < 0 {
         return Err(format!(
@@ -160,16 +171,19 @@ fn parse_selection_view(view: &ValueView, key: &str) -> Result<Selection, String
 impl Node for ManualSelector {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let repeat_last = self.repeat_last_selection.get(ctx)?;
+        let children_count = ctx.child_count();
         let selection = if repeat_last {
             if let Some(previous) = self.previous {
                 previous
             } else {
                 let current = self.resolve_selection(ctx)?;
+                validate_selection(current, children_count)?;
                 self.previous = Some(current);
                 current
             }
         } else {
             let current = self.resolve_selection(ctx)?;
+            validate_selection(current, children_count)?;
             self.previous = Some(current);
             current
         };
@@ -177,16 +191,12 @@ impl Node for ManualSelector {
         match selection {
             Selection::Status(status) => {
                 self.halt_running_child(ctx)?;
+                if status != Status::Running {
+                    reset_children(ctx)?;
+                }
                 Ok(status)
             }
             Selection::Child(index) => {
-                let children_count = ctx.child_count();
-                if index >= children_count {
-                    self.halt_running_child(ctx)?;
-                    return Err(NodeError::new(format!(
-                        "ManualSelector selection index {index} out of range (children: {children_count})"
-                    )));
-                }
                 if let Some(running) = self.running_child
                     && running != index
                 {
@@ -201,6 +211,7 @@ impl Node for ManualSelector {
                     }
                     TickOutcome::Success | TickOutcome::Failure | TickOutcome::Skipped => {
                         self.running_child = None;
+                        reset_children(ctx)?;
                         Ok(Status::from(outcome))
                     }
                 }

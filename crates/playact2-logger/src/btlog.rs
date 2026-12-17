@@ -13,6 +13,8 @@ use crate::LogNodeState;
 /// `.btlog` 文件魔数（18 字节）。
 pub const BTLOG_MAGIC: &[u8] = b"BTCPP4-FileLogger2";
 const BTLOG_PROTOCOL_VERSION: u8 = 1;
+const MAX_BTLOG_XML_BYTES: usize = 16 * 1024 * 1024;
+const MAX_BTLOG_TRANSITIONS: usize = 10_000_000;
 
 /// `.btlog` 读取/解析错误。
 #[derive(Debug)]
@@ -105,13 +107,18 @@ pub fn read_btlog<R: Read>(mut reader: R) -> Result<BtLogFile, BtLogError> {
     let mut len_buf = [0u8; 4];
     read_expected(&mut reader, &mut len_buf, "xml length")?;
     let xml_len = i32::from_le_bytes(len_buf);
-    if xml_len < 0 || xml_len as usize > 256 * 1024 * 1024 {
+    if xml_len < 0 || xml_len as usize > MAX_BTLOG_XML_BYTES {
         return Err(BtLogError::InvalidFormat(format!(
             "invalid xml length {xml_len}"
         )));
     }
-    let mut xml_bytes = vec![0u8; xml_len as usize];
-    read_expected(&mut reader, &mut xml_bytes, "xml payload")?;
+    let mut xml_bytes = Vec::new();
+    (&mut reader)
+        .take(xml_len as u64)
+        .read_to_end(&mut xml_bytes)?;
+    if xml_bytes.len() != xml_len as usize {
+        return Err(BtLogError::InvalidFormat("truncated xml payload".into()));
+    }
     let xml = String::from_utf8(xml_bytes)
         .map_err(|err| BtLogError::InvalidFormat(format!("xml is not utf-8: {err}")))?;
     let mut ts_buf = [0u8; 8];
@@ -128,6 +135,11 @@ pub fn read_btlog<R: Read>(mut reader: R) -> Result<BtLogFile, BtLogError> {
         }
         let mut rest = [0u8; 8];
         read_expected(&mut reader, &mut rest, "transition record")?;
+        if transitions.len() >= MAX_BTLOG_TRANSITIONS {
+            return Err(BtLogError::InvalidFormat(format!(
+                "transition count exceeds maximum {MAX_BTLOG_TRANSITIONS}"
+            )));
+        }
         let mut record = [0u8; 9];
         record[0] = first[0];
         record[1..].copy_from_slice(&rest);
@@ -171,6 +183,7 @@ pub struct FileLogger2 {
     started: Instant,
     enabled: bool,
     show_transition_to_idle: bool,
+    write_failed: bool,
     last_error: Option<String>,
 }
 
@@ -182,21 +195,29 @@ impl FileLogger2 {
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_micros().min(i64::MAX as u128) as i64)
             .unwrap_or(0);
-        let mut header = Vec::with_capacity(30 + xml.len());
-        header.extend_from_slice(BTLOG_MAGIC);
-        header.push(BTLOG_PROTOCOL_VERSION);
-        header.extend_from_slice(&(xml.len() as i32).to_le_bytes());
-        header.extend_from_slice(xml.as_bytes());
-        header.extend_from_slice(&first_timestamp_us.to_le_bytes());
         let mut last_error = None;
-        if let Err(err) = writer.write_all(&header) {
-            last_error = Some(err.to_string());
+        let mut write_failed = false;
+        if xml.len() > i32::MAX as usize {
+            last_error = Some(format!("xml tree exceeds i32::MAX length: {}", xml.len()));
+            write_failed = true;
+        } else {
+            let mut header = Vec::with_capacity(30 + xml.len());
+            header.extend_from_slice(BTLOG_MAGIC);
+            header.push(BTLOG_PROTOCOL_VERSION);
+            header.extend_from_slice(&(xml.len() as i32).to_le_bytes());
+            header.extend_from_slice(xml.as_bytes());
+            header.extend_from_slice(&first_timestamp_us.to_le_bytes());
+            if let Err(err) = writer.write_all(&header) {
+                last_error = Some(err.to_string());
+                write_failed = true;
+            }
         }
         Self {
             writer: Box::new(writer),
             started: Instant::now(),
             enabled: true,
             show_transition_to_idle: true,
+            write_failed,
             last_error,
         }
     }
@@ -217,6 +238,9 @@ impl FileLogger2 {
         let file = File::create(path)?;
         let mut logger = Self::new(file, xml_tree);
         logger.flush()?;
+        if let Some(err) = logger.last_error() {
+            return Err(io::Error::other(err.to_string()));
+        }
         Ok(logger)
     }
 
@@ -252,6 +276,7 @@ impl FileLogger2 {
         record[8] = status_to_byte(state);
         if let Err(err) = self.writer.write_all(&record) {
             self.last_error = Some(err.to_string());
+            self.write_failed = true;
         }
     }
 }
@@ -273,7 +298,7 @@ impl Observer for FileLogger2 {
     }
 
     fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
-        if !self.enabled {
+        if !self.enabled || self.write_failed {
             return;
         }
         let ObserverEvent::NodeStateChanged(change) = event else {

@@ -23,6 +23,7 @@ mod writer;
 
 pub use writer::{XmlWriter, write_nodes_model_xml, write_xml};
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
@@ -57,9 +58,19 @@ pub trait XmlValidator: Send + Sync {
     fn validate(&self, xml: &str) -> Result<(), LoaderError>;
 }
 
+const MAX_INCLUDE_DEPTH: usize = 64;
+const MAX_INCLUDE_FILES: usize = 1024;
+const MAX_INCLUDE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_XML_DEPTH: usize = 256;
+const MAX_SUBTREE_DEPTH: usize = 256;
+const MAX_EXPANDED_NODES: usize = 100_000;
+const MAX_XML_NODES: u32 = 1_000_000;
+const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
+
 fn resolve_filesystem_include(
     path: &str,
     base_dir: Option<&Path>,
+    root_dir: Option<&Path>,
 ) -> Result<ResolvedInclude, LoaderError> {
     let base = base_dir.ok_or_else(|| {
         LoaderError::new(format!(
@@ -74,6 +85,27 @@ fn resolve_filesystem_include(
             joined.display()
         ))
     })?;
+    let root = root_dir
+        .map(Path::to_path_buf)
+        .or_else(|| fs::canonicalize(base).ok());
+    if let Some(root) = root
+        && !canonical.starts_with(&root)
+    {
+        return Err(LoaderError::new(format!(
+            "<include path=\"{path}\"> escapes the configured base directory"
+        )));
+    }
+    let metadata = fs::metadata(&canonical).map_err(|err| {
+        LoaderError::new(format!(
+            "failed to inspect include '{}': {err}",
+            canonical.display()
+        ))
+    })?;
+    if metadata.len() > MAX_INCLUDE_BYTES {
+        return Err(LoaderError::new(format!(
+            "<include path=\"{path}\"> exceeds the maximum include size of {MAX_INCLUDE_BYTES} bytes"
+        )));
+    }
     let xml = fs::read_to_string(&canonical).map_err(|err| {
         LoaderError::new(format!(
             "failed to read include '{}': {err}",
@@ -278,13 +310,18 @@ struct ParseContext {
     trees: HashMap<String, NodeDef>,
     models: Vec<NodeModel>,
     model_metadata: Vec<ModelMetadata>,
+    model_ids: HashSet<String>,
     visited: HashSet<String>,
     base_dir: Option<PathBuf>,
+    include_root: Option<PathBuf>,
     script_conditions: bool,
     strict_subtree_ports: bool,
     allow_anonymous_trees: bool,
     runtime_subtrees: bool,
     anonymous_counter: usize,
+    include_depth: usize,
+    include_count: usize,
+    expanded_nodes: Cell<usize>,
     include_resolver: Option<Arc<dyn IncludeResolver>>,
     validator: Option<Arc<dyn XmlValidator>>,
 }
@@ -297,17 +334,23 @@ impl ParseContext {
         include_resolver: Option<Arc<dyn IncludeResolver>>,
         validator: Option<Arc<dyn XmlValidator>>,
     ) -> Self {
+        let include_root = base_dir.as_ref().and_then(|dir| fs::canonicalize(dir).ok());
         Self {
             trees: HashMap::new(),
             models: Vec::new(),
             model_metadata: Vec::new(),
+            model_ids: HashSet::new(),
             visited: HashSet::new(),
             base_dir,
+            include_root,
             script_conditions,
             strict_subtree_ports,
             allow_anonymous_trees: false,
             runtime_subtrees: false,
             anonymous_counter: 0,
+            include_depth: 0,
+            include_count: 0,
+            expanded_nodes: Cell::new(0),
             include_resolver,
             validator,
         }
@@ -317,8 +360,15 @@ impl ParseContext {
         if let Some(validator) = &self.validator {
             validator.validate(xml)?;
         }
-        let doc = roxmltree::Document::parse(xml)
-            .map_err(|err| LoaderError::new(format!("XML parse error: {err}")))?;
+        let doc = roxmltree::Document::parse_with_options(
+            xml,
+            roxmltree::ParsingOptions {
+                allow_dtd: false,
+                nodes_limit: MAX_XML_NODES,
+                entity_resolver: None,
+            },
+        )
+        .map_err(|err| LoaderError::new(format!("XML parse error: {err}")))?;
         let root = doc.root_element();
         let root_tag = root.tag_name().name();
         if root_tag != "root" {
@@ -388,7 +438,7 @@ impl ParseContext {
                         "<{tag}> in <TreeNodesModel> requires a non-empty ID attribute"
                     ))
                 })?;
-            if self.models.iter().any(|model| model.id == id) {
+            if !self.model_ids.insert(id.to_string()) {
                 return Err(LoaderError::new(format!("duplicate node model ID '{id}'")));
             }
             let attr_description = model_element
@@ -515,10 +565,32 @@ impl ParseContext {
                 "<include> requires a non-empty 'path' attribute",
             ));
         }
+        if self.include_depth >= MAX_INCLUDE_DEPTH {
+            return Err(LoaderError::new(format!(
+                "<include> nesting depth exceeds maximum {MAX_INCLUDE_DEPTH}"
+            )));
+        }
+        if self.include_count >= MAX_INCLUDE_FILES {
+            return Err(LoaderError::new(format!(
+                "<include> count exceeds maximum {MAX_INCLUDE_FILES}"
+            )));
+        }
+        self.include_depth += 1;
+        let result = self.parse_include_inner(path_attr);
+        self.include_depth -= 1;
+        result
+    }
+
+    fn parse_include_inner(&mut self, path_attr: &str) -> Result<(), LoaderError> {
         let resolved = match &self.include_resolver {
             Some(resolver) => resolver.resolve(path_attr, self.base_dir.as_deref())?,
-            None => resolve_filesystem_include(path_attr, self.base_dir.as_deref())?,
+            None => resolve_filesystem_include(
+                path_attr,
+                self.base_dir.as_deref(),
+                self.include_root.as_deref(),
+            )?,
         };
+        self.include_count += 1;
         if !self.visited.insert(resolved.canonical_id) {
             // 已加载过的文档（包括循环包含）直接跳过。
             return Ok(());
@@ -536,11 +608,13 @@ impl ParseContext {
     ) -> Result<(), LoaderError> {
         let id = match element.attribute("ID").filter(|id| !id.is_empty()) {
             Some(id) => id.to_string(),
-            None if self.allow_anonymous_trees => {
+            None if self.allow_anonymous_trees => loop {
                 let id = format!("BehaviorTree_{}", self.anonymous_counter);
                 self.anonymous_counter += 1;
-                id
-            }
+                if !self.trees.contains_key(&id) {
+                    break id;
+                }
+            },
             None => {
                 return Err(LoaderError::new(
                     "<BehaviorTree> requires a non-empty ID attribute",
@@ -558,7 +632,7 @@ impl ParseContext {
                 "BehaviorTree '{id}' must have exactly one root node"
             )));
         }
-        let root_node = parse_node(&root_element, self.script_conditions)?;
+        let root_node = parse_node(&root_element, self.script_conditions, 1)?;
         if self.trees.contains_key(&id) {
             return Err(LoaderError::new(format!(
                 "duplicate BehaviorTree ID '{id}'"
@@ -594,7 +668,7 @@ impl ParseContext {
         let raw_root = &self.trees[&main_id];
         let mut stack = vec![main_id.clone()];
         let remap = HashMap::new();
-        let expanded = self.expand_node(raw_root, &remap, &mut stack)?;
+        let expanded = self.expand_node(raw_root, &remap, &mut stack, 1)?;
         Ok(TreeDefinition::new(main_id, expanded)
             .with_models(self.models)
             .with_model_metadata(self.model_metadata))
@@ -604,12 +678,19 @@ impl ParseContext {
         let main_id = self.resolve_main_id(main)?;
         let raw_root = &self.trees[&main_id];
         let mut stack = vec![main_id.clone()];
-        let expanded_main = self.expand_node(raw_root, &HashMap::new(), &mut stack)?;
+        let expanded_main = self.expand_node(raw_root, &HashMap::new(), &mut stack, 1)?;
         let models = self.models.clone();
         let metadata = self.model_metadata.clone();
         let main_def = TreeDefinition::new(main_id.clone(), expanded_main)
-            .with_models(models.clone())
-            .with_model_metadata(metadata.clone());
+            .with_models(models)
+            .with_model_metadata(metadata);
+        let models_by_id: HashMap<&str, &NodeModel> =
+            self.models.iter().map(|model| (model.id.as_str(), model)).collect();
+        let metadata_by_id: HashMap<&str, &ModelMetadata> = self
+            .model_metadata
+            .iter()
+            .map(|entry| (entry.model_id.as_str(), entry))
+            .collect();
         let mut subtree_ids: Vec<String> = self
             .trees
             .keys()
@@ -621,11 +702,19 @@ impl ParseContext {
         for id in subtree_ids {
             let root = &self.trees[&id];
             let mut stack = vec![id.clone()];
-            let expanded = self.expand_node(root, &HashMap::new(), &mut stack)?;
+            let expanded = self.expand_node(root, &HashMap::new(), &mut stack, 1)?;
+            let subtree_models = models_by_id
+                .get(id.as_str())
+                .map(|model| vec![(*model).clone()])
+                .unwrap_or_default();
+            let subtree_metadata = metadata_by_id
+                .get(id.as_str())
+                .map(|entry| vec![(*entry).clone()])
+                .unwrap_or_default();
             document.subtrees.push(
                 TreeDefinition::new(id, expanded)
-                    .with_models(models.clone())
-                    .with_model_metadata(metadata.clone()),
+                    .with_models(subtree_models)
+                    .with_model_metadata(subtree_metadata),
             );
         }
         Ok(document)
@@ -636,7 +725,20 @@ impl ParseContext {
         node: &NodeDef,
         remap: &HashMap<String, String>,
         stack: &mut Vec<String>,
+        depth: usize,
     ) -> Result<NodeDef, LoaderError> {
+        if depth > MAX_SUBTREE_DEPTH {
+            return Err(LoaderError::new(format!(
+                "tree nesting depth exceeds maximum {MAX_SUBTREE_DEPTH}"
+            )));
+        }
+        let expanded = self.expanded_nodes.get().saturating_add(1);
+        if expanded > MAX_EXPANDED_NODES {
+            return Err(LoaderError::new(format!(
+                "subtree expansion node limit exceeded (maximum {MAX_EXPANDED_NODES})"
+            )));
+        }
+        self.expanded_nodes.set(expanded);
         let ports: Vec<PortValueDef> = node
             .ports
             .iter()
@@ -655,7 +757,7 @@ impl ParseContext {
                 let children = node
                     .children
                     .iter()
-                    .map(|child| self.expand_node(child, remap, stack))
+                    .map(|child| self.expand_node(child, remap, stack, depth + 1))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(NodeDef {
                     kind: NodeDefKind::Node {
@@ -671,6 +773,11 @@ impl ParseContext {
                     return Err(LoaderError::new(format!(
                         "recursive subtree reference detected: {} -> {tree_id}",
                         stack.join(" -> ")
+                    )));
+                }
+                if stack.len() >= MAX_SUBTREE_DEPTH {
+                    return Err(LoaderError::new(format!(
+                        "subtree expansion depth exceeds maximum {MAX_SUBTREE_DEPTH}"
                     )));
                 }
                 let Some(tree_root) = self.trees.get(tree_id) else {
@@ -717,8 +824,10 @@ impl ParseContext {
                     }
                 }
                 stack.push(tree_id.clone());
-                let expanded_child = self.expand_node(tree_root, &inner_remap, stack)?;
+                let expanded_child =
+                    self.expand_node(tree_root, &inner_remap, stack, depth + 1);
                 stack.pop();
+                let expanded_child = expanded_child?;
 
                 let mut wrapper_ports = vec![PortValueDef {
                     port: "ID".into(),
@@ -746,7 +855,13 @@ impl ParseContext {
 fn parse_node(
     element: &roxmltree::Node<'_, '_>,
     allow_conditions: bool,
+    depth: usize,
 ) -> Result<NodeDef, LoaderError> {
+    if depth > MAX_XML_DEPTH {
+        return Err(LoaderError::new(format!(
+            "XML element nesting depth exceeds maximum {MAX_XML_DEPTH}"
+        )));
+    }
     let tag = element.tag_name().name();
     let mut instance_name = None;
 
@@ -754,7 +869,12 @@ fn parse_node(
         let mut tree_id: Option<String> = None;
         let mut ports = Vec::new();
         let mut condition_ports = Vec::new();
+        let mut seen_attrs = HashSet::new();
         for attr in element.attributes() {
+            if attr.namespace() == Some(XML_NAMESPACE) {
+                continue;
+            }
+            check_duplicate_attr(&mut seen_attrs, &attr, tag)?;
             match attr.name() {
                 "name" => instance_name = Some(attr.value().to_string()),
                 "ID" => {
@@ -811,7 +931,12 @@ fn parse_node(
 
     let mut ports = Vec::new();
     let mut condition_ports = Vec::new();
+    let mut seen_attrs = HashSet::new();
     for attr in element.attributes() {
+        if attr.namespace() == Some(XML_NAMESPACE) {
+            continue;
+        }
+        check_duplicate_attr(&mut seen_attrs, &attr, tag)?;
         match attr.name() {
             "name" => instance_name = Some(attr.value().to_string()),
             name if is_condition_attribute(name) => {
@@ -839,7 +964,7 @@ fn parse_node(
     let children = element
         .children()
         .filter(|node| node.is_element())
-        .map(|child| parse_node(&child, allow_conditions))
+        .map(|child| parse_node(&child, allow_conditions, depth + 1))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(NodeDef {
         kind: NodeDefKind::Node {
@@ -849,6 +974,20 @@ fn parse_node(
         ports,
         children,
     })
+}
+
+fn check_duplicate_attr(
+    seen: &mut HashSet<String>,
+    attr: &roxmltree::Attribute<'_, '_>,
+    tag: &str,
+) -> Result<(), LoaderError> {
+    if !seen.insert(attr.name().to_string()) {
+        return Err(LoaderError::new(format!(
+            "duplicate attribute '{}' on <{tag}>",
+            attr.name()
+        )));
+    }
+    Ok(())
 }
 
 fn append_ordered_conditions(ports: &mut Vec<PortValueDef>, mut conditions: Vec<PortValueDef>) {

@@ -1,5 +1,7 @@
 //! 同步观察者回调与事件类型。
 
+use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -109,18 +111,33 @@ pub trait Observer {
 
     /// 刷出缓冲（默认无操作）。
     fn flush(&mut self) {}
+
+    /// 观察者是否仍然有效（内部用于清理已取消的订阅；默认恒为真）。
+    fn is_alive(&self) -> bool {
+        true
+    }
 }
 
+type ClearCallback = Rc<dyn Fn()>;
+
 /// 逐节点状态订阅句柄；`cancel()` 或 `Drop` 后不再收到回调。
-#[derive(Debug)]
 pub struct StatusSubscription {
     id: u64,
     active: Arc<AtomicBool>,
+    clear: ClearCallback,
+}
+
+impl fmt::Debug for StatusSubscription {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StatusSubscription")
+            .field("id", &self.id)
+            .finish()
+    }
 }
 
 impl StatusSubscription {
-    pub(crate) fn new(id: u64, active: Arc<AtomicBool>) -> Self {
-        Self { id, active }
+    pub(crate) fn new(id: u64, active: Arc<AtomicBool>, clear: ClearCallback) -> Self {
+        Self { id, active, clear }
     }
 
     pub fn id(&self) -> u64 {
@@ -133,6 +150,7 @@ impl StatusSubscription {
 
     pub fn cancel(&self) {
         self.active.store(false, Ordering::SeqCst);
+        (self.clear)();
     }
 }
 

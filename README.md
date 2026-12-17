@@ -78,7 +78,7 @@ fn main() -> Result<(), Error> {
 - **完整的运行时与节点库**：内置组合、装饰、循环、队列、黑板、异步与子树节点；支持注入 `Clock`（含 `ManualClock`）、`Executor`（含 `ManualExecutor`）与 `Observer`，运行期 Guard/Hook、逐节点状态订阅、tick monitor、快照与备份恢复、可中断 sleep/wakeup。
 - **BT.CPP v4 互操作与多格式定义**：`playact2-xml` 读写 BT.CPP v4 兼容 XML（命名空间、`<include>`、子树端口重映射、模型/元数据、可插拔校验与脚本条件）；`playact2-config` 支持 JSON、YAML、TOML、RON；`playact2-script` 提供脚本表达式、条件与动作节点。
 - **决策与执行分离**：`AsyncNodeAdapter` 把异步/长时动作包装为普通节点，配合 `ThreadExecutor`、取消令牌与延迟任务实现协作式取消和抢占。
-- **自有监控协议**：WebSocket + JSON（`protocol_version = 1`，不兼容 Groot2），单一协议覆盖树/黑板观测、暂停/单步/断点/在线编辑/halt、事件录制与回放、审计录制与回放，并支持心跳、握手超时与可选 TLS。
+- **自有监控协议**：WebSocket + JSON（`protocol_version = 1`，不兼容 Groot2），单一协议覆盖树/黑板观测、暂停/单步/断点/在线编辑/halt、事件录制与回放、审计录制与回放，并支持心跳、统一握手超时、跨站 Origin 校验、连接/消息/队列上限以及可选 TLS / mTLS。
 - **可选日志、统计与回放**：`playact2-logger` 提供 JSON Lines 日志与离线回放、`StatisticsObserver`、`StdCoutLogger`、`MinitraceLogger`、`FileLogger2`（`.btlog`）以及 feature `sqlite` 下的 `SqliteLogger`；文件日志支持轮转与跨进程锁。
 
 ## Workspace 结构

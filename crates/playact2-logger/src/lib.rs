@@ -215,14 +215,27 @@ fn open_lock_file(path: &Path) -> io::Result<File> {
         .open(lock_path(path))
 }
 
+fn open_file_writer(path: &Path, truncate: bool) -> io::Result<File> {
+    if truncate {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(path)?;
+    }
+    OpenOptions::new().create(true).append(true).open(path)
+}
+
 /// JSON Lines 日志观察者。
 pub struct JsonlLogger {
     writer: Box<dyn Write + Send>,
     started: Instant,
     last_error: Option<String>,
+    write_failed: bool,
     codecs: Vec<Box<dyn LogValueCodec>>,
     rotation: Option<RotationState>,
     lock_file: Option<File>,
+    file_path: Option<PathBuf>,
     enabled: bool,
     show_transition_to_idle: bool,
     timestamp_type: TimestampType,
@@ -237,9 +250,11 @@ impl JsonlLogger {
             writer: Box::new(writer),
             started: Instant::now(),
             last_error: None,
+            write_failed: false,
             codecs: Vec::new(),
             rotation: None,
             lock_file: None,
+            file_path: None,
             enabled: true,
             show_transition_to_idle: true,
             timestamp_type: TimestampType::Absolute,
@@ -322,12 +337,13 @@ impl JsonlLogger {
         let path = path.as_ref();
         let lock_file = open_lock_file(path)?;
         lock_file.lock()?;
-        let opened = File::create(path);
+        let opened = open_file_writer(path, true);
         let unlocked = lock_file.unlock();
         let file = opened?;
         unlocked?;
         let mut logger = Self::new(file);
         logger.lock_file = Some(lock_file);
+        logger.file_path = Some(path.to_path_buf());
         Ok(logger)
     }
 
@@ -336,12 +352,13 @@ impl JsonlLogger {
         let path = path.as_ref();
         let lock_file = open_lock_file(path)?;
         lock_file.lock()?;
-        let opened = OpenOptions::new().create(true).append(true).open(path);
+        let opened = open_file_writer(path, false);
         let unlocked = lock_file.unlock();
         let file = opened?;
         unlocked?;
         let mut logger = Self::new(file);
         logger.lock_file = Some(lock_file);
+        logger.file_path = Some(path.to_path_buf());
         Ok(logger)
     }
 
@@ -375,23 +392,27 @@ impl JsonlLogger {
         let path = path.as_ref().to_path_buf();
         let lock_file = open_lock_file(&path)?;
         lock_file.lock()?;
-        let opened = File::create(&path);
+        let opened = open_file_writer(&path, true);
         let unlocked = lock_file.unlock();
         let file = opened?;
         unlocked?;
         let mut logger = Self::new(file);
         logger.rotation = Some(RotationState {
-            path,
+            path: path.clone(),
             max_bytes,
             written: 0,
             max_backups,
         });
         logger.lock_file = Some(lock_file);
+        logger.file_path = Some(path);
         Ok(logger)
     }
 
     fn rotate(&mut self, rotation: &RotationState) -> io::Result<()> {
         self.writer.flush()?;
+        let permissions = std::fs::metadata(&rotation.path)
+            .ok()
+            .map(|meta| meta.permissions());
         let oldest = backup_path(&rotation.path, rotation.max_backups);
         if oldest.exists() {
             std::fs::remove_file(&oldest)?;
@@ -403,10 +424,26 @@ impl JsonlLogger {
             }
         }
         std::fs::rename(&rotation.path, backup_path(&rotation.path, 1))?;
-        self.writer = Box::new(File::create(&rotation.path)?);
+        let file = open_file_writer(&rotation.path, true)?;
+        if let Some(permissions) = permissions {
+            let _ = std::fs::set_permissions(&rotation.path, permissions);
+        }
+        self.writer = Box::new(file);
         if let Some(state) = &mut self.rotation {
             state.written = 0;
         }
+        Ok(())
+    }
+
+    fn reopen_file_path(&mut self) -> io::Result<()> {
+        let Some(path) = self.file_path.clone() else {
+            return Ok(());
+        };
+        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        if let Some(rotation) = &mut self.rotation {
+            rotation.written = file.metadata().map(|meta| meta.len()).unwrap_or(rotation.written);
+        }
+        self.writer = Box::new(file);
         Ok(())
     }
 
@@ -435,9 +472,10 @@ impl JsonlLogger {
     }
 
     fn write_line_locked(&mut self, text: &str, line_len: u64) -> io::Result<()> {
+        self.reopen_file_path()?;
         if let Some(rotation) = self.rotation.clone()
             && rotation.written > 0
-            && rotation.written + line_len > rotation.max_bytes
+            && rotation.written.saturating_add(line_len) > rotation.max_bytes
         {
             self.rotate(&rotation)?;
         }
@@ -445,7 +483,7 @@ impl JsonlLogger {
         self.writer.write_all(b"\n")?;
         self.writer.flush()?;
         if let Some(rotation) = &mut self.rotation {
-            rotation.written += line_len;
+            rotation.written = rotation.written.saturating_add(line_len);
         }
         Ok(())
     }
@@ -462,7 +500,7 @@ impl Observer for JsonlLogger {
     }
 
     fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
-        if !self.enabled {
+        if !self.enabled || self.write_failed {
             return;
         }
         if let ObserverEvent::NodeStateChanged(change) = event
@@ -509,6 +547,7 @@ impl Observer for JsonlLogger {
         }
         if let Err(err) = result {
             self.last_error = Some(err.to_string());
+            self.write_failed = true;
         }
     }
 

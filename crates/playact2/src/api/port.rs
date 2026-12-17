@@ -97,10 +97,23 @@ impl_port_value_via_parse!(i8, i16, i32, i64, u8, u16, u32, u64, f32, f64);
 ///
 /// let _ = Input::<u32>::new(Key::<f64>::new("x"));
 /// ```
+///
+/// `#[derive(BTNode)]` 的内置类型默认值字面量在编译期校验，非法默认值无法编译：
+///
+/// ```compile_fail
+/// use playact2::*;
+///
+/// #[derive(BTNode)]
+/// struct InvalidDefault {
+///     #[port(input, default = "abc")]
+///     count: Input<u32>,
+/// }
+/// ```
 pub struct Input<T: Clone + Send + Sync + 'static> {
     key: Key<T>,
     required: bool,
     default: Option<T>,
+    default_error: Option<String>,
 }
 
 impl<T: Clone + Send + Sync + 'static> Input<T> {
@@ -110,6 +123,7 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
             key,
             required: true,
             default: None,
+            default_error: None,
         }
     }
 
@@ -122,6 +136,22 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
     /// 设置默认值（黑板无值时使用）。
     pub fn with_default(mut self, value: T) -> Self {
         self.default = Some(value);
+        self.default_error = None;
+        self
+    }
+
+    /// 用解析结果设置默认值；解析失败时保留错误并在读取时报告，而不是 panic。
+    pub fn with_default_result(mut self, result: Result<T, String>) -> Self {
+        match result {
+            Ok(value) => {
+                self.default = Some(value);
+                self.default_error = None;
+            }
+            Err(message) => {
+                self.default = None;
+                self.default_error = Some(message);
+            }
+        }
         self
     }
 
@@ -137,6 +167,18 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
         self.default.as_ref()
     }
 
+    fn default_error(&self) -> Option<Error> {
+        self.default_error
+            .as_ref()
+            .map(|message| {
+                PortError::ParseFailed {
+                    port: self.key.name().to_string(),
+                    message: message.clone(),
+                }
+                .into()
+            })
+    }
+
     /// 重新绑定黑板 key（保留 required/default 配置）。
     pub fn set_key(&mut self, key: Key<T>) {
         self.key = key;
@@ -145,6 +187,7 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
     /// 设置默认值。
     pub fn set_default(&mut self, value: T) {
         self.default = Some(value);
+        self.default_error = None;
     }
 
     /// 读取值：黑板有值→值；否则默认值；否则 `PortError::MissingValue`。
@@ -154,6 +197,9 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
         }
         if let Some(default) = &self.default {
             return Ok(default.clone());
+        }
+        if let Some(err) = self.default_error() {
+            return Err(err);
         }
         Err(PortError::MissingValue {
             port: self.key.name().to_string(),
@@ -168,6 +214,9 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
         }
         if let Some(default) = &self.default {
             return Ok(Some(default.clone()));
+        }
+        if let Some(err) = self.default_error() {
+            return Err(err);
         }
         if self.required {
             return Err(PortError::MissingRequired {
@@ -185,6 +234,10 @@ impl<T: Clone + Send + Sync + 'static> fmt::Debug for Input<T> {
             .field("key", &self.key)
             .field("required", &self.required)
             .field("has_default", &self.default.is_some())
+            .field(
+                "has_default_error",
+                &self.default_error.is_some(),
+            )
             .finish()
     }
 }
@@ -269,6 +322,12 @@ impl<T: Clone + Send + Sync + 'static> InOut<T> {
     /// 设置默认值（黑板无值时读取使用）。
     pub fn with_default(mut self, value: T) -> Self {
         self.input = self.input.with_default(value);
+        self
+    }
+
+    /// 用解析结果设置默认值；解析失败时在读取时报告错误。
+    pub fn with_default_result(mut self, result: Result<T, String>) -> Self {
+        self.input = self.input.with_default_result(result);
         self
     }
 

@@ -129,7 +129,14 @@ impl Node for Repeat {
             if !do_loop {
                 break;
             }
-            match ctx.tick_child(0)? {
+            let outcome = match ctx.tick_child(0) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.repeat_count = 0;
+                    return Err(err);
+                }
+            };
+            match outcome {
                 TickOutcome::Success => {
                     self.repeat_count += 1;
                     ctx.halt_child(0)?;
@@ -141,6 +148,7 @@ impl Node for Repeat {
                 }
                 TickOutcome::Running => return Ok(Status::Running),
                 TickOutcome::Skipped => {
+                    self.repeat_count = 0;
                     ctx.halt_child(0)?;
                     return Ok(Status::Skipped);
                 }
@@ -184,7 +192,14 @@ impl Node for RetryUntilSuccessful {
             if !do_loop {
                 break;
             }
-            match ctx.tick_child(0)? {
+            let outcome = match ctx.tick_child(0) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.try_count = 0;
+                    return Err(err);
+                }
+            };
+            match outcome {
                 TickOutcome::Success => {
                     self.try_count = 0;
                     ctx.halt_child(0)?;
@@ -196,6 +211,7 @@ impl Node for RetryUntilSuccessful {
                 }
                 TickOutcome::Running => return Ok(Status::Running),
                 TickOutcome::Skipped => {
+                    self.try_count = 0;
                     ctx.halt_child(0)?;
                     return Ok(Status::Skipped);
                 }
@@ -373,8 +389,15 @@ impl Node for Timeout {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let msec = self.msec.get(ctx)?;
         let now = ctx.clock().now();
-        let start = *self.started_at.get_or_insert(now);
-        if msec > 0 && now.duration_since(start) >= Duration::from_millis(msec) {
+        let start = if msec > 0 {
+            Some(*self.started_at.get_or_insert(now))
+        } else {
+            self.started_at = None;
+            None
+        };
+        if let Some(start) = start
+            && now.duration_since(start) >= Duration::from_millis(msec)
+        {
             self.started_at = None;
             ctx.halt_child(0)?;
             return Ok(Status::Failure);
@@ -382,7 +405,9 @@ impl Node for Timeout {
         match ctx.tick_child(0)? {
             TickOutcome::Running => {
                 let now = ctx.clock().now();
-                if msec > 0 && now.duration_since(start) >= Duration::from_millis(msec) {
+                if let Some(start) = start
+                    && now.duration_since(start) >= Duration::from_millis(msec)
+                {
                     self.started_at = None;
                     ctx.halt_child(0)?;
                     Ok(Status::Failure)
@@ -437,9 +462,13 @@ impl Node for Delay {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let msec = self.msec.get(ctx)?;
         let now = ctx.clock().now();
-        let start = *self.started_at.get_or_insert(now);
-        if msec > 0 && now.duration_since(start) < Duration::from_millis(msec) {
-            return Ok(Status::Running);
+        if msec == 0 {
+            self.started_at = None;
+        } else {
+            let start = *self.started_at.get_or_insert(now);
+            if now.duration_since(start) < Duration::from_millis(msec) {
+                return Ok(Status::Running);
+            }
         }
         match ctx.tick_child(0)? {
             TickOutcome::Running => Ok(Status::Running),
@@ -701,6 +730,18 @@ where
         }
     }
 
+    fn push_front(&mut self, item: T) {
+        match self.working.as_mut() {
+            None => {}
+            Some(Working::Local(items)) => items.push_front(item),
+            Some(Working::Shared(queue)) => {
+                if let Ok(mut guard) = queue.lock() {
+                    guard.push_front(item);
+                }
+            }
+        }
+    }
+
     fn reset_activation(&mut self) {
         self.active = false;
         self.child_running = false;
@@ -736,7 +777,10 @@ where
 
         if !self.child_running {
             if let Some(value) = self.pop()? {
-                self.value.set(ctx, value)?;
+                if let Err(err) = self.value.set(ctx, value.clone()) {
+                    self.push_front(value);
+                    return Err(err.into());
+                }
             } else {
                 let status = self.resolve_if_empty(ctx)?;
                 self.reset_activation();
