@@ -244,8 +244,20 @@ impl Factory {
 
     /// 把 `TreeDefinition` 实例化为可运行的 `Tree`（使用默认 Clock/Executor/无 Observer）。
     pub fn instantiate_tree(&self, def: &TreeDefinition) -> Result<Tree, Error> {
+        self.instantiate_tree_with(def, |builder| builder)
+    }
+
+    /// 使用配置回调定制 `TreeBuilder`（注入 Clock/Executor/Observer/Blackboard）后实例化。
+    pub fn instantiate_tree_with<F>(
+        &self,
+        def: &TreeDefinition,
+        configure: F,
+    ) -> Result<Tree, Error>
+    where
+        F: FnOnce(TreeBuilder) -> TreeBuilder,
+    {
         let root = self.build_definition(&def.root)?;
-        TreeBuilder::new().build(root)
+        configure(TreeBuilder::new()).build(root)
     }
 }
 

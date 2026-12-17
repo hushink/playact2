@@ -189,6 +189,7 @@
 - **定义 → 树**（`runtime/definition.rs`，为 `Factory` 增加方法）：
   - `build_definition(&NodeDef) -> Result<NodeBuilder, Error>`：递归实例化（实例名取 `instance_name`，缺省取注册名）。
   - `instantiate_tree(&TreeDefinition) -> Result<Tree, Error>`：使用默认 `Clock`/`Executor`、无 Observer 构造 `Tree`。
+  - `instantiate_tree_with(&TreeDefinition, |builder| builder.with_clock(..))`：通过回调定制 `TreeBuilder` 后构造 `Tree`（注入 `Clock`/`Executor`/`Observer`/`Blackboard`）。
   - `NodeDefKind::SubTreeRef` 通过 `Factory::register_tree_definition` 注册的子树定义在实例化时解析（详见 [SubTreeRef 运行时解析](subtree-runtime.md)）。
 
 ## 3. 类型安全不变量（compile-fail 契约）
@@ -247,5 +248,6 @@
 - 契约测试覆盖：状态机与 halt 传播、端口语义、黑板类型校验、注册表/manifest、Observer 事件、guard/hook、Executor/Clock 注入、加载 IR/转换。
 - `crates/playact2/tests/simple_nodes.rs`（4 个）：闭包注册 Action/Condition/Decorator 的 manifest 类型与执行、装饰器接收子节点状态、子节点数校验与闭包错误传播。
 - `crates/playact2/tests/node_error_conversions.rs`（3 个）：`BlackboardError`/`PortError` 转换为 `NodeError`（含 source 链）及闭包内 `?` 直接传播黑板错误。
+- `crates/playact2/tests/instantiate_tree_with.rs`（2 个）：`Factory::instantiate_tree_with` 注入 `ManualClock`（驱动 `Sleep`）与 `Observer`。
 - compile-fail 用例验证第 3 节类型安全不变量。
 - 后续里程碑：过程宏、真实 Tree 运行时（实现本契约）、核心节点集、加载器实现、自有监控协议。
