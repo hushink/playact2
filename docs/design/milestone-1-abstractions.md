@@ -183,7 +183,7 @@
 - **定义 → 树**（`runtime/definition.rs`，为 `Factory` 增加方法）：
   - `build_definition(&NodeDef) -> Result<NodeBuilder, Error>`：递归实例化（实例名取 `instance_name`，缺省取注册名）。
   - `instantiate_tree(&TreeDefinition) -> Result<Tree, Error>`：使用默认 `Clock`/`Executor`、无 Observer 构造 `Tree`。
-  - `NodeDefKind::SubTreeRef` 当前返回 `Error::Loader`（提示用 Rust 模板函数或内联节点；子树仓库留待后续）。
+  - `NodeDefKind::SubTreeRef` 通过 `Factory::register_tree_definition` 注册的子树定义在实例化时解析（详见 [SubTreeRef 运行时解析](subtree-runtime.md)）。
 
 ## 3. 类型安全不变量（compile-fail 契约）
 

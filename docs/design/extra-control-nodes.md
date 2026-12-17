@@ -7,7 +7,7 @@
 |---|---|---|---|
 | `ParallelAll` | `ParallelAll` | `max_failures: i32`（默认 `1`） | 等待全部子节点完成后再判定成功/失败 |
 | `Switch2`..`Switch6` | `Switch2`..`Switch6` | `variable: String`、`case_1`..`case_N: String`（均可选） | 按变量值选择 `N` 个 case 子节点之一，最后一个子节点为 default |
-| `SequenceWithMemory` | `SequenceWithMemory` | 无 | 失败后保留当前子节点索引的顺序节点 |
+| `SequenceWithMemory` | `SequenceWithMemory`（别名 `SequenceStar`） | 无 | 失败后保留当前子节点索引的顺序节点 |
 
 ## ParallelAll
 
@@ -54,3 +54,4 @@
 
 `crates/playact2/tests/builtin_extra_controls.rs` 覆盖：注册与 manifest 端口、`ParallelAll` 阈值/负索引/不可达阈值/跳过、`Switch2` 匹配/默认/数值字符串相等/运行中切换分支/切换时 halt/子节点数校验、`Switch3` 及 `Switch4`..`Switch6` 构造、`SequenceWithMemory` 失败续跑/跳过/跨 halt 记忆。
 `crates/playact2/tests/builtin_async_aliases.rs` 覆盖：`AsyncSequence`/`AsyncFallback` 注册、manifest 类型与基本执行。
+`crates/playact2/tests/builtin_sequence_star_alias.rs` 覆盖：`SequenceStar` 作为 `SequenceWithMemory` 的兼容别名注册（manifest 与基本实例化执行）。

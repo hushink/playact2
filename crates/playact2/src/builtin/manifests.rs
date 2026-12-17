@@ -244,6 +244,8 @@ impl Factory {
         self.register_ports::<TryCatch>()?;
         self.register_ports::<ParallelAll>()?;
         self.register_ports::<SequenceWithMemory>()?;
+        // 上游兼容别名。
+        self.register_ports_as::<SequenceWithMemory>("SequenceStar")?;
         self.register_ports::<Switch2>()?;
         self.register_ports::<Switch3>()?;
         self.register_ports::<Switch4>()?;
