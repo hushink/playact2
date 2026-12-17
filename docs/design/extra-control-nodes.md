@@ -39,6 +39,11 @@
 - `halt` 只复位子节点与内部 active 标记，保留 `current_child_idx`（与上游一致）；下次 tick 仍从记忆位置继续。
 - 组合器：`sequence_with_memory()`。
 
+## AsyncSequence / AsyncFallback
+
+- 上游 `SequenceNode`/`FallbackNode` 以 `make_async` 注册的异步别名也加入 `register_builtins`，共享 `Sequence`/`Fallback` 的 manifest 端口（无）与全部同步行为。
+- 协作式拉取引擎没有独立 `emitWakeUpSignal` 通道，因此上游异步版本在子节点成功后“主动让出并唤醒”的语义在此等价于普通顺序/回退节点（shortcut：出现 wakeup 语义需求时再扩展）。
+
 ## 与上游差异
 
 - `SwitchN` 端口为强类型 `String`，不引入 `ScriptingEnumsRegistry` 枚举表；因此 case 值不解析枚举名。
@@ -48,3 +53,4 @@
 ## 测试
 
 `crates/playact2/tests/builtin_extra_controls.rs` 覆盖：注册与 manifest 端口、`ParallelAll` 阈值/负索引/不可达阈值/跳过、`Switch2` 匹配/默认/数值字符串相等/运行中切换分支/切换时 halt/子节点数校验、`Switch3` 及 `Switch4`..`Switch6` 构造、`SequenceWithMemory` 失败续跑/跳过/跨 halt 记忆。
+`crates/playact2/tests/builtin_async_aliases.rs` 覆盖：`AsyncSequence`/`AsyncFallback` 注册、manifest 类型与基本执行。

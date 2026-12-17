@@ -219,6 +219,10 @@ impl Factory {
     pub fn register_builtins(&mut self) -> Result<(), RegistryError> {
         self.register_ports::<Sequence>()?;
         self.register_ports::<Fallback>()?;
+        // 协作式拉取引擎没有独立 wakeup 信号；上游 AsyncSequence/AsyncFallback 的 yield 语义
+        // 在此等价于普通 Sequence/Fallback（shortcut: 无异步唤醒中断，出现 wakeup 语义需求时再扩展）。
+        self.register_ports_as::<Sequence>("AsyncSequence")?;
+        self.register_ports_as::<Fallback>("AsyncFallback")?;
         self.register_ports::<ReactiveSequence>()?;
         self.register_ports::<ReactiveFallback>()?;
         self.register_ports::<Parallel>()?;
