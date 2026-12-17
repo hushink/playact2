@@ -68,17 +68,19 @@ pub enum ClientMessageV2 {
     GetRecording,
 }
 
-/// 断点触发条件（在观察者事件到达时求值；命中后暂停下一次 tick）。
+/// 断点触发条件（事件断点在观察者事件到达时求值；`node_before_tick` 由运行期 hook 在节点 tick 前求值）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BreakpointCondition {
-    /// 指定节点进入指定状态。
+    /// 指定节点进入指定状态（命中后暂停下一次 tick）。
     NodeState { node: u32, state: MonitorNodeState },
     /// 节点执行出错（`node` 省略表示任意节点）。
     NodeError {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
     },
+    /// 指定节点即将 tick 前暂停（需宿主通过 `Monitor::before_tick` 驱动以挂载 hook）。
+    NodeBeforeTick { node: u32 },
 }
 
 /// 断点定义。

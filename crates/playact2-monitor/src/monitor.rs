@@ -1,12 +1,12 @@
 //! 观察者接入点：同步 `Observer` 回调 → 镜像状态 + 广播通道；
 //! 并承载交互控制（暂停/单步门控、断点、在线黑板编辑、录制）。
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 
 use playact2::{
-    BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Key, Observer, ObserverEvent, Tree,
-    TreeSnapshot, ValueView,
+    BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Hook, Key, NodeContext, NodeError,
+    NodeId, Observer, ObserverEvent, Tree, TreeSnapshot, ValueView,
 };
 use tokio::sync::broadcast;
 
@@ -58,6 +58,7 @@ struct MonitorInner {
     condvar: Condvar,
     control_events: broadcast::Sender<ControlNotification>,
     recording: Mutex<RecordingState>,
+    installed_node_hooks: Mutex<BTreeSet<u32>>,
 }
 
 impl MonitorInner {
@@ -190,6 +191,7 @@ impl Monitor {
                 condvar: Condvar::new(),
                 control_events,
                 recording: Mutex::new(RecordingState::default()),
+                installed_node_hooks: Mutex::new(BTreeSet::new()),
             }),
         }
     }
@@ -364,6 +366,7 @@ impl Monitor {
                 if stepped {
                     self.inner.broadcast_control_state();
                 }
+                self.sync_node_hooks(tree);
                 return true;
             }
         }
@@ -441,6 +444,106 @@ impl Monitor {
     /// 基于当前已录制事件创建离线回放会话。
     pub fn replay_recording(&self) -> crate::replay::Replay {
         crate::replay::Replay::new(self.recorded_events())
+    }
+
+    /// 为当前断点列表中的 `node_before_tick` 目标安装运行期 hook（每节点仅安装一次）。
+    fn sync_node_hooks(&self, tree: &mut Tree) {
+        let targets: BTreeSet<u32> = {
+            let control = self.inner.control.lock().unwrap();
+            let installed = self.inner.installed_node_hooks.lock().unwrap();
+            control
+                .breakpoints
+                .iter()
+                .filter_map(|bp| match bp.condition {
+                    BreakpointCondition::NodeBeforeTick { node } if !installed.contains(&node) => {
+                        Some(node)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        for node in targets {
+            let hook = Box::new(NodePauseHook {
+                inner: Arc::clone(&self.inner),
+                node,
+            });
+            if tree.add_hook(NodeId::new(node), hook).is_ok() {
+                self.inner.installed_node_hooks.lock().unwrap().insert(node);
+            }
+        }
+    }
+}
+
+/// 节点 tick 前的暂停 hook：命中 `node_before_tick` 断点时置暂停并阻塞，直到 resume 或 step。
+struct NodePauseHook {
+    inner: Arc<MonitorInner>,
+    node: u32,
+}
+
+impl Hook for NodePauseHook {
+    fn before_tick(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        let hits: Vec<BreakpointHitInfo> = {
+            let mut control = self.inner.control.lock().unwrap();
+            if control.shutdown {
+                return Ok(());
+            }
+            let hits: Vec<BreakpointHitInfo> = control
+                .breakpoints
+                .iter()
+                .filter(|bp| {
+                    matches!(
+                        bp.condition,
+                        BreakpointCondition::NodeBeforeTick { node } if node == self.node
+                    )
+                })
+                .map(|bp| BreakpointHitInfo {
+                    id: bp.id.clone(),
+                    node: self.node,
+                    message: format!("node {} before tick", self.node),
+                })
+                .collect();
+            if hits.is_empty() {
+                return Ok(());
+            }
+            control.paused = true;
+            hits
+        };
+        for hit in hits {
+            let _ = self
+                .inner
+                .control_events
+                .send(ControlNotification::BreakpointHit(hit));
+        }
+        self.inner.broadcast_control_state();
+        self.inner.wait_for_node_permit();
+        Ok(())
+    }
+}
+
+impl MonitorInner {
+    /// 在节点 hook 内等待 resume 或消费一次 step；关闭时直接返回。
+    fn wait_for_node_permit(&self) {
+        let mut stepped = false;
+        {
+            let mut control = self.control.lock().unwrap();
+            loop {
+                if control.shutdown {
+                    return;
+                }
+                if !control.paused {
+                    break;
+                }
+                if control.pending_steps > 0 {
+                    control.pending_steps -= 1;
+                    stepped = true;
+                    break;
+                }
+                control = self.condvar.wait(control).unwrap();
+            }
+        }
+        if stepped {
+            self.broadcast_control_state();
+        }
     }
 }
 
