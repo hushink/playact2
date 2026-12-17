@@ -32,6 +32,7 @@
 - `double(x)`：`Int` 转 `f64`；`Double` 原样返回；`String` 解析为 `f64`，失败报求值错误。
 - `string(x)`：按 `..` 相同的格式化规则转换任意值为字符串。
 - 未知函数、参数个数不符（除零个参数外均要求固定 arity）、非法参数类型在求值时返回 `ScriptError::Eval`；缺少闭合括号或空参数尾随逗号等语法错误在解析时报错。
+- 环境自定义函数：`ScriptEnv::call_function(&mut self, name, args) -> Option<Result<ScriptValue, ScriptError>>`（默认返回 `None`）；未知函数名会回退调用该环境方法，内置函数名始终优先（环境不能覆盖 `abs`/`min`/`max`/`int`/`double`/`string`）。
 
 ### 运算符优先级（高 → 低）
 
@@ -76,7 +77,7 @@ assert_eq!(script.eval(&mut env)?, ScriptValue::String("n=15".into()));
 - `Script::parse(source)` / `parse_script(source)`：编译脚本（可重复求值）。
 - `validate_script(source)`：仅校验语法。
 - `Script::eval(&mut dyn ScriptEnv)` / `eval_script(source, env)`：求值。
-- `ScriptEnv` trait：`get(name) -> Result<Option<ScriptValue>, ScriptError>`、`set(name, &ScriptValue) -> Result<(), ScriptError>` 与默认返回 `None` 的 `get_enum(name) -> Option<i64>`，可接入任意自定义容器。
+- `ScriptEnv` trait：`get(name) -> Result<Option<ScriptValue>, ScriptError>`、`set(name, &ScriptValue) -> Result<(), ScriptError>`、默认返回 `None` 的 `get_enum(name) -> Option<i64>` 与 `call_function(name, args)`，可接入任意自定义容器与函数扩展。
 - `BlackboardEnv::new(&mut Blackboard)`：
   - 读取：`bool` → `Int(0/1)`，所有整数宽度 → `Int(i64)`（`u64` 超出 `i64` 范围报错），`f32`/`f64` → `Double`，`String` → `String`；自定义类型报 “unsupported type” 错误。
   - 写入：保留已有条目原生类型（整数做范围检查；浮点接受 `Int`/`Double`；`bool` 仅接受 `Int(0)`/`Int(1)`；`String` 仅接受 `String`）；新变量按 `Int` → `i64`、`Double` → `f64`、`String` → `String` 创建；类型不兼容时报错且不覆盖。
@@ -167,7 +168,7 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML 条件�
 ## 与上游 BehaviorTree.CPP 脚本的差异
 
 - 布尔固定以 `Int(0/1)` 表示，没有独立的 `Any` 类型擦除层。
-- 支持内置函数调用（`abs`/`min`/`max`/`int`/`double`/`string`）；不支持用户自定义函数、类型声明等高级语法，只支持上述表达式子集（含 `//` 与 `/* ... */` 注释）。
+- 支持内置函数调用（`abs`/`min`/`max`/`int`/`double`/`string`）与通过 `ScriptEnv::call_function` 提供宿主自定义函数；不支持脚本内函数声明、类型声明等高级语法，只支持上述表达式子集（含 `//` 与 `/* ... */` 注释）。
 - 标识符仍以字母/下划线开头（不支持上游允许的 `@` 前缀，现有契约测试固定 `@bad` 为解析错误）。
 - 枚举常量表通过 `ScriptEnums` / `ScriptEnv::get_enum` 提供（变量优先于枚举）；注意枚举值返回 `Int(i64)`，写入已存在的 `i32`/`bool` 黑板条目时按现有条目类型写回，新条目按 `i64` 创建（与上游 C++ `int` 不同）。
 - 字符串支持常见反斜杠转义序列（`\\ \' \" \n \r \t \0`），也仍可用另一种引号嵌入（与上游测试用法一致）。
@@ -183,7 +184,7 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML 条件�
 cargo test -p playact2-script
 ```
 
-覆盖字面量/非法字面量、字符串转义、赋值与类型不可变、`//`/`/* ... */` 注释与 `%=`/`&=`/`|=`/`^=` 复合赋值、内置函数（`abs`/`min`/`max`/`int`/`double`/`string` 与错误/解析错误）、算术/优先级（含位运算与比较、逻辑/算术结合性）/溢出/数值字符串转换、位运算、比较（含浮点容差与链式比较）、
+覆盖字面量/非法字面量、字符串转义、赋值与类型不可变、`//`/`/* ... */` 注释与 `%=`/`&=`/`|=`/`^=` 复合赋值、内置函数（`abs`/`min`/`max`/`int`/`double`/`string` 与错误/解析错误）与 `ScriptEnv::call_function` 自定义函数扩展、算术/优先级（含位运算与比较、逻辑/算术结合性）/溢出/数值字符串转换、位运算、比较（含浮点容差与链式比较）、
 逻辑短路、三元、按位取反 `~`、`..` 格式化（含科学计数法）、深度与运算符限制、上游兼容回归（结合性、负数比较、换行、词法边界、大输入不崩溃）、
 顶层 API、`BlackboardEnv` 类型映射与错误，`Script`/`ScriptCondition` 节点在树中的执行与错误传播，
 以及 `Precondition` 的 manifest/端口校验、`else` 状态、续跑期间不重算条件、完成后重算、halt 清理与黑板副作用；

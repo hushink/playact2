@@ -16,6 +16,16 @@ pub trait ScriptEnv {
     fn get_enum(&self, _name: &str) -> Option<i64> {
         None
     }
+
+    /// 调用环境自定义函数；返回 `None` 表示不存在（继续报告 unknown function）。
+    /// 内置函数（`abs`/`min`/`max`/`int`/`double`/`string`）优先，未知函数名才回退到本方法。
+    fn call_function(
+        &mut self,
+        _name: &str,
+        _args: &[ScriptValue],
+    ) -> Option<Result<ScriptValue, ScriptError>> {
+        None
+    }
 }
 
 /// 以 playact2 类型化黑板作为脚本变量环境。

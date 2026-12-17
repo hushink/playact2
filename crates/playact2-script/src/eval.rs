@@ -121,7 +121,7 @@ fn eval_expr(expr: &Expr, env: &mut dyn ScriptEnv) -> Result<ScriptValue, Script
             for arg in args {
                 values.push(eval_expr(arg, env)?);
             }
-            eval_call(name, &values)
+            eval_call(env, name, &values)
         }
     }
 }
@@ -172,7 +172,21 @@ fn convert_to_double(value: &ScriptValue) -> Result<f64, ScriptError> {
     }
 }
 
-fn eval_call(name: &str, args: &[ScriptValue]) -> Result<ScriptValue, ScriptError> {
+fn eval_call(
+    env: &mut dyn ScriptEnv,
+    name: &str,
+    args: &[ScriptValue],
+) -> Result<ScriptValue, ScriptError> {
+    if matches!(name, "abs" | "min" | "max" | "int" | "double" | "string") {
+        return eval_builtin(name, args);
+    }
+    match env.call_function(name, args) {
+        Some(result) => result,
+        None => Err(ScriptError::eval(format!("unknown function '{name}'"))),
+    }
+}
+
+fn eval_builtin(name: &str, args: &[ScriptValue]) -> Result<ScriptValue, ScriptError> {
     match name {
         "abs" => {
             ensure_arity(name, args, 1)?;
