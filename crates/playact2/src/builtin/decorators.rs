@@ -1,13 +1,16 @@
 //! 装饰器节点：Inverter、ForceSuccess、ForceFailure、Repeat、RetryUntilSuccessful、SubTree
 //! （语义对照 BehaviorTree.CPP 4.11.2）。
 
+use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    Error, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo, PortValueDef, Status,
-    TickOutcome, validate_ports,
+    Error, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo, Output, PortError,
+    PortValue, PortValueDef, Status, TickOutcome, optional_port_value, port_value,
+    resolve_port_pointer, validate_ports,
 };
-use crate::builtin::required_key_port;
+use crate::builtin::{SharedQueue, required_key_port};
 
 #[derive(Debug, Default)]
 pub struct Inverter;
@@ -549,3 +552,217 @@ macro_rules! entry_updated_decorator {
 
 entry_updated_decorator!(SkipUnlessUpdated, Status::Skipped);
 entry_updated_decorator!(WaitValueUpdate, Status::Running);
+
+#[derive(Debug)]
+enum QueueSource<T> {
+    Static(VecDeque<T>),
+    Key(String),
+}
+
+enum Working<T> {
+    Local(VecDeque<T>),
+    Shared(SharedQueue<T>),
+}
+
+struct LoopBase<T: Clone + Send + Sync + 'static> {
+    source: QueueSource<T>,
+    value: Output<T>,
+    if_empty: Status,
+    working: Option<Working<T>>,
+    child_running: bool,
+    active: bool,
+}
+
+fn parse_queue_text<T: PortValue>(text: &str) -> Result<VecDeque<T>, String> {
+    if text.is_empty() {
+        return Ok(VecDeque::new());
+    }
+    text.split(';')
+        .map(|part| T::from_port_str(part))
+        .collect::<Result<VecDeque<T>, String>>()
+}
+
+fn parse_if_empty_status(raw: &str) -> Result<Status, String> {
+    match raw {
+        "SUCCESS" => Ok(Status::Success),
+        "FAILURE" => Ok(Status::Failure),
+        "SKIPPED" => Ok(Status::Skipped),
+        other => Err(format!(
+            "cannot convert '{other}' to an if_empty status; expected SUCCESS, FAILURE, or SKIPPED"
+        )),
+    }
+}
+
+impl<T> LoopBase<T>
+where
+    T: PortValue + Clone + Send + Sync + 'static,
+{
+    fn from_ports(ports: &[PortValueDef], manifest: NodeManifestInfo) -> Result<Self, Error> {
+        validate_ports(manifest, ports)?;
+        let raw_queue = port_value(ports, "queue").ok_or_else(|| {
+            Error::from(PortError::MissingRequired {
+                port: "queue".to_string(),
+            })
+        })?;
+        let source = match resolve_port_pointer(raw_queue, "queue") {
+            Some(key_name) => QueueSource::Key(key_name.to_string()),
+            None => QueueSource::Static(parse_queue_text::<T>(raw_queue).map_err(|message| {
+                Error::Port(PortError::ParseFailed {
+                    port: "queue".to_string(),
+                    message,
+                })
+            })?),
+        };
+        let raw_value = port_value(ports, "value").ok_or_else(|| {
+            Error::from(PortError::MissingRequired {
+                port: "value".to_string(),
+            })
+        })?;
+        let key_name = resolve_port_pointer(raw_value, "value").ok_or_else(|| {
+            Error::from(PortError::LiteralNotAllowed {
+                port: "value".to_string(),
+            })
+        })?;
+        let value = Output::new(Key::<T>::new(key_name.to_string()));
+        let if_empty_raw = optional_port_value::<String>(manifest, ports, "if_empty")?
+            .unwrap_or_else(|| "SUCCESS".to_string());
+        let if_empty = parse_if_empty_status(&if_empty_raw).map_err(|message| {
+            Error::Port(PortError::ParseFailed {
+                port: "if_empty".to_string(),
+                message,
+            })
+        })?;
+        Ok(Self {
+            source,
+            value,
+            if_empty,
+            working: None,
+            child_running: false,
+            active: false,
+        })
+    }
+
+    fn start(&mut self, ctx: &dyn NodeContext) -> Result<(), NodeError> {
+        self.working = match &self.source {
+            QueueSource::Static(items) => Some(Working::Local(items.clone())),
+            QueueSource::Key(key) => match ctx.blackboard().get_view(key) {
+                None => None,
+                Some(view) => {
+                    if let Some(queue) = view.downcast_ref::<SharedQueue<T>>() {
+                        Some(Working::Shared(Arc::clone(queue)))
+                    } else if let Some(items) = view.downcast_ref::<Vec<T>>() {
+                        Some(Working::Local(items.iter().cloned().collect()))
+                    } else if let Some(text) = view.downcast_ref::<String>() {
+                        let parsed = parse_queue_text::<T>(text).map_err(|message| {
+                            NodeError::new(format!(
+                                "LoopNode: cannot parse queue string for '{key}': {message}"
+                            ))
+                        })?;
+                        Some(Working::Local(parsed))
+                    } else {
+                        return Err(NodeError::new(format!(
+                            "LoopNode: port 'queue' key '{key}' has unsupported type '{}'; \
+                             expected SharedQueue<{}>, Vec<{}>, or String",
+                            view.type_name(),
+                            std::any::type_name::<T>(),
+                            std::any::type_name::<T>()
+                        )));
+                    }
+                }
+            },
+        };
+        Ok(())
+    }
+
+    fn pop(&mut self) -> Result<Option<T>, NodeError> {
+        match self.working.as_mut() {
+            None => Ok(None),
+            Some(Working::Local(items)) => Ok(items.pop_front()),
+            Some(Working::Shared(queue)) => {
+                let mut guard = queue
+                    .lock()
+                    .map_err(|_| NodeError::new("LoopNode: shared queue mutex poisoned"))?;
+                Ok(guard.pop_front())
+            }
+        }
+    }
+
+    fn reset_activation(&mut self) {
+        self.active = false;
+        self.child_running = false;
+        self.working = None;
+    }
+
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        if !self.active {
+            self.child_running = false;
+            self.start(ctx)?;
+            self.active = true;
+        }
+
+        if !self.child_running {
+            if let Some(value) = self.pop()? {
+                self.value.set(ctx, value)?;
+            } else {
+                let status = self.if_empty;
+                self.reset_activation();
+                return Ok(status);
+            }
+        }
+
+        let outcome = ctx.tick_child(0)?;
+        self.child_running = outcome == TickOutcome::Running;
+        match outcome {
+            TickOutcome::Running => Ok(Status::Running),
+            TickOutcome::Failure => {
+                ctx.halt_child(0)?;
+                self.reset_activation();
+                Ok(Status::Failure)
+            }
+            TickOutcome::Success => {
+                ctx.halt_child(0)?;
+                Ok(Status::Running)
+            }
+            TickOutcome::Skipped => Ok(Status::Running),
+        }
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.reset_activation();
+        ctx.halt_child(0)
+    }
+}
+
+macro_rules! loop_node {
+    ($name:ident, $ty:ty) => {
+        pub struct $name(LoopBase<$ty>);
+
+        impl $name {
+            pub(crate) fn from_ports(
+                ports: &[PortValueDef],
+                manifest: NodeManifestInfo,
+            ) -> Result<Self, Error> {
+                LoopBase::<$ty>::from_ports(ports, manifest).map(Self)
+            }
+        }
+
+        impl Node for $name {
+            fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+                self.0.tick(ctx)
+            }
+
+            fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+                self.0.halt(ctx)
+            }
+
+            fn kind(&self) -> NodeKind {
+                NodeKind::Decorator
+            }
+        }
+    };
+}
+
+loop_node!(LoopInt, i32);
+loop_node!(LoopBool, bool);
+loop_node!(LoopDouble, f64);
+loop_node!(LoopString, String);

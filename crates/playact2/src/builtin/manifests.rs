@@ -7,10 +7,11 @@ use crate::api::{
 };
 use crate::builtin::{
     AlwaysFailure, AlwaysSuccess, Delay, Fallback, Finally, ForceFailure, ForceSuccess, IfThenElse,
-    Inverter, KeepRunningUntilFailure, Parallel, ParallelAll, ReactiveFallback, ReactiveSequence,
-    Repeat, RetryUntilSuccessful, RunOnce, Sequence, SequenceWithMemory, SetBlackboard,
-    SkipUnlessUpdated, Sleep, SubTree, Switch2, Switch3, Switch4, Switch5, Switch6, Timeout,
-    TryCatch, UnsetBlackboard, WaitValueUpdate, WasEntryUpdated, WhileDoElse,
+    Inverter, KeepRunningUntilFailure, LoopBool, LoopDouble, LoopInt, LoopString, Parallel,
+    ParallelAll, ReactiveFallback, ReactiveSequence, Repeat, RetryUntilSuccessful, RunOnce,
+    Sequence, SequenceWithMemory, SetBlackboard, SkipUnlessUpdated, Sleep, SubTree, Switch2,
+    Switch3, Switch4, Switch5, Switch6, Timeout, TryCatch, UnsetBlackboard, WaitValueUpdate,
+    WasEntryUpdated, WhileDoElse,
 };
 
 fn portless_from_ports<T>(_: &[PortValueDef]) -> Result<T, Error>
@@ -250,6 +251,10 @@ impl Factory {
         self.register_ports::<SkipUnlessUpdated>()?;
         self.register_ports::<WaitValueUpdate>()?;
         self.register_ports::<Finally>()?;
+        self.register_ports::<LoopInt>()?;
+        self.register_ports::<LoopBool>()?;
+        self.register_ports::<LoopDouble>()?;
+        self.register_ports::<LoopString>()?;
         Ok(())
     }
 }
@@ -534,3 +539,55 @@ impl FromPortValues for Finally {
         Ok(Self::new())
     }
 }
+
+macro_rules! loop_manifest {
+    ($ty:ident, $value_ty:ty, $desc:literal) => {
+        impl NodeManifest for $ty {
+            const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+                stringify!($ty),
+                NodeKind::Decorator,
+                &[
+                    PortManifest::convertible::<String>("queue", PortDirection::InOut).description(
+                        "Semicolon-separated items or a {blackboard_key} pointer to Vec<T>, \
+                         SharedQueue<T>, or String",
+                    ),
+                    PortManifest::convertible::<String>("if_empty", PortDirection::Input)
+                        .default_value("SUCCESS")
+                        .description(
+                            "Status returned when the queue is empty: SUCCESS, FAILURE or SKIPPED",
+                        ),
+                    PortManifest::convertible::<$value_ty>("value", PortDirection::Output)
+                        .description("Current element of the queue"),
+                ],
+            )
+            .description($desc);
+        }
+
+        impl FromPortValues for $ty {
+            fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+                Self::from_ports(ports, Self::MANIFEST)
+            }
+        }
+    };
+}
+
+loop_manifest!(
+    LoopInt,
+    i32,
+    "Iterates over a queue of integers, ticking the child for each element"
+);
+loop_manifest!(
+    LoopBool,
+    bool,
+    "Iterates over a queue of booleans, ticking the child for each element"
+);
+loop_manifest!(
+    LoopDouble,
+    f64,
+    "Iterates over a queue of doubles, ticking the child for each element"
+);
+loop_manifest!(
+    LoopString,
+    String,
+    "Iterates over a queue of strings, ticking the child for each element"
+);

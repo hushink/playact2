@@ -14,9 +14,13 @@ pub use controls::{
     WhileDoElse,
 };
 pub use decorators::{
-    Delay, ForceFailure, ForceSuccess, Inverter, KeepRunningUntilFailure, Repeat,
-    RetryUntilSuccessful, RunOnce, SkipUnlessUpdated, SubTree, Timeout, WaitValueUpdate,
+    Delay, ForceFailure, ForceSuccess, Inverter, KeepRunningUntilFailure, LoopBool, LoopDouble,
+    LoopInt, LoopString, Repeat, RetryUntilSuccessful, RunOnce, SkipUnlessUpdated, SubTree,
+    Timeout, WaitValueUpdate,
 };
+
+/// 线程安全共享队列（`Loop*` 节点动态队列黑板值类型）。
+pub type SharedQueue<T> = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<T>>>;
 
 use crate::api::{
     BuildError, Error, Input, Key, NodeContext, NodeError, NodeManifestInfo, PortError,

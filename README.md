@@ -15,6 +15,7 @@
 - **高级节点（5 个）**：`Timeout`、`Delay`、`RunOnce`、`KeepRunningUntilFailure`、`TryCatch`（全部支持 manifest/注册/XML 实例化）。
 - **扩展控制节点**：`ParallelAll`、`Switch2`..`Switch6`、`SequenceWithMemory`、`Finally`（全部支持 manifest/注册/XML 实例化）。
 - **黑板操作与更新检测**：`SetBlackboard`、`UnsetBlackboard`、`WasEntryUpdated`、`SkipUnlessUpdated`、`WaitValueUpdate`；黑板为条目维护写入序号并支持类型安全复制/删除。
+- **Loop 节点族**：`LoopInt`、`LoopBool`、`LoopDouble`、`LoopString` 支持静态分号队列、黑板 `Vec<T>` 复制、`SharedQueue<T>` 原地消费与 `String` 动态队列。
 - **BT.CPP v4 兼容 XML**：`XmlLoader` 读取（`BTCPP_format="4"`、`<include>`、`<SubTree>` 端口重映射展开、`<TreeNodesModel>` 忽略）与 `XmlWriter` 写出（子树边界提取/去重/改名、转义）。
 - **自有监控协议**（不兼容 Groot2）：
   - v1：只读观测——WebSocket + JSON + `schemars` JSON Schema；树/黑板快照、状态事件流；默认 loopback、非 loopback 强制 token。
@@ -155,6 +156,7 @@ tree.tick_once()?;
 - [扩展控制节点（ParallelAll/Switch2-6/SequenceWithMemory）](docs/design/extra-control-nodes.md)
 - [黑板操作与更新检测节点](docs/design/blackboard-actions.md)
 - [Finally 控制节点](docs/design/finally.md)
+- [Loop 节点族](docs/design/loop-nodes.md)
 
 ## 与上游的主要差异（有意改进）
 
@@ -169,7 +171,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **300 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、XML 加载与写出、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script/ScriptCondition/Precondition 节点。
+当前共 **311 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、Loop 节点、XML 加载与写出、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script/ScriptCondition/Precondition 节点。
 
 ## 许可与归属
 
