@@ -35,7 +35,10 @@ async fn connect(addr: SocketAddr) -> Client {
 }
 
 async fn send_client(ws: &mut Client, message: ClientMessage) {
-    let envelope = ClientEnvelope { message };
+    let envelope = ClientEnvelope {
+        protocol_version: PROTOCOL_VERSION,
+        message,
+    };
     let text = serde_json::to_string(&envelope).unwrap();
     ws.send(Message::text(text)).await.unwrap();
 }
@@ -194,6 +197,20 @@ async fn state_stream_pushes_observer_events_in_order() {
 async fn handshake_validation_errors_reject_bad_connections() {
     let monitor = Monitor::new();
     let server = TestServer::start(monitor, None).await;
+
+    // 协议版本不匹配
+    let mut ws = connect(server.addr).await;
+    let bad_version = ClientEnvelope {
+        protocol_version: 99,
+        message: ClientMessage::Hello { token: None },
+    };
+    send_raw(&mut ws, &serde_json::to_string(&bad_version).unwrap()).await;
+    let reply = recv_server(&mut ws).await.unwrap();
+    assert_eq!(reply.protocol_version, PROTOCOL_VERSION);
+    match reply.message {
+        ServerMessage::Error { code, .. } => assert_eq!(code, "unsupported_protocol_version"),
+        other => panic!("unexpected message: {other:?}"),
+    }
 
     // 第一条消息不是 hello
     let mut ws = connect(server.addr).await;

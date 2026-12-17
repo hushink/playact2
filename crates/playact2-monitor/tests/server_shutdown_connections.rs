@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use playact2_monitor::{
-    ClientEnvelope, ClientMessage, Monitor, MonitorServer, MonitorServerConfig,
+    ClientEnvelope, ClientMessage, Monitor, MonitorServer, MonitorServerConfig, PROTOCOL_VERSION,
 };
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -20,6 +20,7 @@ async fn shutdown_aborts_active_client_connections() {
 
     let (mut ws, _) = connect_async(format!("ws://{addr}")).await.unwrap();
     let hello = ClientEnvelope {
+        protocol_version: PROTOCOL_VERSION,
         message: ClientMessage::Hello { token: None },
     };
     ws.send(Message::text(serde_json::to_string(&hello).unwrap()))

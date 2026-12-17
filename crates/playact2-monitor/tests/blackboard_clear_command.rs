@@ -50,6 +50,7 @@ fn queued_clear_removes_all_entries_and_reports_result() {
 #[test]
 fn clear_blackboard_message_wire_format_and_schema() {
     let envelope = ClientEnvelope {
+        protocol_version: PROTOCOL_VERSION,
         message: ClientMessage::ClearBlackboard {
             request_id: Some("r1".into()),
         },

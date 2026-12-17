@@ -51,12 +51,14 @@ fn queued_blackboard_unset_removes_entry_and_reports_result() {
 #[test]
 fn unset_blackboard_message_wire_format_and_schema() {
     let envelope = ClientEnvelope {
+        protocol_version: PROTOCOL_VERSION,
         message: ClientMessage::UnsetBlackboard {
             request_id: Some("r1".into()),
             key: "temp".into(),
         },
     };
     let value = serde_json::to_value(&envelope).unwrap();
+    assert_eq!(value["protocol_version"], 1);
     assert_eq!(value["message"]["type"], "unset_blackboard");
     assert_eq!(value["message"]["request_id"], "r1");
     assert_eq!(value["message"]["key"], "temp");

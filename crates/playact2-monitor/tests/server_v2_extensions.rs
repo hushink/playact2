@@ -88,7 +88,10 @@ async fn connect(addr: SocketAddr) -> Client {
 }
 
 async fn send_v2(ws: &mut Client, message: ClientMessage) {
-    let envelope = ClientEnvelope { message };
+    let envelope = ClientEnvelope {
+        protocol_version: PROTOCOL_VERSION,
+        message,
+    };
     let text = serde_json::to_string(&envelope).unwrap();
     ws.send(Message::text(text)).await.unwrap();
 }
@@ -103,6 +106,7 @@ async fn recv_v2(ws: &mut Client) -> ServerEnvelope {
         if let Message::Text(text) = msg {
             let envelope: ServerEnvelope =
                 serde_json::from_str(&text.to_string()).expect("valid envelope");
+            assert_eq!(envelope.protocol_version, PROTOCOL_VERSION);
             return envelope;
         }
     }

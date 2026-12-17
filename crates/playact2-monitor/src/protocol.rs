@@ -1,4 +1,5 @@
 //! playact2 自有监控协议的线格式类型与 JSON Schema 契约（WebSocket 文本帧 + JSON）。
+//! 当前统一为协议版本 1（每条 envelope 携带 `protocol_version`）。
 
 use playact2::{
     BlackboardChangeKind, BlackboardSnapshot, NodeKind, NodeState, ObserverEvent, TreeSnapshot,
@@ -7,6 +8,9 @@ use playact2::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// 当前协议版本（开发阶段统一为 1）。
+pub const PROTOCOL_VERSION: u32 = 1;
 
 /// 服务器在 `Welcome` 中声明的能力。
 pub const CAPABILITIES: &[&str] = &[
@@ -21,9 +25,10 @@ pub const CAPABILITIES: &[&str] = &[
     "recording",
 ];
 
-/// 客户端 → 服务器 envelope。
+/// 客户端 → 服务器 envelope（每条消息携带协议版本）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClientEnvelope {
+    pub protocol_version: u32,
     pub message: ClientMessage,
 }
 
@@ -164,9 +169,10 @@ pub enum ControlNotification {
     CommandResult(CommandResultInfo),
 }
 
-/// 服务器 → 客户端 envelope。
+/// 服务器 → 客户端 envelope（每条消息携带协议版本）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ServerEnvelope {
+    pub protocol_version: u32,
     pub message: ServerMessage,
 }
 
@@ -484,6 +490,7 @@ pub fn protocol_schema() -> Value {
     let client = schemars::schema_for!(ClientEnvelope).to_value();
     let server = schemars::schema_for!(ServerEnvelope).to_value();
     serde_json::json!({
+        "protocol_version": PROTOCOL_VERSION,
         "capabilities": CAPABILITIES,
         "client": client,
         "server": server,

@@ -55,6 +55,7 @@ async fn tls_server_accepts_wss_handshake() {
 
     let mut ws = connect_tls(addr, cert_der).await;
     let hello = json!({
+        "protocol_version": 1,
         "message": {"type": "hello"}
     });
     ws.send(Message::text(hello.to_string())).await.unwrap();

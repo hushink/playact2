@@ -16,7 +16,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
 use crate::monitor::Monitor;
-use crate::protocol::{CAPABILITIES, ClientEnvelope, ClientMessage, ServerEnvelope, ServerMessage};
+use crate::protocol::{
+    CAPABILITIES, ClientEnvelope, ClientMessage, PROTOCOL_VERSION, ServerEnvelope, ServerMessage,
+};
 
 /// 监控服务器错误。
 #[derive(Debug)]
@@ -289,6 +291,15 @@ async fn handle_connection(
             return Ok(());
         }
     };
+    if envelope.protocol_version != PROTOCOL_VERSION {
+        let _ = send_error(
+            &mut writer,
+            "unsupported_protocol_version",
+            format!("server supports protocol version {PROTOCOL_VERSION}"),
+        )
+        .await;
+        return Ok(());
+    }
     let ClientMessage::Hello {
         token: client_token,
     } = envelope.message
@@ -319,6 +330,7 @@ async fn handle_connection(
     send_message(
         &mut writer,
         ServerEnvelope {
+            protocol_version: PROTOCOL_VERSION,
             message: ServerMessage::Welcome {
                 server_version: env!("CARGO_PKG_VERSION").to_string(),
                 capabilities: CAPABILITIES.iter().map(|s| s.to_string()).collect(),
@@ -330,6 +342,7 @@ async fn handle_connection(
     send_message(
         &mut writer,
         ServerEnvelope {
+            protocol_version: PROTOCOL_VERSION,
             message: ServerMessage::ControlState {
                 paused: initial.paused,
                 pending_steps: initial.pending_steps,
@@ -368,6 +381,7 @@ async fn handle_connection(
                 match event {
                     Ok(event) => {
                         let envelope = ServerEnvelope {
+                            protocol_version: PROTOCOL_VERSION,
                             message: ServerMessage::Event { event: monitor.monitor_event(event) },
                         };
                         if send_message(&mut writer, envelope).await.is_err() {
@@ -386,6 +400,7 @@ async fn handle_connection(
                 match note {
                     Ok(notification) => {
                         let envelope = ServerEnvelope {
+                            protocol_version: PROTOCOL_VERSION,
                             message: ServerMessage::from_control(notification),
                         };
                         if send_message(&mut writer, envelope).await.is_err() {
@@ -410,6 +425,14 @@ async fn handle_client_message(
     monitor: &Monitor,
     envelope: ClientEnvelope,
 ) -> Result<(), MonitorError> {
+    if envelope.protocol_version != PROTOCOL_VERSION {
+        return send_error(
+            writer,
+            "unsupported_protocol_version",
+            format!("server supports protocol version {PROTOCOL_VERSION}"),
+        )
+        .await;
+    }
     match envelope.message {
         ClientMessage::Hello { .. } => {
             send_error(
@@ -424,6 +447,7 @@ async fn handle_client_message(
                 send_message(
                     writer,
                     ServerEnvelope {
+                        protocol_version: PROTOCOL_VERSION,
                         message: ServerMessage::TreeSnapshot { tree },
                     },
                 )
@@ -442,6 +466,7 @@ async fn handle_client_message(
             send_message(
                 writer,
                 ServerEnvelope {
+                    protocol_version: PROTOCOL_VERSION,
                     message: ServerMessage::BlackboardSnapshot {
                         blackboard: monitor.blackboard_snapshot(),
                     },
@@ -510,6 +535,7 @@ async fn handle_client_message(
             send_message(
                 writer,
                 ServerEnvelope {
+                    protocol_version: PROTOCOL_VERSION,
                     message: ServerMessage::Recording {
                         events: monitor.recorded_events(),
                     },
@@ -561,6 +587,7 @@ async fn send_error(writer: &mut Writer, code: &str, message: String) -> Result<
     send_message(
         writer,
         ServerEnvelope {
+            protocol_version: PROTOCOL_VERSION,
             message: ServerMessage::Error {
                 code: code.to_string(),
                 message,

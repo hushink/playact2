@@ -7,12 +7,13 @@
 
 ## 1. 范围
 
-- 单一协议（开发阶段不区分协议版本，消息中不带 `protocol_version`）：
+- 单一协议，当前开发阶段统一为版本 **1**：每条件 envelope 都携带 `protocol_version: 1`（保留版本字段以便后续演进与兼容），
+  不支持的其他版本返回 `unsupported_protocol_version`。
   - 观测：树结构/状态快照、节点状态变化流、黑板快照/变化；
   - 交互控制：暂停/恢复/单步、事件与节点断点、在线黑板编辑（写入/删除/清空）、在线 `halt`、事件录制与离线回放。
 - 传输：WebSocket 文本帧 + JSON；可选 TLS（`wss://`）。
-- 契约：`protocol_schema()` 返回由 `schemars` 生成的 JSON Schema
-  （`{"capabilities": [...], "client": <schema>, "server": <schema>}`）。
+- 契约：`protocol_schema()` 返回由 `schemars` 生成的版本化 JSON Schema
+  （`{"protocol_version": 1, "capabilities": [...], "client": <schema>, "server": <schema>}`）。
 
 ## 2. 安全模型
 
@@ -31,7 +32,7 @@
 所有消息都是 envelope：
 
 ```json
-{ "message": { ... } }
+{ "protocol_version": 1, "message": { ... } }
 ```
 
 ### 3.1 客户端 → 服务器（`ClientMessage`）
@@ -67,7 +68,7 @@
 | `blackboard_breakpoint_hit` | `id`, `key`, `message` | 黑板变更断点命中通知（`key` 为实际发生变更的条目名；同时控制状态置为暂停） |
 | `command_result` | `request_id?`, `key`, `ok`, `error?` | 在线黑板编辑/中止结果 |
 | `recording` | `events: [MonitorEvent]` | 回应 `get_recording` |
-| `error` | `code`, `message` | 稳定 code：`invalid_message`、`hello_expected`、`unauthorized`、`unexpected_message`、`snapshot_unavailable`、`events_lagged`、`unknown_breakpoint`、`control_lagged` |
+| `error` | `code`, `message` | 稳定 code：`invalid_message`、`unsupported_protocol_version`、`hello_expected`、`unauthorized`、`unexpected_message`、`snapshot_unavailable`、`events_lagged`、`unknown_breakpoint`、`control_lagged` |
 
 `event.type` 取值：
 - `tree_tick_started { sequence }`
@@ -117,7 +118,8 @@ tokio::spawn(server.run());
 ## 5. 连接生命周期
 
 1. 客户端连接 WebSocket（明文 `ws://` 或启用 TLS 后的 `wss://`）。
-2. 服务器等待第一条文本消息：解析失败 → `invalid_message` 并关闭；非 `hello` → `hello_expected` 并关闭；
+2. 服务器等待第一条文本消息：解析失败 → `invalid_message` 并关闭；`protocol_version` 不是 `1` →
+   `unsupported_protocol_version` 并关闭；非 `hello` → `hello_expected` 并关闭；
    需要 token 但校验失败 → `unauthorized` 并关闭。
 3. 服务器先订阅事件广播与控制通知，再发送 `welcome` 与初始 `control_state`（避免丢失握手后立即发生的事件）。
 4. 之后并行处理客户端请求与事件/控制通知推送；非法 JSON 返回 `invalid_message` 但保持连接；
@@ -201,9 +203,9 @@ while monitor.before_tick(&mut tree) {
 
 ## 10. 测试覆盖
 
-- `tests/protocol.rs`（7）：客户端/服务器 envelope 与消息往返（无 `protocol_version` 字段）、核心快照/事件转换、JSON Schema 内容、服务器配置鉴权校验。
-- `tests/protocol_v2.rs`（4）：合并后的交互消息类型与标签、断点条件序列化、Schema 覆盖交互消息。
-- `tests/server.rs`（6）：握手与快照请求、状态事件流、握手错误（非 hello/非法 JSON）、token 鉴权、非法消息保持连接、无快照错误。
+- `tests/protocol.rs`（7）：客户端/服务器 envelope（含 `protocol_version: 1`）与消息往返、核心快照/事件转换、JSON Schema 内容、服务器配置鉴权校验。
+- `tests/protocol_v2.rs`（4）：统一后的交互消息类型与标签、断点条件序列化、Schema 覆盖交互消息。
+- `tests/server.rs`（6）：握手与快照请求、状态事件流、握手错误（版本不符/非 hello/非法 JSON）、token 鉴权、非法消息保持连接、无快照错误。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
   状态断点与错误断点暂停通知、黑板类型推断/显式类型/错误路径、录制开始/停止/清空。
 - `tests/interactive_server.rs`（9）：握手与能力/快照、暂停-单步-恢复-在线编辑端到端、

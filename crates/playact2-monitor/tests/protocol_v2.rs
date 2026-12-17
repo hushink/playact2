@@ -43,9 +43,12 @@ fn v2_client_messages_roundtrip_and_tags() {
         (ClientMessage::GetRecording, "get_recording"),
     ];
     for (message, tag) in messages {
-        let envelope = ClientEnvelope { message };
+        let envelope = ClientEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            message,
+        };
         let value = serde_json::to_value(&envelope).unwrap();
-        assert!(value.get("protocol_version").is_none());
+        assert_eq!(value["protocol_version"], 1);
         assert_eq!(value["message"]["type"], tag);
         let back: ClientEnvelope = serde_json::from_value(value).unwrap();
         assert_eq!(back, envelope);
@@ -106,9 +109,12 @@ fn v2_server_messages_roundtrip_and_tags() {
         ),
     ];
     for (message, tag) in messages {
-        let envelope = ServerEnvelope { message };
+        let envelope = ServerEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            message,
+        };
         let value = serde_json::to_value(&envelope).unwrap();
-        assert!(value.get("protocol_version").is_none());
+        assert_eq!(value["protocol_version"], 1);
         assert_eq!(value["message"]["type"], tag);
         let back: ServerEnvelope = serde_json::from_value(value).unwrap();
         assert_eq!(back, envelope);
@@ -151,6 +157,7 @@ fn breakpoint_condition_roundtrip_and_tags() {
 #[test]
 fn protocol_schema_covers_interactive_messages() {
     let schema = protocol_schema();
+    assert_eq!(schema["protocol_version"], 1);
     assert!(schema.get("client").is_some());
     assert!(schema.get("server").is_some());
     let text = schema.to_string();
@@ -159,6 +166,7 @@ fn protocol_schema_covers_interactive_messages() {
         "missing $schema in {text}"
     );
     for needle in [
+        "protocol_version",
         "pause",
         "resume",
         "step",
