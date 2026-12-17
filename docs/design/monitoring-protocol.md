@@ -190,7 +190,8 @@ while monitor.before_tick(&mut tree) {
 - 命令排入队列后由宿主线程在 `before_tick` / `apply_pending_commands` 中应用，因此是线程安全的
   （Tree 始终只在宿主线程访问）；当宿主暂停在节点前/后断点 hook 内时，hook 等待循环会立即取出并应用
   排队中的非 `halt` 编辑（通过节点上下文写入黑板并发出观察者事件与 `command_result`），无需先 `resume`/`step`；
-  `halt` 保留到 tick 边界，且排在 `halt` 之后的编辑命令仍会立即应用。
+  `halt` 保留到 tick 边界，且排在 `halt` 之后的编辑命令仍会立即应用。未挂载 `MonitorObserver` 时，hook 内应用的编辑
+  也会同步更新监控镜像并向监控事件流补发 `BlackboardChanged`。
 
 ## 9. 录制与限制
 
@@ -220,6 +221,7 @@ while monitor.before_tick(&mut tree) {
 - `tests/hook_blackboard_edit.rs`（1）：暂停在节点断点 hook 内时在线黑板编辑立即应用并更新监控镜像。
 - `tests/hook_command_order.rs`（1）：hook 暂停期间先排队 `halt` 再排队黑板编辑时，编辑仍立即应用、`halt` 延后到 tick 边界。
 - `tests/unattached_halt_events.rs`（1）：未挂载 `MonitorObserver` 时应用 `halt` 仍向监控事件流补发 `node_state_changed` 并同步快照。
+- `tests/unattached_hook_edit_events.rs`（1）：未挂载 `MonitorObserver` 时在节点 hook 暂停期间应用的黑板编辑仍更新监控快照并广播 `BlackboardChanged`。
 - `tests/blackboard_unset.rs`（2）：排队删除命令成功/缺失报错与快照更新、`unset_blackboard` 线格式与 schema。
 - `tests/blackboard_clear_command.rs`（2）：排队清空命令移除全部条目与结果、`clear_blackboard` 线格式与 schema。
 - `tests/observer_propagation.rs`（2）：在线编辑/删除/清空通知树上的其他观察者、未挂载监控观察者时仍更新监控镜像。

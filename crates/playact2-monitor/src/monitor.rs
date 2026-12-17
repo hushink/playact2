@@ -791,8 +791,14 @@ impl MonitorInner {
             execute_pending_command(ctx.blackboard_mut(), &command, &codecs);
         match result {
             Ok(events) => {
-                for event in events {
-                    ctx.notify(event);
+                let before = self.event_counter.load(Ordering::Relaxed);
+                for event in &events {
+                    ctx.notify(event.clone());
+                }
+                if self.event_counter.load(Ordering::Relaxed) == before {
+                    for event in events {
+                        self.handle_event(event);
+                    }
                 }
                 let _ = self.control_events.send(ControlNotification::CommandResult(
                     CommandResultInfo {
