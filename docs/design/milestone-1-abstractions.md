@@ -113,6 +113,7 @@
 - `CancelToken`：`Arc<AtomicBool>`，`cancel()` / `is_cancelled()`（协作式取消）。
 - `Task: Send + Sync { fn cancel(&self); fn is_finished(&self) -> bool; }`。
 - `Executor: Send + Sync { fn spawn(&self, task: Box<dyn FnOnce(CancelToken) + Send + 'static>) -> Result<Box<dyn Task>, NodeError>; }`。
+- `ThreadExecutor` 基于 `std::thread`；`ManualExecutor` 为确定性测试执行器（任务入队，`pending()` 查看队列、`run_next()`/`run_all()` 同步运行并返回是否/运行数量，支持 `Task::cancel` 协作取消与完成后 `is_finished()`；`Clone` 共享状态）。
 - `ThreadExecutor`：基于 `std::thread`，任务结束（含 panic 展开）后 `is_finished()` 为 true；`cancel()` 仅设置协作取消标志。
 - `AsyncActionNode: Send + 'static`：`start(ctx)` / `poll(ctx) -> Result<Status, NodeError>` / `cancel(ctx)`；由引擎适配层包装为普通 `Node`（首次 tick 调 `start`，后续调 `poll`，halt 调 `cancel`）。
 

@@ -1,7 +1,8 @@
-//! 异步扩展点：`Executor`、`Task`、`CancelToken`、`ThreadExecutor`、`AsyncActionNode`。
+//! 异步扩展点：`Executor`、`Task`、`CancelToken`、`ThreadExecutor`、`ManualExecutor`、`AsyncActionNode`。
 
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::api::error::NodeError;
 use crate::api::manifest::NodeKind;
@@ -108,6 +109,124 @@ impl Executor for ThreadExecutor {
             .map_err(|err| NodeError::new(format!("failed to spawn task: {err}")))?;
 
         Ok(Box::new(ThreadTask { token, finished }))
+    }
+}
+
+type ManualTaskFn = Box<dyn FnOnce(CancelToken) + Send + 'static>;
+
+#[derive(Default)]
+struct ManualExecutorState {
+    next_id: usize,
+    queue: VecDeque<(usize, ManualTaskFn)>,
+    tokens: HashMap<usize, CancelToken>,
+    finished: HashSet<usize>,
+}
+
+/// 手动执行的测试执行器：任务入队后由测试调用 `run_next` / `run_all` 同步运行。
+/// Clone 共享同一队列与任务状态。
+#[derive(Default, Clone)]
+pub struct ManualExecutor {
+    inner: Arc<Mutex<ManualExecutorState>>,
+}
+
+impl std::fmt::Debug for ManualExecutor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManualExecutor")
+            .field("pending", &self.pending())
+            .finish()
+    }
+}
+
+impl ManualExecutor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 队列中尚未运行的任务数。
+    pub fn pending(&self) -> usize {
+        let state = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        state.queue.len()
+    }
+
+    /// 运行队列中的下一个任务；队列为空返回 `false`。
+    pub fn run_next(&self) -> bool {
+        let (id, task, token) = {
+            let mut state = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+            let Some((id, task)) = state.queue.pop_front() else {
+                return false;
+            };
+            let token = state.tokens.get(&id).cloned().unwrap_or_default();
+            (id, task, token)
+        };
+        struct ManualFinishGuard {
+            inner: Arc<Mutex<ManualExecutorState>>,
+            id: usize,
+        }
+        impl Drop for ManualFinishGuard {
+            fn drop(&mut self) {
+                let mut state = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+                state.finished.insert(self.id);
+                state.tokens.remove(&self.id);
+            }
+        }
+        let _guard = ManualFinishGuard {
+            inner: Arc::clone(&self.inner),
+            id,
+        };
+        task(token);
+        true
+    }
+
+    /// 依次运行队列中的全部任务，返回运行数量（任务中新派发的任务也会被运行）。
+    pub fn run_all(&self) -> usize {
+        let mut count = 0;
+        while self.run_next() {
+            count += 1;
+        }
+        count
+    }
+}
+
+struct ManualTask {
+    inner: Arc<Mutex<ManualExecutorState>>,
+    id: usize,
+}
+
+impl Task for ManualTask {
+    fn cancel(&self) {
+        let state = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(token) = state.tokens.get(&self.id) {
+            token.cancel();
+        }
+    }
+
+    fn is_finished(&self) -> bool {
+        let state = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        state.finished.contains(&self.id)
+    }
+}
+
+impl Executor for ManualExecutor {
+    fn spawn(
+        &self,
+        task: Box<dyn FnOnce(CancelToken) + Send + 'static>,
+    ) -> Result<Box<dyn Task>, NodeError> {
+        let mut state = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        state.next_id += 1;
+        let id = state.next_id;
+        state.tokens.insert(id, CancelToken::new());
+        state.queue.push_back((id, task));
+        drop(state);
+        Ok(Box::new(ManualTask {
+            inner: Arc::clone(&self.inner),
+            id,
+        }))
+    }
+}
+
+impl std::fmt::Debug for ManualTask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManualTask").field("id", &self.id).finish()
     }
 }
 
