@@ -17,6 +17,7 @@ let strict = XmlLoader::new().with_strict_subtree_ports(); // 模型必填端口
 let def = XmlLoader::with_base_dir(dir).load(xml_text)?;
 let def = loader.load_file("path/to/tree.xml")?; // 文件（include 相对各自文件所在目录解析）
 let models = loader.load_models(xml_text)?;      // 仅提取 TreeNodesModel（支持完整树文档或无树模型文档）
+let models = loader.load_models_file("models.xml")?; // 从文件加载模型（include 相对文件目录解析）
 
 let xml = XmlWriter::new().write(&def)?;          // 写回 BT.CPP v4 XML 文本
 let xml = write_xml(&def)?;                       // 便捷函数
@@ -160,6 +161,8 @@ impl IncludeResolver for MyResolver {
 - `Factory::node_models()` 从自定义/内置节点 manifest 生成模型（排序、四类 kind 映射、type/default/description）；
 - `write_nodes_model_xml` 与 `XmlWriter::write_node_models` 输出转义正确并经 `XmlLoader::load_models` 往返相等；
 - `load_models` 支持完整树文档、拒绝非法根/格式/多 `TreeNodesModel`/未知元素。
+
+`crates/playact2-xml/tests/xml_models_file.rs`（1 个测试）：`load_models_file` 读取模型文档并解析相对 include，缺失文件返回 `LoaderError`。
 
 `crates/playact2-xml/tests/xml_strict_model.rs`（3 个测试）：
 - 默认宽松加载不要求模型端口重映射；

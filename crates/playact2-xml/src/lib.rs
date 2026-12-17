@@ -142,16 +142,8 @@ impl XmlLoader {
 
     /// 从文件加载；`<include>` 相对各自所在文件目录解析。
     pub fn load_file(&self, path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
-        let canonical = fs::canonicalize(path.as_ref()).map_err(|err| {
-            LoaderError::new(format!(
-                "failed to resolve '{}': {err}",
-                path.as_ref().display()
-            ))
-        })?;
+        let (canonical, text) = read_source_file(path.as_ref())?;
         let base_dir = canonical.parent().map(Path::to_path_buf);
-        let text = fs::read_to_string(&canonical).map_err(|err| {
-            LoaderError::new(format!("failed to read '{}': {err}", canonical.display()))
-        })?;
         let mut ctx = ParseContext::new(
             base_dir,
             self.script_conditions,
@@ -186,6 +178,31 @@ impl XmlLoader {
         ctx.parse_document(xml, true)?;
         Ok(ctx.models)
     }
+
+    /// 从文件加载并仅提取 `TreeNodesModel` 模型；`<include>` 相对各自所在文件目录解析。
+    pub fn load_models_file(&self, path: impl AsRef<Path>) -> Result<Vec<NodeModel>, LoaderError> {
+        let (canonical, text) = read_source_file(path.as_ref())?;
+        let base_dir = canonical.parent().map(Path::to_path_buf);
+        let mut ctx = ParseContext::new(
+            base_dir,
+            self.script_conditions,
+            self.strict_subtree_ports,
+            self.include_resolver.clone(),
+        );
+        ctx.visited.insert(canonical.to_string_lossy().into_owned());
+        ctx.parse_document(&text, true)?;
+        Ok(ctx.models)
+    }
+}
+
+fn read_source_file(path: &Path) -> Result<(PathBuf, String), LoaderError> {
+    let canonical = fs::canonicalize(path).map_err(|err| {
+        LoaderError::new(format!("failed to resolve '{}': {err}", path.display()))
+    })?;
+    let text = fs::read_to_string(&canonical).map_err(|err| {
+        LoaderError::new(format!("failed to read '{}': {err}", canonical.display()))
+    })?;
+    Ok((canonical, text))
 }
 
 impl TreeLoader for XmlLoader {
