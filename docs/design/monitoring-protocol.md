@@ -126,7 +126,7 @@ v2 使用独立线格式类型 `ClientEnvelopeV2` / `ServerEnvelopeV2`，`protoc
 | `pause` | — | 暂停：下一次宿主 `before_tick` 阻塞（不中断正在进行的 tick） |
 | `resume` | — | 恢复运行并清空未消费的单步许可 |
 | `step` | — | 单步：允许一次 tick（未暂停时先暂停再允许一次） |
-| `add_breakpoint` | `id`, `condition` | 添加/更新断点：`condition` 为 `{kind:"node_state", node, state}`、`{kind:"node_error", node?}` 或 `{kind:"node_before_tick", node}` |
+| `add_breakpoint` | `id`, `condition` | 添加/更新断点：`condition` 为 `{kind:"node_state", node, state}`、`{kind:"node_error", node?}`、`{kind:"node_before_tick", node}` 或 `{kind:"node_after_tick", node}` |
 | `remove_breakpoint` | `id` | 删除断点；不存在返回 `unknown_breakpoint` 错误 |
 | `set_blackboard` | `request_id?`, `key`, `value`, `value_type?` | 在线修改黑板值（在宿主 tick 之间应用） |
 | `start_recording` | — | 清空并开始录制观察者事件 |
@@ -172,13 +172,17 @@ while monitor.before_tick(&mut tree) {
 命中后：将控制状态置为 `paused = true`，广播 `breakpoint_hit` 与新的 `control_state`；
 宿主在下一个 tick 边界阻塞。
 
-节点断点 `node_before_tick { node }` 由运行期 `Hook::before_tick` 在节点执行前求值（依托核心
-`Tree::add_hook`，见 [运行期 Guard/Hook 注入](runtime-injection.md)）：
-- hook 由 `Monitor::before_tick` 按当前断点列表自动挂载；宿主必须通过 `before_tick(&mut tree)` 循环驱动才会生效。
-- 节点即将 tick 且断点匹配时：置 `paused = true`，广播 `breakpoint_hit`（消息 `node N before tick`）与
-  `control_state`，并在节点 `tick` 执行**之前**阻塞；此时节点状态仍为上一状态。
-- `step` 消费一次许可后仅放行当前节点（本 tick 继续执行）；`resume` 解除暂停并继续运行。
-  断点保持启用时，之后每次该节点即将 tick 都会再次命中。
+节点断点由运行期 `Hook` 在节点 `before_tick`/`after_tick` 阶段求值（依托核心 `Tree::add_hook`，见
+[运行期 Guard/Hook 注入](runtime-injection.md)）：
+- `node_before_tick { node }`：在节点执行 `tick` **之前**暂停（消息 `node N before tick`），此时节点状态仍为上一状态。
+- `node_after_tick { node }`：在节点 `tick` 返回后、`after_tick` hook 阶段暂停（消息 `node N after tick`），
+  此时节点 `tick` 已执行但状态转换与父节点返回尚未发生（`host` 的 `tick_once` 尚未完成）；
+  注意 guard 以 `Failure`/`Success` 短路时也会进入 `after_tick` hook 阶段，因此同样可命中该断点。
+- hook 由 `Monitor::before_tick` 按当前断点列表自动挂载（每节点仅安装一次，动态新增断点在下一次通过门控时挂载）；
+  宿主必须通过 `before_tick(&mut tree)` 循环驱动才会生效。
+- 命中时：置 `paused = true`，广播 `breakpoint_hit` 与 `control_state`，并阻塞当前节点/ tick。
+- `step` 消费一次许可后仅放行当前断点（继续完成该节点/tick）；`resume` 解除暂停并继续运行。
+  断点保持启用时，之后每次该节点经过对应阶段都会再次命中。
 - 删除断点不会自动解除已经命中的阻塞等待，需要 `resume` 或 `step` 才继续。
 - 同一节点重复命中多个断点 id 时全部上报；不存在的节点 id 会被忽略（不挂 hook、不暂停）。
 - hook 在每棵树/节点上只安装一次；`Monitor` 与单棵树配合使用。`request_shutdown()` 会唤醒阻塞中的 hook。
@@ -200,15 +204,18 @@ while monitor.before_tick(&mut tree) {
 - 录制缓冲在内存中无上限（长时间录制需注意内存）；离线回放与状态重建见 7.9 节。
 - v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
 
-### 7.8 v2 测试覆盖（20 个新增测试）
+### 7.8 v2 测试覆盖（24 个新增测试）
 
 - `tests/protocol_v2.rs`（4）：v2 客户端/服务器消息往返与 JSON 标签、断点条件序列化、v2 schema 内容。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
   状态断点与错误断点暂停通知、黑板类型推断/显式类型/错误路径、录制开始/停止/清空。
-- `tests/interactive_server.rs`（6）：v2 握手与能力/快照、暂停-单步-恢复-在线编辑端到端、
-  事件断点命中暂停与删除/继续、节点 tick 前断点暂停/单步/恢复端到端、录制命令端到端、鉴权与错误处理。
+- `tests/interactive_server.rs`（7）：v2 握手与能力/快照、暂停-单步-恢复-在线编辑端到端、
+  事件断点命中暂停与删除/继续、节点 tick 前断点端到端、节点 tick 后断点端到端、
+  录制命令端到端、鉴权与错误处理。
 - `tests/node_breakpoint.rs`（4）：节点前断点执行前阻塞与单步/恢复、运行中新增断点生效、
   缺失节点忽略、`node_before_tick` 线格式与 schema。
+- `tests/node_after_breakpoint.rs`（3）：节点后断点在 tick 完成前阻塞与单步/恢复、
+  缺失节点忽略、`node_after_tick` 线格式与 schema。
 
 ### 7.9 录制回放（离线状态重建）
 

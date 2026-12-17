@@ -81,6 +81,8 @@ pub enum BreakpointCondition {
     },
     /// 指定节点即将 tick 前暂停（需宿主通过 `Monitor::before_tick` 驱动以挂载 hook）。
     NodeBeforeTick { node: u32 },
+    /// 指定节点 tick 返回后（`after_tick` hook 阶段、状态更新前）暂停。
+    NodeAfterTick { node: u32 },
 }
 
 /// 断点定义。

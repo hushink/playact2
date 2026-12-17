@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use playact2::{
     BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Hook, Key, NodeContext, NodeError,
-    NodeId, Observer, ObserverEvent, Tree, TreeSnapshot, ValueView,
+    NodeId, Observer, ObserverEvent, Status, Tree, TreeSnapshot, ValueView,
 };
 use tokio::sync::broadcast;
 
@@ -446,7 +446,7 @@ impl Monitor {
         crate::replay::Replay::new(self.recorded_events())
     }
 
-    /// 为当前断点列表中的 `node_before_tick` 目标安装运行期 hook（每节点仅安装一次）。
+    /// 为当前断点列表中的节点 hook 断点目标安装运行期 hook（每节点仅安装一次）。
     fn sync_node_hooks(&self, tree: &mut Tree) {
         let targets: BTreeSet<u32> = {
             let control = self.inner.control.lock().unwrap();
@@ -455,7 +455,10 @@ impl Monitor {
                 .breakpoints
                 .iter()
                 .filter_map(|bp| match bp.condition {
-                    BreakpointCondition::NodeBeforeTick { node } if !installed.contains(&node) => {
+                    BreakpointCondition::NodeBeforeTick { node }
+                    | BreakpointCondition::NodeAfterTick { node }
+                        if !installed.contains(&node) =>
+                    {
                         Some(node)
                     }
                     _ => None,
@@ -474,36 +477,32 @@ impl Monitor {
     }
 }
 
-/// 节点 tick 前的暂停 hook：命中 `node_before_tick` 断点时置暂停并阻塞，直到 resume 或 step。
+/// 节点 tick 前/后的暂停 hook：命中断点时置暂停并阻塞，直到 resume 或 step。
 struct NodePauseHook {
     inner: Arc<MonitorInner>,
     node: u32,
 }
 
-impl Hook for NodePauseHook {
-    fn before_tick(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+impl NodePauseHook {
+    fn pause_if_matches(&self, matcher: impl Fn(&BreakpointCondition, u32) -> bool, label: &str) {
+        let node = self.node;
         let hits: Vec<BreakpointHitInfo> = {
             let mut control = self.inner.control.lock().unwrap();
             if control.shutdown {
-                return Ok(());
+                return;
             }
             let hits: Vec<BreakpointHitInfo> = control
                 .breakpoints
                 .iter()
-                .filter(|bp| {
-                    matches!(
-                        bp.condition,
-                        BreakpointCondition::NodeBeforeTick { node } if node == self.node
-                    )
-                })
+                .filter(|bp| matcher(&bp.condition, node))
                 .map(|bp| BreakpointHitInfo {
                     id: bp.id.clone(),
-                    node: self.node,
-                    message: format!("node {} before tick", self.node),
+                    node,
+                    message: format!("node {node} {label}"),
                 })
                 .collect();
             if hits.is_empty() {
-                return Ok(());
+                return;
             }
             control.paused = true;
             hits
@@ -516,6 +515,33 @@ impl Hook for NodePauseHook {
         }
         self.inner.broadcast_control_state();
         self.inner.wait_for_node_permit();
+    }
+}
+
+impl Hook for NodePauseHook {
+    fn before_tick(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.pause_if_matches(
+            |condition, node| {
+                matches!(
+                    condition,
+                    BreakpointCondition::NodeBeforeTick { node: target } if *target == node
+                )
+            },
+            "before tick",
+        );
+        Ok(())
+    }
+
+    fn after_tick(&mut self, _ctx: &mut dyn NodeContext, _status: Status) -> Result<(), NodeError> {
+        self.pause_if_matches(
+            |condition, node| {
+                matches!(
+                    condition,
+                    BreakpointCondition::NodeAfterTick { node: target } if *target == node
+                )
+            },
+            "after tick",
+        );
         Ok(())
     }
 }

@@ -664,6 +664,94 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
 }
 
 #[tokio::test]
+async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
+    let monitor = Monitor::new();
+    let root = node(CountingNode {
+        out: Output::new(Key::new("ticks")),
+        counter: 0,
+    })
+    .named("counter");
+    let host = spawn_host(monitor.clone(), root);
+    host.ready.recv_timeout(Duration::from_secs(3)).unwrap();
+    let server = TestServer::start(monitor.clone(), None).await;
+    wait_ticks(&host.ticks, 1).await;
+
+    let mut ws = connect(server.addr).await;
+    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Welcome { .. })
+    })
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { .. })
+    })
+    .await;
+
+    send_v2(
+        &mut ws,
+        ClientMessageV2::AddBreakpoint {
+            id: "nap".into(),
+            condition: BreakpointCondition::NodeAfterTick { node: 0 },
+        },
+    )
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(
+            message,
+            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.len() == 1
+        )
+    })
+    .await;
+
+    let hit = wait_v2(&mut ws, |message| {
+        matches!(
+            message,
+            ServerMessageV2::BreakpointHit { id, .. } if id == "nap"
+        )
+    })
+    .await;
+    match hit {
+        ServerMessageV2::BreakpointHit { id, node, message } => {
+            assert_eq!(id, "nap");
+            assert_eq!(node, 0);
+            assert!(message.contains("after tick"), "{message}");
+        }
+        _ => unreachable!(),
+    }
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { paused: true, .. })
+    })
+    .await;
+    let paused_ticks = host.ticks.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks);
+
+    send_v2(&mut ws, ClientMessageV2::Step).await;
+    wait_ticks(&host.ticks, paused_ticks + 1).await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks + 1);
+
+    send_v2(
+        &mut ws,
+        ClientMessageV2::RemoveBreakpoint { id: "nap".into() },
+    )
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(
+            message,
+            ServerMessageV2::ControlState { breakpoints, .. } if breakpoints.is_empty()
+        )
+    })
+    .await;
+    send_v2(&mut ws, ClientMessageV2::Resume).await;
+    wait_ticks(&host.ticks, paused_ticks + 3).await;
+
+    monitor.request_shutdown();
+    host.handle.join().unwrap();
+    server.handle.abort();
+}
+
+#[tokio::test]
 async fn v2_auth_and_error_handling() {
     let monitor = Monitor::new();
     let server = TestServer::start(monitor, Some("secret".into())).await;
