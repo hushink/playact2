@@ -7,7 +7,7 @@
 //!   嵌套子树组合、递归子树检测；展开后生成 `SubTree` 节点包裹子树根；
 //! - `<TreeNodesModel>` 元数据解析为 `TreeDefinition.models`（Action/Condition/Control/Decorator/SubTree
 //!   及 input/output/inout 端口声明；`MetadataFields` 忽略）；
-//! - `_autoremap` 在共享黑板模型下等价于恒等映射，接受但忽略；
+//! - `_autoremap` 在共享黑板模型下保持恒等映射，并跳过 `SubTree` 模型默认端口重映射；
 //! - 默认拒绝 `_failureIf` 等前后置条件脚本属性；通过 [`XmlLoader::with_script_conditions`]
 //!   启用后，这些保留属性按规范顺序保存在节点 `ports` 中，供 `Factory` + `ConditionCompiler` 编译。
 //!
@@ -256,10 +256,7 @@ impl ParseContext {
                         .attribute("type")
                         .filter(|value| !value.is_empty())
                         .map(ToString::to_string),
-                    default_value: child
-                        .attribute("default")
-                        .filter(|value| !value.is_empty())
-                        .map(ToString::to_string),
+                    default_value: child.attribute("default").map(ToString::to_string),
                     description,
                 });
             }
@@ -419,11 +416,31 @@ impl ParseContext {
                 let Some(tree_root) = self.trees.get(tree_id) else {
                     return Err(LoaderError::new(format!("unknown subtree '{tree_id}'")));
                 };
-                let inner_remap: HashMap<String, String> = ports
+                let autoremap = ports
                     .iter()
-                    .filter(|port| !is_condition_attribute(&port.port))
+                    .find(|port| port.port == "_autoremap")
+                    .is_some_and(|port| {
+                        !port.value.eq_ignore_ascii_case("false") && port.value != "0"
+                    });
+                let mut inner_remap: HashMap<String, String> = ports
+                    .iter()
+                    .filter(|port| !is_condition_attribute(&port.port) && port.port != "_autoremap")
                     .map(|port| (port.port.clone(), port.value.clone()))
                     .collect();
+                if !autoremap
+                    && let Some(model) = self.models.iter().find(|model| {
+                        model.kind == NodeModelKind::SubTree && model.id == tree_id.as_str()
+                    })
+                {
+                    for model_port in &model.ports {
+                        if inner_remap.contains_key(&model_port.name) {
+                            continue;
+                        }
+                        if let Some(default) = &model_port.default_value {
+                            inner_remap.insert(model_port.name.clone(), substitute(default, remap));
+                        }
+                    }
+                }
                 stack.push(tree_id.clone());
                 let expanded_child = self.expand_node(tree_root, &inner_remap, stack)?;
                 stack.pop();
@@ -474,7 +491,11 @@ fn parse_node(
                     tree_id = Some(attr.value().to_string());
                 }
                 "_autoremap" => {
-                    // 共享黑板模型下与恒等映射等价，接受并忽略。
+                    // 共享黑板模型下保持恒等映射；同时让模型默认端口不覆盖同名父键。
+                    ports.push(PortValueDef {
+                        port: "_autoremap".into(),
+                        value: attr.value().to_string(),
+                    });
                 }
                 name if allow_conditions && is_condition_attribute(name) => {
                     condition_ports.push(PortValueDef {

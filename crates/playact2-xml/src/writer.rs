@@ -244,11 +244,7 @@ fn render_model(model: &NodeModel, indent: usize, out: &mut String) -> Result<()
         if let Some(type_name) = port.type_name.as_deref().filter(|value| !value.is_empty()) {
             out.push_str(&format!(" type=\"{}\"", escape_attr(type_name)));
         }
-        if let Some(default) = port
-            .default_value
-            .as_deref()
-            .filter(|value| !value.is_empty())
-        {
+        if let Some(default) = port.default_value.as_deref() {
             out.push_str(&format!(" default=\"{}\"", escape_attr(default)));
         }
         if let Some(description) = port

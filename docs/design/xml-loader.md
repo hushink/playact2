@@ -42,7 +42,8 @@ let tree = factory.instantiate_tree(&def)?;
   - 端口 `type` / `default` 原样保存；
   - `<MetadataFields>` 被忽略（不保留）；未知模型元素/端口元素报错；
   - 同一文档内只允许一个 `<TreeNodesModel>`，多个 `<include>` 文件中的模型合并；
-  - 模型仅作为元数据保存/写出；当前加载器尚不应用 `SubTree` 模型声明的默认端口重映射。
+  - 模型默认端口重映射：展开非 `_autoremap` 的 `<SubTree>` 时，模型端口中未显式重映射且有 `default` 的端口按默认值参与重映射；显式属性优先；`default=""` 视为已声明默认值（替换为空字符串）；`inout_port` 同输入端处理；默认值中的 `{name}` 会与上层重映射复合；
+  - `_autoremap="true"`（或非 `false`/`0`）保持恒等映射并跳过模型默认端口；`_autoremap="false"`/`0` 照常应用默认值。
 - `<include path="..."/>`：
   - 解析相对**包含它的文件所在目录**；
   - 用规范化路径去重，支持循环/自包含与重复 include（静默跳过已访问文件）；
@@ -50,7 +51,7 @@ let tree = factory.instantiate_tree(&def)?;
 - `<SubTree ID="..." .../>`：
   - 引用同文档/include 中的 `<BehaviorTree ID="...">`；
   - 其他属性为端口重映射：`port="{name}"` 在子树内替换 `{port}` 指针；`port="literal"` 替换为字面量；嵌套子树的重映射会被外层重映射复合；
-  - `_autoremap` 在 playact2 共享黑板模型下与恒等映射等价：接受但忽略；
+  - `_autoremap` 在 playact2 共享黑板模型下保持恒等映射，并跳过模型默认端口重映射；
   - 展开结果为一个 `SubTree` 节点（`NodeDefKind::Node { registration_name: "SubTree" }`，端口 `ID=<tree_id>`，实例名取 `name` 属性，缺省为被引用树 ID），其唯一子节点为展开后的子树根——保留子树边界以便路径/快照/监控可见；
   - 未定义子树 ID → 报错；递归子树引用（A → B → A）→ 报错。
 
@@ -75,7 +76,7 @@ let tree = factory.instantiate_tree(&def)?;
 - 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）以及其他 `_` 前缀保留属性：默认加载返回 `LoaderError`（向后兼容）；
   调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
 - `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
-- `TreeNodesModel` 仅保存元数据，不应用 `SubTree` 模型的默认端口值/必填端口校验，也不保留 `<MetadataFields>`。
+- `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射，但不做必填端口（无 `default`）缺失校验（共享黑板下未重映射端口直接指向同名键）；不保留 `<MetadataFields>`。
 - 配置加载器（`playact2-config`）只承载树结构，不携带 `TreeDefinition.models`。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
 
@@ -110,3 +111,8 @@ let tree = factory.instantiate_tree(&def)?;
 - 非法模型/端口/重复 ID/重复端口/冲突描述/未知元素/多 `TreeNodesModel` 报错；
 - 模型写出与往返相等（含描述文本与属性转义、从零构造模型）；
 - 子树模型在子树提取往返后保持不变。
+
+`crates/playact2-xml/tests/xml_subtree_defaults.rs`（3 个测试）：
+- 模型默认端口填充缺失重映射、显式重映射优先、`default=""` 与 `inout_port` 默认值；
+- `_autoremap="true"` 跳过默认值保持恒等映射、`_autoremap="false"` 应用默认值且包装节点不泄漏 `_autoremap`；
+- 空 `default=""` 在模型解析与写出往返中保留。
