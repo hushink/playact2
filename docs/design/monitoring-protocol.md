@@ -128,7 +128,7 @@ v2 使用独立线格式类型 `ClientEnvelopeV2` / `ServerEnvelopeV2`，`protoc
 | `pause` | — | 暂停：下一次宿主 `before_tick` 阻塞（不中断正在进行的 tick） |
 | `resume` | — | 恢复运行并清空未消费的单步许可 |
 | `step` | — | 单步：允许一次 tick（未暂停时先暂停再允许一次） |
-| `add_breakpoint` | `id`, `condition` | 添加/更新断点：`condition` 为 `{kind:"node_state", node, state}`、`{kind:"node_error", node?}`、`{kind:"node_before_tick", node}` 或 `{kind:"node_after_tick", node}` |
+| `add_breakpoint` | `id`, `condition` | 添加/更新断点：`condition` 为 `{kind:"node_state", node, state}`、`{kind:"node_error", node?}`、`{kind:"node_before_tick", node}`、`{kind:"node_after_tick", node}` 或 `{kind:"blackboard_changed", key?}`（省略 `key` 匹配任意黑板变更） |
 | `remove_breakpoint` | `id` | 删除断点；不存在返回 `unknown_breakpoint` 错误 |
 | `set_blackboard` | `request_id?`, `key`, `value`, `value_type?` | 在线修改黑板值（在宿主 tick 之间或节点 hook 暂停等待时应用） |
 | `unset_blackboard` | `request_id?`, `key` | 在线删除黑板条目（应用时机同上） |
@@ -146,6 +146,7 @@ v2 使用独立线格式类型 `ClientEnvelopeV2` / `ServerEnvelopeV2`，`protoc
 |---|---|---|
 | `control_state` | `paused`, `pending_steps`, `recording`, `breakpoints: [{id, condition}]` | 握手后立即发送并在控制状态变化时广播 |
 | `breakpoint_hit` | `id`, `node`, `message` | 断点命中通知（同时控制状态置为暂停） |
+| `blackboard_breakpoint_hit` | `id`, `key`, `message` | 黑板变更断点命中通知（`key` 为实际发生变更的条目名；同时控制状态置为暂停） |
 | `command_result` | `request_id?`, `key`, `ok`, `error?` | 在线黑板编辑结果 |
 | `recording` | `events: [MonitorEvent]` | 回应 `get_recording` |
 
@@ -173,8 +174,9 @@ while monitor.before_tick(&mut tree) {
 
 事件断点在 `MonitorObserver` 收到观察者事件时求值：
 - `node_state`：匹配 `NodeStateChanged` 的节点与**新状态**；
-- `node_error`：匹配 `NodeError` 事件（`node` 省略表示任意节点）。
-命中后：将控制状态置为 `paused = true`，广播 `breakpoint_hit` 与新的 `control_state`；
+- `node_error`：匹配 `NodeError` 事件（`node` 省略表示任意节点）；
+- `blackboard_changed`：匹配 `BlackboardChanged` 事件（写入或删除；`key` 省略表示任意 key）。
+命中后：将控制状态置为 `paused = true`，广播对应的 `breakpoint_hit` / `blackboard_breakpoint_hit` 与新的 `control_state`；
 宿主在下一个 tick 边界阻塞。
 
 节点断点由运行期 `Hook` 在节点 `before_tick`/`after_tick` 阶段求值（依托核心 `Tree::add_hook`，见
@@ -221,7 +223,7 @@ while monitor.before_tick(&mut tree) {
 - 录制缓冲在内存中无上限（长时间录制需注意内存）；离线回放与状态重建见 7.9 节。
 - v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
 
-### 7.8 v2 测试覆盖（39 个新增测试）
+### 7.8 v2 测试覆盖（42 个新增测试）
 
 - `tests/protocol_v2.rs`（4）：v2 客户端/服务器消息往返与 JSON 标签、断点条件序列化、v2 schema 内容。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
@@ -239,6 +241,7 @@ while monitor.before_tick(&mut tree) {
 - `tests/observer_propagation.rs`（2）：在线编辑/删除/清空通知树上的其他观察者、未挂载监控观察者时仍更新监控镜像。
 - `tests/value_codec.rs`（3）：自定义 JSON codec 编码快照/事件/录制、在线编辑类型推断与显式 `value_type`/错误路径、节点 hook 暂停期间编辑自定义类型。
 - `tests/halt_command.rs`（3）：排队整树中止并更新快照/结果、排队指定节点中止与越界节点报错、`halt` 线格式与 schema。
+- `tests/blackboard_breakpoint.rs`（3）：指定 key 黑板变更断点暂停与通知、任意 key 匹配写入/删除、`blackboard_changed` 条件与 `blackboard_breakpoint_hit` 线格式及 schema。
 
 ### 7.9 录制回放（离线状态重建）
 

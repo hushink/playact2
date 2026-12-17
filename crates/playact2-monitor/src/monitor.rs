@@ -17,8 +17,8 @@ use crate::protocol::{
     MonitorTreeSnapshot, MonitorValue,
 };
 use crate::protocol_v2::{
-    BreakpointCondition, BreakpointHitInfo, BreakpointInfo, CommandResultInfo, ControlNotification,
-    ControlStateInfo,
+    BlackboardBreakpointHitInfo, BreakpointCondition, BreakpointHitInfo, BreakpointInfo,
+    CommandResultInfo, ControlNotification, ControlStateInfo,
 };
 
 const EVENT_BUFFER_CAPACITY: usize = 1024;
@@ -115,10 +115,18 @@ impl MonitorInner {
             }
         }
 
-        let hits: Vec<BreakpointHitInfo> = {
+        enum PendingHit {
+            Node(BreakpointHitInfo),
+            Blackboard(BlackboardBreakpointHitInfo),
+        }
+        let hits: Vec<PendingHit> = {
             let mut control = self.control.lock().unwrap();
             let mut hits = Vec::new();
             for breakpoint in &control.breakpoints {
+                enum Matched {
+                    Node(u32, String),
+                    Blackboard(String, String),
+                }
                 let matched = match (&breakpoint.condition, &event) {
                     (
                         BreakpointCondition::NodeState { node, state },
@@ -126,7 +134,7 @@ impl MonitorInner {
                     ) if change.node.raw() == *node
                         && MonitorNodeState::from(change.new) == *state =>
                     {
-                        Some((
+                        Some(Matched::Node(
                             change.node.raw(),
                             format!("node {node} entered state {state:?}"),
                         ))
@@ -134,21 +142,49 @@ impl MonitorInner {
                     (
                         BreakpointCondition::NodeError { node: None },
                         ObserverEvent::NodeError(err),
-                    ) => Some((err.node.raw(), format!("node error: {}", err.message))),
+                    ) => Some(Matched::Node(
+                        err.node.raw(),
+                        format!("node error: {}", err.message),
+                    )),
                     (
                         BreakpointCondition::NodeError { node: Some(target) },
                         ObserverEvent::NodeError(err),
-                    ) if err.node.raw() == *target => {
-                        Some((err.node.raw(), format!("node error: {}", err.message)))
-                    }
+                    ) if err.node.raw() == *target => Some(Matched::Node(
+                        err.node.raw(),
+                        format!("node error: {}", err.message),
+                    )),
+                    (
+                        BreakpointCondition::BlackboardChanged { key: None },
+                        ObserverEvent::BlackboardChanged(change),
+                    ) => Some(Matched::Blackboard(
+                        change.key.clone(),
+                        format!("blackboard key '{}' changed", change.key),
+                    )),
+                    (
+                        BreakpointCondition::BlackboardChanged { key: Some(target) },
+                        ObserverEvent::BlackboardChanged(change),
+                    ) if change.key == *target => Some(Matched::Blackboard(
+                        change.key.clone(),
+                        format!("blackboard key '{}' changed", change.key),
+                    )),
                     _ => None,
                 };
-                if let Some((node, message)) = matched {
-                    hits.push(BreakpointHitInfo {
-                        id: breakpoint.id.clone(),
-                        node,
-                        message,
-                    });
+                match matched {
+                    Some(Matched::Node(node, message)) => {
+                        hits.push(PendingHit::Node(BreakpointHitInfo {
+                            id: breakpoint.id.clone(),
+                            node,
+                            message,
+                        }))
+                    }
+                    Some(Matched::Blackboard(key, message)) => {
+                        hits.push(PendingHit::Blackboard(BlackboardBreakpointHitInfo {
+                            id: breakpoint.id.clone(),
+                            key,
+                            message,
+                        }));
+                    }
+                    None => {}
                 }
             }
             if !hits.is_empty() {
@@ -161,9 +197,13 @@ impl MonitorInner {
 
         if !hits.is_empty() {
             for hit in hits {
-                let _ = self
-                    .control_events
-                    .send(ControlNotification::BreakpointHit(hit));
+                let notification = match hit {
+                    PendingHit::Node(hit) => ControlNotification::BreakpointHit(hit),
+                    PendingHit::Blackboard(hit) => {
+                        ControlNotification::BlackboardBreakpointHit(hit)
+                    }
+                };
+                let _ = self.control_events.send(notification);
             }
             // 广播由暂停导致的控制状态变化（不嵌套持锁）。
             let recording = self.recording.lock().unwrap().active;

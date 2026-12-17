@@ -102,6 +102,11 @@ pub enum BreakpointCondition {
     NodeBeforeTick { node: u32 },
     /// 指定节点 tick 返回后（`after_tick` hook 阶段、状态更新前）暂停。
     NodeAfterTick { node: u32 },
+    /// 黑板条目变更（`key` 省略表示任意 key）；命中后暂停下一次 tick。
+    BlackboardChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
 }
 
 /// 断点定义。
@@ -128,6 +133,14 @@ pub struct BreakpointHitInfo {
     pub message: String,
 }
 
+/// 黑板变更断点命中通知。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BlackboardBreakpointHitInfo {
+    pub id: String,
+    pub key: String,
+    pub message: String,
+}
+
 /// 在线黑板编辑结果通知。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CommandResultInfo {
@@ -144,6 +157,7 @@ pub struct CommandResultInfo {
 pub enum ControlNotification {
     State(ControlStateInfo),
     BreakpointHit(BreakpointHitInfo),
+    BlackboardBreakpointHit(BlackboardBreakpointHitInfo),
     CommandResult(CommandResultInfo),
 }
 
@@ -182,6 +196,11 @@ pub enum ServerMessageV2 {
         node: u32,
         message: String,
     },
+    BlackboardBreakpointHit {
+        id: String,
+        key: String,
+        message: String,
+    },
     CommandResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
@@ -213,6 +232,13 @@ impl ServerMessageV2 {
                 node: hit.node,
                 message: hit.message,
             },
+            ControlNotification::BlackboardBreakpointHit(hit) => {
+                ServerMessageV2::BlackboardBreakpointHit {
+                    id: hit.id,
+                    key: hit.key,
+                    message: hit.message,
+                }
+            }
             ControlNotification::CommandResult(result) => ServerMessageV2::CommandResult {
                 request_id: result.request_id,
                 key: result.key,
