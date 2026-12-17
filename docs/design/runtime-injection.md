@@ -21,6 +21,18 @@ tree.clear_hooks(leaf)?;                    // 清除该节点全部 hooks（含
   - 下一 tick 立即生效；`clear_*` 后不再执行。
 - `clear_guards`/`clear_hooks` 清除该节点的全部同类型回调（不做单条区分）；如需替换单个 hook 可先清除再追加。
 
+## 运行期中止单个节点
+
+```rust
+let worker = tree.node_id("root/worker").unwrap();
+tree.halt_node(worker)?; // 中止指定节点/子树并复位为 Idle（Tree::halt 等价于 halt_node(root)）
+```
+
+- 节点处于 `Running` 时调用其 `halt` 并执行 `after_halt` hooks，随后状态复位为 `Idle` 并发出 `NodeStateChanged`；
+  控制节点的 `halt` 会中止其子节点；节点非 `Running` 时仅确保状态为 `Idle`（不发事件）。
+- 不改变祖先节点状态；下次 tick 由父节点按自身语义重新 tick 该子节点。
+- `NodeId` 越界返回 `Error::Build`（信息包含节点编号）。
+
 ## 典型用途
 
 - 运行期挂接调试/追踪 hook（记录特定节点 tick 前后状态）；
@@ -37,3 +49,6 @@ tree.clear_hooks(leaf)?;                    // 清除该节点全部 hooks（含
 
 `crates/playact2/tests/runtime_injection.rs`（2 个）：运行期追加/清除 guard 的短路行为与越界 `NodeId` 错误、
 按路径定位子节点追加 hook 并验证 before/after/after_halt 与清除后不再触发。
+
+`crates/playact2/tests/halt_node.rs`（2 个）：`halt_node` 中止运行中节点并发出状态转换、幂等与再次 tick 重启、
+中止控制节点子树、越界 `NodeId` 报错。

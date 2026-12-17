@@ -209,6 +209,15 @@ impl Tree {
 
     /// 中止整棵树：运行中的节点按契约 halt 并复位。
     pub fn halt(&mut self) -> Result<(), Error> {
+        self.halt_node(self.root)
+    }
+
+    /// 中止指定节点（运行中时调用其 `halt` 并复位为 `Idle`，控制节点会中止其子节点）；
+    /// 不改变祖先节点状态。`NodeId` 越界返回 `Error::Build`。
+    pub fn halt_node(&mut self, node: NodeId) -> Result<(), Error> {
+        if node.raw() as usize >= self.slots.len() {
+            return Err(BuildError::new(format!("unknown node id {}", node.raw())).into());
+        }
         halt_node(
             &mut self.slots,
             &mut self.blackboard,
@@ -216,7 +225,7 @@ impl Tree {
             self.clock.as_ref(),
             self.executor.as_ref(),
             self.tick_seq,
-            self.root,
+            node,
         )
         .map_err(Error::Node)
     }
