@@ -47,7 +47,7 @@ struct BlackboardEditCommand {
 }
 
 #[derive(Debug)]
-enum PendingBlackboardCommand {
+enum PendingCommand {
     Set(BlackboardEditCommand),
     Unset {
         request_id: Option<String>,
@@ -56,6 +56,10 @@ enum PendingBlackboardCommand {
     Clear {
         request_id: Option<String>,
     },
+    Halt {
+        request_id: Option<String>,
+        node: Option<u32>,
+    },
 }
 
 #[derive(Default)]
@@ -63,7 +67,7 @@ struct ControlState {
     paused: bool,
     pending_steps: u32,
     breakpoints: Vec<BreakpointInfo>,
-    pending_commands: VecDeque<PendingBlackboardCommand>,
+    pending_commands: VecDeque<PendingCommand>,
     shutdown: bool,
 }
 
@@ -183,6 +187,23 @@ impl MonitorInner {
             pending_steps: control.pending_steps,
             recording,
             breakpoints: control.breakpoints.clone(),
+        }
+    }
+
+    fn sync_tree_states(&self, tree: &Tree) {
+        let snapshot = tree.tree_snapshot();
+        let mut state = self.state.lock().unwrap();
+        let Some(monitor_tree) = &mut state.tree else {
+            return;
+        };
+        for node in snapshot.nodes {
+            if let Some(monitor_node) = monitor_tree
+                .nodes
+                .iter_mut()
+                .find(|entry| entry.id == node.id.raw())
+            {
+                monitor_node.state = MonitorNodeState::from(node.state);
+            }
         }
     }
 
@@ -405,7 +426,7 @@ impl Monitor {
             let mut control = self.inner.control.lock().unwrap();
             control
                 .pending_commands
-                .push_back(PendingBlackboardCommand::Set(BlackboardEditCommand {
+                .push_back(PendingCommand::Set(BlackboardEditCommand {
                     request_id,
                     key: key.into(),
                     value,
@@ -419,12 +440,10 @@ impl Monitor {
     pub fn queue_blackboard_unset(&self, request_id: Option<String>, key: impl Into<String>) {
         {
             let mut control = self.inner.control.lock().unwrap();
-            control
-                .pending_commands
-                .push_back(PendingBlackboardCommand::Unset {
-                    request_id,
-                    key: key.into(),
-                });
+            control.pending_commands.push_back(PendingCommand::Unset {
+                request_id,
+                key: key.into(),
+            });
         }
         self.inner.condvar.notify_all();
     }
@@ -435,7 +454,19 @@ impl Monitor {
             let mut control = self.inner.control.lock().unwrap();
             control
                 .pending_commands
-                .push_back(PendingBlackboardCommand::Clear { request_id });
+                .push_back(PendingCommand::Clear { request_id });
+        }
+        self.inner.condvar.notify_all();
+    }
+
+    /// 排队一次在线中止（宿主 tick 边界应用；`node` 为 `None` 时中止整棵树，结果 key 为 `"*"`，
+    /// 否则结果 key 为节点编号）。
+    pub fn queue_halt(&self, request_id: Option<String>, node: Option<u32>) {
+        {
+            let mut control = self.inner.control.lock().unwrap();
+            control
+                .pending_commands
+                .push_back(PendingCommand::Halt { request_id, node });
         }
         self.inner.condvar.notify_all();
     }
@@ -487,14 +518,20 @@ impl Monitor {
 
     /// 应用队列中的在线黑板编辑；每条编辑的结果通过控制面通知广播。
     pub fn apply_pending_commands(&self, tree: &mut Tree) {
-        let commands: Vec<PendingBlackboardCommand> = {
+        let commands: Vec<PendingCommand> = {
             let mut control = self.inner.control.lock().unwrap();
             control.pending_commands.drain(..).collect()
         };
         let observer_attached = self.inner.observer_attached.load(Ordering::Relaxed);
         let codecs = self.inner.codec_map();
         for command in commands {
-            let (request_id, key, result) = if observer_attached {
+            let (request_id, key, result) = if let PendingCommand::Halt { .. } = &command {
+                let (request_id, key, result) = execute_halt_on_tree(tree, &command);
+                if !observer_attached && result.is_ok() {
+                    self.inner.sync_tree_states(tree);
+                }
+                (request_id, key, result)
+            } else if observer_attached {
                 execute_pending_command_on_tree(tree, &command, &codecs)
             } else {
                 let (request_id, key, result) =
@@ -671,11 +708,7 @@ impl Hook for NodePauseHook {
 }
 
 impl MonitorInner {
-    fn apply_command_in_context(
-        &self,
-        ctx: &mut dyn NodeContext,
-        command: PendingBlackboardCommand,
-    ) {
+    fn apply_command_in_context(&self, ctx: &mut dyn NodeContext, command: PendingCommand) {
         let codecs = self.codec_map();
         let (request_id, key, result) =
             execute_pending_command(ctx.blackboard_mut(), &command, &codecs);
@@ -712,7 +745,10 @@ impl MonitorInner {
         {
             let mut control = self.control.lock().unwrap();
             loop {
-                if let Some(command) = control.pending_commands.pop_front() {
+                // Halt 必须等 tick 完成后的宿主边界再应用，不能在节点 hook 内中止当前 tick。
+                if let Some(PendingCommand::Halt { .. }) = control.pending_commands.front() {
+                    // 保留在队列头部，等待 resume/step/shutdown。
+                } else if let Some(command) = control.pending_commands.pop_front() {
                     drop(control);
                     self.apply_command_in_context(ctx, command);
                     control = self.control.lock().unwrap();
@@ -761,24 +797,48 @@ impl Observer for MonitorObserver {
 
 fn execute_pending_command(
     blackboard: &mut Blackboard,
-    command: &PendingBlackboardCommand,
+    command: &PendingCommand,
     codecs: &CodecMap,
 ) -> (Option<String>, String, Result<Vec<ObserverEvent>, String>) {
     match command {
-        PendingBlackboardCommand::Set(command) => (
+        PendingCommand::Set(command) => (
             command.request_id.clone(),
             command.key.clone(),
             apply_edit(blackboard, command, codecs).map(|event| vec![event]),
         ),
-        PendingBlackboardCommand::Unset { request_id, key } => (
+        PendingCommand::Unset { request_id, key } => (
             request_id.clone(),
             key.clone(),
             apply_unset(blackboard, key).map(|event| vec![event]),
         ),
-        PendingBlackboardCommand::Clear { request_id } => {
+        PendingCommand::Clear { request_id } => {
             (request_id.clone(), "*".to_string(), apply_clear(blackboard))
         }
+        PendingCommand::Halt { request_id, .. } => (
+            request_id.clone(),
+            "*".to_string(),
+            Err("halt cannot be applied inside a node hook".to_string()),
+        ),
     }
+}
+
+fn execute_halt_on_tree(
+    tree: &mut Tree,
+    command: &PendingCommand,
+) -> (Option<String>, String, Result<(), String>) {
+    let PendingCommand::Halt { request_id, node } = command else {
+        unreachable!("execute_halt_on_tree called with non-halt command");
+    };
+    let key = node
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| "*".to_string());
+    let result = match node {
+        Some(id) => tree
+            .halt_node(NodeId::new(*id))
+            .map_err(|err| err.to_string()),
+        None => tree.halt().map_err(|err| err.to_string()),
+    };
+    (request_id.clone(), key, result)
 }
 
 fn apply_clear(blackboard: &mut Blackboard) -> Result<Vec<ObserverEvent>, String> {
@@ -954,16 +1014,16 @@ where
 
 fn execute_pending_command_on_tree(
     tree: &mut Tree,
-    command: &PendingBlackboardCommand,
+    command: &PendingCommand,
     codecs: &CodecMap,
 ) -> (Option<String>, String, Result<(), String>) {
     match command {
-        PendingBlackboardCommand::Set(command) => (
+        PendingCommand::Set(command) => (
             command.request_id.clone(),
             command.key.clone(),
             apply_edit_on_tree(tree, command, codecs),
         ),
-        PendingBlackboardCommand::Unset { request_id, key } => (
+        PendingCommand::Unset { request_id, key } => (
             request_id.clone(),
             key.clone(),
             if tree.unset_blackboard(key) {
@@ -972,10 +1032,11 @@ fn execute_pending_command_on_tree(
                 Err(format!("blackboard key '{key}' does not exist"))
             },
         ),
-        PendingBlackboardCommand::Clear { request_id } => {
+        PendingCommand::Clear { request_id } => {
             tree.clear_blackboard();
             (request_id.clone(), "*".to_string(), Ok(()))
         }
+        PendingCommand::Halt { .. } => execute_halt_on_tree(tree, command),
     }
 }
 

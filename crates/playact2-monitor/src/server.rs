@@ -578,6 +578,10 @@ async fn handle_client_message_v2(
             monitor.queue_blackboard_clear(request_id);
             Ok(())
         }
+        ClientMessageV2::Halt { request_id, node } => {
+            monitor.queue_halt(request_id, node);
+            Ok(())
+        }
         ClientMessageV2::StartRecording => {
             monitor.start_recording();
             Ok(())

@@ -74,6 +74,14 @@ pub enum ClientMessageV2 {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
     },
+    /// 在线中止整棵树或指定节点（在宿主 tick 边界应用；`node` 省略表示整棵树）。
+    /// `command_result.key` 为 `"*"`（整棵树）或节点编号。
+    Halt {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+    },
     StartRecording,
     StopRecording,
     GetRecording,

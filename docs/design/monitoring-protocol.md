@@ -133,6 +133,7 @@ v2 使用独立线格式类型 `ClientEnvelopeV2` / `ServerEnvelopeV2`，`protoc
 | `set_blackboard` | `request_id?`, `key`, `value`, `value_type?` | 在线修改黑板值（在宿主 tick 之间或节点 hook 暂停等待时应用） |
 | `unset_blackboard` | `request_id?`, `key` | 在线删除黑板条目（应用时机同上） |
 | `clear_blackboard` | `request_id?` | 在线清空黑板全部条目（应用时机同上；`command_result.key` 为 `"*"`） |
+| `halt` | `request_id?`, `node?` | 在线中止整棵树（省略 `node`，结果 key 为 `"*"`）或指定节点（结果 key 为节点编号，节点越界报错）；在宿主 tick 边界应用 |
 | `start_recording` | — | 清空并开始录制观察者事件 |
 | `stop_recording` | — | 停止录制（保留已录制事件） |
 | `get_recording` | — | 取回已录制事件列表 |
@@ -205,6 +206,10 @@ while monitor.before_tick(&mut tree) {
 - 清空（`clear_blackboard`）：调用 `Tree::clear_blackboard` 清空全部条目并按排序后的 key 顺序为每个被移除条目
   通知树观察者 `BlackboardChanged(Removed)`，随后返回 `command_result(ok=true, key="*")`；空黑板清空同样成功且不产生事件。
 - 若未创建/挂载 `MonitorObserver`，排队命令仍会直接更新监控镜像（仅本监控实例可见，不通知其他观察者）。
+- 在线中止（`halt`）：`node` 省略时调用 `Tree::halt()`，否则调用 `Tree::halt_node(NodeId)`；仅在宿主 tick 边界
+  （`before_tick` / `apply_pending_commands`，包括暂停在 tick 边界时）应用并返回 `command_result`。
+  若命令在节点 hook 暂停等待期间入队，会保留到当前 tick 结束后的下一次 `before_tick` 再应用（hook 内不会中止当前 tick）。
+  挂载 `MonitorObserver` 时状态变化通过 `node_state_changed` 实时广播；未挂载时同步更新监控快照但不会向监控事件流补发事件。
 - 命令排入队列后由宿主线程在 `before_tick` / `apply_pending_commands` 中应用，因此是线程安全的
   （Tree 始终只在宿主线程访问）；当宿主暂停在节点前/后断点 hook 内时，hook 等待循环也会立即取出并应用
   排队中的编辑（通过节点上下文写入黑板并发出观察者事件与 `command_result`），无需先 `resume`/`step`。
@@ -216,7 +221,7 @@ while monitor.before_tick(&mut tree) {
 - 录制缓冲在内存中无上限（长时间录制需注意内存）；离线回放与状态重建见 7.9 节。
 - v2 仍然使用明文 `ws://`、无 TLS；与 v1 相同的安全模型（非 loopback 强制非空 token）。
 
-### 7.8 v2 测试覆盖（36 个新增测试）
+### 7.8 v2 测试覆盖（39 个新增测试）
 
 - `tests/protocol_v2.rs`（4）：v2 客户端/服务器消息往返与 JSON 标签、断点条件序列化、v2 schema 内容。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
@@ -233,6 +238,7 @@ while monitor.before_tick(&mut tree) {
 - `tests/blackboard_clear_command.rs`（2）：排队清空命令移除全部条目与结果、`clear_blackboard` 线格式与 schema。
 - `tests/observer_propagation.rs`（2）：在线编辑/删除/清空通知树上的其他观察者、未挂载监控观察者时仍更新监控镜像。
 - `tests/value_codec.rs`（3）：自定义 JSON codec 编码快照/事件/录制、在线编辑类型推断与显式 `value_type`/错误路径、节点 hook 暂停期间编辑自定义类型。
+- `tests/halt_command.rs`（3）：排队整树中止并更新快照/结果、排队指定节点中止与越界节点报错、`halt` 线格式与 schema。
 
 ### 7.9 录制回放（离线状态重建）
 
