@@ -6,7 +6,7 @@
 //!   通过可 Clone 的 [`StatisticsHandle`] 在安装进 `Tree` 后查询。
 
 use std::collections::BTreeMap;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -207,6 +207,12 @@ impl JsonlLogger {
     /// 写入文件（不存在则创建/覆盖）。
     pub fn to_file(path: impl AsRef<Path>) -> io::Result<Self> {
         Ok(Self::new(File::create(path)?))
+    }
+
+    /// 追加写入文件（不存在则创建），保留已有日志行。
+    pub fn append_file(path: impl AsRef<Path>) -> io::Result<Self> {
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        Ok(Self::new(file))
     }
 
     /// 写入标准输出。

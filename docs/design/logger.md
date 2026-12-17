@@ -33,7 +33,7 @@ let tree = TreeBuilder::new().with_observer(Box::new(logger)).build(root)?;
   `serde::Serialize`）为自定义类型附带 JSON `value`（按注册顺序首个返回 `Some` 的 codec 生效）。
 - 写错误处理：`Observer::on_event` 无法返回错误，因此 `JsonlLogger` 记录最近一次序列化/写入错误，
   通过 `last_error() -> Option<&str>` 查询（不会 panic）。
-- 其他方法：`JsonlLogger::stdout()`、`flush()`。
+- 其他方法：`JsonlLogger::stdout()`、`flush()`；`JsonlLogger::to_file(path)` 覆盖写入，`JsonlLogger::append_file(path)` 追加写入（不存在则创建）。
 
 ## 2. `StatisticsObserver`（运行统计）
 
@@ -101,3 +101,5 @@ replay.finish();
 
 `crates/playact2-logger/tests/value_codec.rs`（2 个测试）：`with_json_value_codec` 编码自定义黑板值并写入日志/回放，
 未注册 codec 时保持仅 `type_name`。
+
+`crates/playact2-logger/tests/append_file.rs`（1 个测试）：`append_file` 追加写入保留已有日志行并可被 `read_jsonl_file` 读回。
