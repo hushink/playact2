@@ -2,7 +2,7 @@ use playact2_monitor::*;
 use serde_json::json;
 
 #[test]
-fn v2_client_messages_roundtrip_and_tags() {
+fn client_messages_roundtrip_and_tags() {
     let messages = vec![
         (
             ClientMessage::Hello {
@@ -56,7 +56,7 @@ fn v2_client_messages_roundtrip_and_tags() {
 }
 
 #[test]
-fn v2_server_messages_roundtrip_and_tags() {
+fn server_messages_roundtrip_and_tags() {
     let messages = vec![
         (
             ServerMessage::Welcome {

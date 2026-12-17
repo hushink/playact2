@@ -207,7 +207,7 @@ while monitor.before_tick(&mut tree) {
 ## 10. 测试覆盖
 
 - `tests/protocol.rs`（7）：客户端/服务器 envelope（含 `protocol_version: 1`）与消息往返、核心快照/事件转换、JSON Schema 内容、服务器配置鉴权校验。
-- `tests/protocol_v2.rs`（4）：统一后的交互消息类型与标签、断点条件序列化、Schema 覆盖交互消息。
+- `tests/protocol_interactive.rs`（4）：统一后的交互消息类型与标签、断点条件序列化、Schema 覆盖交互消息。
 - `tests/server.rs`（6）：握手与快照请求、状态事件流、握手错误（版本不符/非 hello/非法 JSON）、token 鉴权、非法消息保持连接、无快照错误。
 - `tests/interactive_control.rs`（6）：暂停/单步/恢复门控（真实线程）、pending steps 清零、
   状态断点与错误断点暂停通知、黑板类型推断/显式类型/错误路径、录制开始/停止/清空。
@@ -228,7 +228,7 @@ while monitor.before_tick(&mut tree) {
 - `tests/value_codec.rs`（3）：自定义 JSON codec 编码快照/事件/录制、在线编辑类型推断与显式 `value_type`/错误路径、节点 hook 暂停期间编辑自定义类型。
 - `tests/halt_command.rs`（3）：排队整树中止并更新快照/结果、排队指定节点中止与越界节点报错、`halt` 线格式与 schema。
 - `tests/blackboard_breakpoint.rs`（3）：指定 key 黑板变更断点暂停与通知、任意 key 匹配写入/删除、`blackboard_changed` 条件与 `blackboard_breakpoint_hit` 线格式及 schema。
-- `tests/server_v2_extensions.rs`（2）：WebSocket 端到端 `halt` 命令（单步运行后中止并看到快照回到 `Idle`）、WebSocket 端到端黑板变更断点命中消息与控制状态暂停。
+- `tests/server_extensions.rs`（2）：WebSocket 端到端 `halt` 命令（单步运行后中止并看到快照回到 `Idle`）、WebSocket 端到端黑板变更断点命中消息与控制状态暂停。
 - `tests/recording_limit.rs`（2）：`set_recording_limit` 上限截断与 `start_recording` 清空/`None` 取消上限、跨多个 tick 达上限后停止追加。
 - `tests/event_capacity.rs`（2）：自定义广播缓冲容量触发 `Lagged` 计数、容量 0 被钳制为 1。
 - `tests/observer_propagation_untracked.rs`（1）：创建过 `Monitor::observer()` 但未挂载到树时，在线编辑仍通知其他树观察者并同步监控镜像。

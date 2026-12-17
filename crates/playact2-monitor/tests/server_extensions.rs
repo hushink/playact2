@@ -87,7 +87,7 @@ async fn connect(addr: SocketAddr) -> Client {
     connect_async(format!("ws://{addr}")).await.unwrap().0
 }
 
-async fn send_v2(ws: &mut Client, message: ClientMessage) {
+async fn send_message(ws: &mut Client, message: ClientMessage) {
     let envelope = ClientEnvelope {
         protocol_version: PROTOCOL_VERSION,
         message,
@@ -96,7 +96,7 @@ async fn send_v2(ws: &mut Client, message: ClientMessage) {
     ws.send(Message::text(text)).await.unwrap();
 }
 
-async fn recv_v2(ws: &mut Client) -> ServerEnvelope {
+async fn recv_message(ws: &mut Client) -> ServerEnvelope {
     loop {
         let msg = timeout(Duration::from_secs(3), ws.next())
             .await
@@ -112,12 +112,12 @@ async fn recv_v2(ws: &mut Client) -> ServerEnvelope {
     }
 }
 
-async fn wait_v2(
+async fn wait_message(
     ws: &mut Client,
     mut predicate: impl FnMut(&ServerMessage) -> bool,
 ) -> ServerMessage {
     loop {
-        let envelope = recv_v2(ws).await;
+        let envelope = recv_message(ws).await;
         if predicate(&envelope.message) {
             return envelope.message;
         }
@@ -125,12 +125,12 @@ async fn wait_v2(
 }
 
 async fn handshake(ws: &mut Client) {
-    send_v2(ws, ClientMessage::Hello { token: None }).await;
-    wait_v2(ws, |message| {
+    send_message(ws, ClientMessage::Hello { token: None }).await;
+    wait_message(ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
-    wait_v2(ws, |message| {
+    wait_message(ws, |message| {
         matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
@@ -150,7 +150,7 @@ async fn wait_ticks(ticks: &AtomicUsize, target: usize) {
 }
 
 #[tokio::test]
-async fn v2_halt_command_end_to_end() {
+async fn halt_command_end_to_end() {
     let monitor = Monitor::new();
     monitor.pause();
     let root = node(RunningNode {
@@ -165,12 +165,12 @@ async fn v2_halt_command_end_to_end() {
     let mut ws = connect(server.addr).await;
     handshake(&mut ws).await;
 
-    send_v2(&mut ws, ClientMessage::Step).await;
+    send_message(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, 1).await;
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
 
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::Halt {
             request_id: Some("h1".into()),
@@ -178,7 +178,7 @@ async fn v2_halt_command_end_to_end() {
         },
     )
     .await;
-    let result = wait_v2(&mut ws, |message| {
+    let result = wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::CommandResult {
@@ -196,8 +196,8 @@ async fn v2_halt_command_end_to_end() {
         _ => unreachable!(),
     }
 
-    send_v2(&mut ws, ClientMessage::GetTree).await;
-    match wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::GetTree).await;
+    match wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::TreeSnapshot { .. })
     })
     .await
@@ -214,7 +214,7 @@ async fn v2_halt_command_end_to_end() {
 }
 
 #[tokio::test]
-async fn v2_blackboard_breakpoint_end_to_end() {
+async fn blackboard_breakpoint_end_to_end() {
     let monitor = Monitor::new();
     let mut tree = TreeBuilder::new()
         .with_observer(Box::new(monitor.observer()))
@@ -226,7 +226,7 @@ async fn v2_blackboard_breakpoint_end_to_end() {
 
     let mut ws = connect(server.addr).await;
     handshake(&mut ws).await;
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::AddBreakpoint {
             id: "bb".into(),
@@ -236,7 +236,7 @@ async fn v2_blackboard_breakpoint_end_to_end() {
         },
     )
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::ControlState { breakpoints, .. } if breakpoints.len() == 1
@@ -245,7 +245,7 @@ async fn v2_blackboard_breakpoint_end_to_end() {
     .await;
 
     tree.set_blackboard(&Key::<u32>::new("target"), 7).unwrap();
-    match wait_v2(&mut ws, |message| {
+    match wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::BlackboardBreakpointHit { .. })
     })
     .await
@@ -257,7 +257,7 @@ async fn v2_blackboard_breakpoint_end_to_end() {
         }
         _ => unreachable!(),
     }
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;

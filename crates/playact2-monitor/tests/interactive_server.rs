@@ -89,7 +89,7 @@ async fn connect(addr: SocketAddr) -> Client {
     connect_async(format!("ws://{addr}")).await.unwrap().0
 }
 
-async fn send_v2(ws: &mut Client, message: ClientMessage) {
+async fn send_message(ws: &mut Client, message: ClientMessage) {
     let envelope = ClientEnvelope {
         protocol_version: PROTOCOL_VERSION,
         message,
@@ -102,7 +102,7 @@ async fn send_raw(ws: &mut Client, text: &str) {
     ws.send(Message::text(text.to_string())).await.unwrap();
 }
 
-async fn recv_v2(ws: &mut Client) -> ServerEnvelope {
+async fn recv_message(ws: &mut Client) -> ServerEnvelope {
     loop {
         let msg = timeout(Duration::from_secs(3), ws.next())
             .await
@@ -118,12 +118,12 @@ async fn recv_v2(ws: &mut Client) -> ServerEnvelope {
     }
 }
 
-async fn wait_v2(
+async fn wait_message(
     ws: &mut Client,
     mut predicate: impl FnMut(&ServerMessage) -> bool,
 ) -> ServerMessage {
     loop {
-        let envelope = recv_v2(ws).await;
+        let envelope = recv_message(ws).await;
         if predicate(&envelope.message) {
             return envelope.message;
         }
@@ -131,8 +131,8 @@ async fn wait_v2(
 }
 
 async fn get_blackboard(ws: &mut Client) -> MonitorBlackboardSnapshot {
-    send_v2(ws, ClientMessage::GetBlackboard).await;
-    match wait_v2(ws, |message| {
+    send_message(ws, ClientMessage::GetBlackboard).await;
+    match wait_message(ws, |message| {
         matches!(message, ServerMessage::BlackboardSnapshot { .. })
     })
     .await
@@ -165,7 +165,7 @@ async fn wait_ticks(ticks: &AtomicUsize, target: usize) {
 }
 
 #[tokio::test]
-async fn v2_handshake_snapshots_and_capabilities() {
+async fn handshake_snapshots_and_capabilities() {
     let monitor = Monitor::new();
     let mut tree = TreeBuilder::new()
         .with_observer(Box::new(monitor.observer()))
@@ -179,8 +179,8 @@ async fn v2_handshake_snapshots_and_capabilities() {
     let server = TestServer::start(monitor, None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
-    let welcome = wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Hello { token: None }).await;
+    let welcome = wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
@@ -202,7 +202,7 @@ async fn v2_handshake_snapshots_and_capabilities() {
         _ => unreachable!(),
     }
 
-    let state = wait_v2(&mut ws, |message| {
+    let state = wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
@@ -221,8 +221,8 @@ async fn v2_handshake_snapshots_and_capabilities() {
         _ => unreachable!(),
     }
 
-    send_v2(&mut ws, ClientMessage::GetTree).await;
-    match wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::GetTree).await;
+    match wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::TreeSnapshot { .. })
     })
     .await
@@ -246,7 +246,7 @@ async fn v2_handshake_snapshots_and_capabilities() {
 }
 
 #[tokio::test]
-async fn v2_pause_step_resume_and_online_blackboard_edit() {
+async fn pause_step_resume_and_online_blackboard_edit() {
     let monitor = Monitor::new();
     monitor.pause();
     let root = node(CountingNode {
@@ -259,12 +259,12 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     let server = TestServer::start(monitor.clone(), None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Hello { token: None }).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
-    let state = wait_v2(&mut ws, |message| {
+    let state = wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
@@ -275,7 +275,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     assert_eq!(host.ticks.load(Ordering::SeqCst), 0);
 
     // 单步：恰好一次 tick
-    send_v2(&mut ws, ClientMessage::Step).await;
+    send_message(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, 1).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
@@ -283,7 +283,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     assert_eq!(counter_value(&blackboard), Some(1));
 
     // 暂停期间在线修改黑板（类型推断为 u64）
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::SetBlackboard {
             request_id: Some("r1".into()),
@@ -293,7 +293,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
         },
     )
     .await;
-    let result = wait_v2(&mut ws, |message| {
+    let result = wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::CommandResult { .. })
     })
     .await;
@@ -315,7 +315,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
 
     // 编辑失败：新 key 未指定类型
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::SetBlackboard {
             request_id: Some("r2".into()),
@@ -325,7 +325,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
         },
     )
     .await;
-    let result = wait_v2(&mut ws, |message| {
+    let result = wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::CommandResult {
@@ -348,16 +348,16 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
     }
 
     // 恢复运行
-    send_v2(&mut ws, ClientMessage::Resume).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Resume).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: false, .. })
     })
     .await;
     wait_ticks(&host.ticks, 3).await;
 
     // 再次暂停后 tick 停止
-    send_v2(&mut ws, ClientMessage::Pause).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Pause).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
@@ -372,7 +372,7 @@ async fn v2_pause_step_resume_and_online_blackboard_edit() {
 }
 
 #[tokio::test]
-async fn v2_breakpoint_pauses_and_notifies() {
+async fn breakpoint_pauses_and_notifies() {
     let monitor = Monitor::new();
     monitor.pause();
     let host = spawn_host(monitor.clone(), always_success());
@@ -380,17 +380,17 @@ async fn v2_breakpoint_pauses_and_notifies() {
     let server = TestServer::start(monitor.clone(), None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Hello { token: None }).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
 
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::AddBreakpoint {
             id: "bp".into(),
@@ -401,7 +401,7 @@ async fn v2_breakpoint_pauses_and_notifies() {
         },
     )
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::ControlState { breakpoints, .. } if breakpoints.len() == 1
@@ -409,13 +409,13 @@ async fn v2_breakpoint_pauses_and_notifies() {
     })
     .await;
 
-    send_v2(&mut ws, ClientMessage::Resume).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Resume).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: false, .. })
     })
     .await;
 
-    let hit = wait_v2(&mut ws, |message| {
+    let hit = wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::BreakpointHit { .. })
     })
     .await;
@@ -427,7 +427,7 @@ async fn v2_breakpoint_pauses_and_notifies() {
         }
         _ => unreachable!(),
     }
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
@@ -435,8 +435,8 @@ async fn v2_breakpoint_pauses_and_notifies() {
     assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
 
     // 删除断点后继续运行
-    send_v2(&mut ws, ClientMessage::RemoveBreakpoint { id: "bp".into() }).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::RemoveBreakpoint { id: "bp".into() }).await;
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::ControlState { breakpoints, .. } if breakpoints.is_empty()
@@ -444,17 +444,17 @@ async fn v2_breakpoint_pauses_and_notifies() {
     })
     .await;
 
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::RemoveBreakpoint { id: "nope".into() },
     )
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Error { code, .. } if code == "unknown_breakpoint")
     })
     .await;
 
-    send_v2(&mut ws, ClientMessage::Resume).await;
+    send_message(&mut ws, ClientMessage::Resume).await;
     wait_ticks(&host.ticks, 2).await;
 
     monitor.request_shutdown();
@@ -463,7 +463,7 @@ async fn v2_breakpoint_pauses_and_notifies() {
 }
 
 #[tokio::test]
-async fn v2_recording_commands() {
+async fn recording_commands() {
     let monitor = Monitor::new();
     let mut tree = TreeBuilder::new()
         .with_observer(Box::new(monitor.observer()))
@@ -474,18 +474,18 @@ async fn v2_recording_commands() {
     let server = TestServer::start(monitor, None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Hello { token: None }).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
-    send_v2(&mut ws, ClientMessage::GetRecording).await;
-    match wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::GetRecording).await;
+    match wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Recording { .. })
     })
     .await
@@ -494,8 +494,8 @@ async fn v2_recording_commands() {
         _ => unreachable!(),
     }
 
-    send_v2(&mut ws, ClientMessage::StartRecording).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::StartRecording).await;
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::ControlState {
@@ -508,8 +508,8 @@ async fn v2_recording_commands() {
 
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 
-    send_v2(&mut ws, ClientMessage::StopRecording).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::StopRecording).await;
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::ControlState {
@@ -520,8 +520,8 @@ async fn v2_recording_commands() {
     })
     .await;
 
-    send_v2(&mut ws, ClientMessage::GetRecording).await;
-    match wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::GetRecording).await;
+    match wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Recording { .. })
     })
     .await
@@ -553,7 +553,7 @@ async fn v2_recording_commands() {
 }
 
 #[tokio::test]
-async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
+async fn node_before_tick_breakpoint_pauses_and_steps() {
     let monitor = Monitor::new();
     let root = node(CountingNode {
         out: Output::new(Key::new("ticks")),
@@ -566,17 +566,17 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
     wait_ticks(&host.ticks, 1).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Hello { token: None }).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::AddBreakpoint {
             id: "nbp".into(),
@@ -584,7 +584,7 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
         },
     )
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::ControlState { breakpoints, .. } if breakpoints.len() == 1
@@ -592,7 +592,7 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
     })
     .await;
 
-    let hit = wait_v2(&mut ws, |message| {
+    let hit = wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::BreakpointHit { id, .. } if id == "nbp"
@@ -607,7 +607,7 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
         }
         _ => unreachable!(),
     }
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
@@ -616,21 +616,21 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks);
 
     // 单步恰好完成一次 tick，随后仍在 tick 边界暂停。
-    send_v2(&mut ws, ClientMessage::Step).await;
+    send_message(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, paused_ticks + 1).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks + 1);
 
     // 恢复后下一次 tick 再次命中节点断点（在节点执行前暂停）。
-    send_v2(&mut ws, ClientMessage::Resume).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Resume).await;
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::BreakpointHit { id, .. } if id == "nbp"
         )
     })
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
@@ -639,19 +639,19 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), second_hit_ticks);
 
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::RemoveBreakpoint { id: "nbp".into() },
     )
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::ControlState { breakpoints, .. } if breakpoints.is_empty()
         )
     })
     .await;
-    send_v2(&mut ws, ClientMessage::Resume).await;
+    send_message(&mut ws, ClientMessage::Resume).await;
     wait_ticks(&host.ticks, second_hit_ticks + 2).await;
 
     monitor.request_shutdown();
@@ -660,7 +660,7 @@ async fn v2_node_before_tick_breakpoint_pauses_and_steps() {
 }
 
 #[tokio::test]
-async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
+async fn node_after_tick_breakpoint_pauses_and_steps() {
     let monitor = Monitor::new();
     let root = node(CountingNode {
         out: Output::new(Key::new("ticks")),
@@ -673,17 +673,17 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
     wait_ticks(&host.ticks, 1).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Hello { token: None }).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::AddBreakpoint {
             id: "nap".into(),
@@ -691,7 +691,7 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
         },
     )
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::ControlState { breakpoints, .. } if breakpoints.len() == 1
@@ -699,7 +699,7 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
     })
     .await;
 
-    let hit = wait_v2(&mut ws, |message| {
+    let hit = wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::BreakpointHit { id, .. } if id == "nap"
@@ -714,7 +714,7 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
         }
         _ => unreachable!(),
     }
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: true, .. })
     })
     .await;
@@ -722,24 +722,24 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks);
 
-    send_v2(&mut ws, ClientMessage::Step).await;
+    send_message(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, paused_ticks + 1).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks + 1);
 
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::RemoveBreakpoint { id: "nap".into() },
     )
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::ControlState { breakpoints, .. } if breakpoints.is_empty()
         )
     })
     .await;
-    send_v2(&mut ws, ClientMessage::Resume).await;
+    send_message(&mut ws, ClientMessage::Resume).await;
     wait_ticks(&host.ticks, paused_ticks + 3).await;
 
     monitor.request_shutdown();
@@ -748,7 +748,7 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
 }
 
 #[tokio::test]
-async fn v2_unset_blackboard_command() {
+async fn unset_blackboard_command() {
     let monitor = Monitor::new();
     let mut tree = TreeBuilder::new()
         .with_observer(Box::new(monitor.observer()))
@@ -762,17 +762,17 @@ async fn v2_unset_blackboard_command() {
     let server = TestServer::start(monitor.clone(), None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Hello { token: None }).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::UnsetBlackboard {
             request_id: Some("r1".into()),
@@ -791,7 +791,7 @@ async fn v2_unset_blackboard_command() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
-    let result = wait_v2(&mut ws, |message| {
+    let result = wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::CommandResult {
@@ -818,7 +818,7 @@ async fn v2_unset_blackboard_command() {
 }
 
 #[tokio::test]
-async fn v2_clear_blackboard_command() {
+async fn clear_blackboard_command() {
     let monitor = Monitor::new();
     let mut tree = TreeBuilder::new()
         .with_observer(Box::new(monitor.observer()))
@@ -831,17 +831,17 @@ async fn v2_clear_blackboard_command() {
     let server = TestServer::start(monitor.clone(), None).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Hello { token: None }).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::ClearBlackboard {
             request_id: Some("clear1".into()),
@@ -858,7 +858,7 @@ async fn v2_clear_blackboard_command() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
-    let result = wait_v2(&mut ws, |message| {
+    let result = wait_message(&mut ws, |message| {
         matches!(
             message,
             ServerMessage::CommandResult {
@@ -882,13 +882,13 @@ async fn v2_clear_blackboard_command() {
 }
 
 #[tokio::test]
-async fn v2_auth_and_error_handling() {
+async fn auth_and_error_handling() {
     let monitor = Monitor::new();
     let server = TestServer::start(monitor, Some("secret".into())).await;
 
     let mut ws = connect(server.addr).await;
-    send_v2(&mut ws, ClientMessage::Hello { token: None }).await;
-    match wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::Hello { token: None }).await;
+    match wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Error { .. })
     })
     .await
@@ -898,37 +898,37 @@ async fn v2_auth_and_error_handling() {
     }
 
     let mut ws = connect(server.addr).await;
-    send_v2(
+    send_message(
         &mut ws,
         ClientMessage::Hello {
             token: Some("secret".into()),
         },
     )
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Welcome { .. })
     })
     .await;
-    wait_v2(&mut ws, |message| {
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { .. })
     })
     .await;
 
     send_raw(&mut ws, "{not json").await;
-    wait_v2(
+    wait_message(
         &mut ws,
         |message| matches!(message, ServerMessage::Error { code, .. } if code == "invalid_message"),
     )
     .await;
 
-    send_v2(&mut ws, ClientMessage::GetTree).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::GetTree).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::Error { code, .. } if code == "snapshot_unavailable")
     })
     .await;
 
-    send_v2(&mut ws, ClientMessage::GetBlackboard).await;
-    wait_v2(&mut ws, |message| {
+    send_message(&mut ws, ClientMessage::GetBlackboard).await;
+    wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::BlackboardSnapshot { .. })
     })
     .await;
