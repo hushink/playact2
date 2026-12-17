@@ -1,7 +1,7 @@
 //! v1 核心内置节点的 `NodeManifest`、`FromPortValues` 与 `Factory::register_builtins`。
 
 use crate::api::{
-    Error, Factory, FromPortValues, NodeKind, NodeManifest, NodeManifestInfo, PortDirection,
+    Error, Factory, FromPortValues, Node, NodeKind, NodeManifest, NodeManifestInfo, PortDirection,
     PortManifest, PortValueDef, RegistryError, optional_port_value, required_port_value,
     validate_ports,
 };
@@ -219,10 +219,26 @@ impl Factory {
     pub fn register_builtins(&mut self) -> Result<(), RegistryError> {
         self.register_ports::<Sequence>()?;
         self.register_ports::<Fallback>()?;
-        // 协作式拉取引擎没有独立 wakeup 信号；上游 AsyncSequence/AsyncFallback 的 yield 语义
-        // 在此等价于普通 Sequence/Fallback（shortcut: 无异步唤醒中断，出现 wakeup 语义需求时再扩展）。
-        self.register_ports_as::<Sequence>("AsyncSequence")?;
-        self.register_ports_as::<Fallback>("AsyncFallback")?;
+        // 上游 AsyncSequence/AsyncFallback：与 Sequence/Fallback 相同，但同步完成的子节点
+        // 若后面还有兄弟节点则先返回 Running 让出一次 tick。
+        self.register_ports_builder(
+            NodeManifestInfo {
+                name: "AsyncSequence",
+                ..Sequence::MANIFEST
+            },
+            |ports| {
+                Ok(Box::new(Sequence::from_port_values(ports)?.with_async(true)) as Box<dyn Node>)
+            },
+        )?;
+        self.register_ports_builder(
+            NodeManifestInfo {
+                name: "AsyncFallback",
+                ..Fallback::MANIFEST
+            },
+            |ports| {
+                Ok(Box::new(Fallback::from_port_values(ports)?.with_async(true)) as Box<dyn Node>)
+            },
+        )?;
         self.register_ports::<ReactiveSequence>()?;
         self.register_ports::<ReactiveFallback>()?;
         self.register_ports::<Parallel>()?;

@@ -14,11 +14,20 @@ use crate::builtin::{children_constraint, configure_string_input, reset_children
 pub struct Sequence {
     current_child_idx: usize,
     skipped_count: usize,
+    asynchronous: bool,
+    child_running: bool,
 }
 
 impl Sequence {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 启用上游 `AsyncSequence` 的逐 tick 让出语义：子节点本次从空闲开始一次性完成后，
+    /// 若后面还有子节点则先返回 `Running`，下一次 tick 再继续。
+    pub fn with_async(mut self, asynchronous: bool) -> Self {
+        self.asynchronous = asynchronous;
+        self
     }
 }
 
@@ -26,16 +35,29 @@ impl Node for Sequence {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let children_count = ctx.child_count();
         while self.current_child_idx < children_count {
+            let prev_running = self.child_running;
             match ctx.tick_child(self.current_child_idx)? {
-                TickOutcome::Running => return Ok(Status::Running),
+                TickOutcome::Running => {
+                    self.child_running = true;
+                    return Ok(Status::Running);
+                }
                 TickOutcome::Failure => {
+                    self.child_running = false;
                     reset_children(ctx)?;
                     self.current_child_idx = 0;
                     self.skipped_count = 0;
                     return Ok(Status::Failure);
                 }
-                TickOutcome::Success => self.current_child_idx += 1,
+                TickOutcome::Success => {
+                    self.child_running = false;
+                    self.current_child_idx += 1;
+                    if self.asynchronous && !prev_running && self.current_child_idx < children_count
+                    {
+                        return Ok(Status::Running);
+                    }
+                }
                 TickOutcome::Skipped => {
+                    self.child_running = false;
                     self.current_child_idx += 1;
                     self.skipped_count += 1;
                 }
@@ -43,6 +65,7 @@ impl Node for Sequence {
         }
         let all_skipped = self.skipped_count == children_count;
         if self.current_child_idx == children_count {
+            self.child_running = false;
             reset_children(ctx)?;
             self.current_child_idx = 0;
             self.skipped_count = 0;
@@ -57,6 +80,7 @@ impl Node for Sequence {
     fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
         self.current_child_idx = 0;
         self.skipped_count = 0;
+        self.child_running = false;
         reset_children(ctx)
     }
 
@@ -69,11 +93,20 @@ impl Node for Sequence {
 pub struct Fallback {
     current_child_idx: usize,
     skipped_count: usize,
+    asynchronous: bool,
+    child_running: bool,
 }
 
 impl Fallback {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 启用上游 `AsyncFallback` 的逐 tick 让出语义：子节点本次从空闲开始一次性失败后，
+    /// 若后面还有子节点则先返回 `Running`，下一次 tick 再继续。
+    pub fn with_async(mut self, asynchronous: bool) -> Self {
+        self.asynchronous = asynchronous;
+        self
     }
 }
 
@@ -81,16 +114,29 @@ impl Node for Fallback {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let children_count = ctx.child_count();
         while self.current_child_idx < children_count {
+            let prev_running = self.child_running;
             match ctx.tick_child(self.current_child_idx)? {
-                TickOutcome::Running => return Ok(Status::Running),
+                TickOutcome::Running => {
+                    self.child_running = true;
+                    return Ok(Status::Running);
+                }
                 TickOutcome::Success => {
+                    self.child_running = false;
                     reset_children(ctx)?;
                     self.current_child_idx = 0;
                     self.skipped_count = 0;
                     return Ok(Status::Success);
                 }
-                TickOutcome::Failure => self.current_child_idx += 1,
+                TickOutcome::Failure => {
+                    self.child_running = false;
+                    self.current_child_idx += 1;
+                    if self.asynchronous && !prev_running && self.current_child_idx < children_count
+                    {
+                        return Ok(Status::Running);
+                    }
+                }
                 TickOutcome::Skipped => {
+                    self.child_running = false;
                     self.current_child_idx += 1;
                     self.skipped_count += 1;
                 }
@@ -98,6 +144,7 @@ impl Node for Fallback {
         }
         let all_skipped = self.skipped_count == children_count;
         if self.current_child_idx == children_count {
+            self.child_running = false;
             reset_children(ctx)?;
             self.current_child_idx = 0;
             self.skipped_count = 0;
@@ -112,6 +159,7 @@ impl Node for Fallback {
     fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
         self.current_child_idx = 0;
         self.skipped_count = 0;
+        self.child_running = false;
         reset_children(ctx)
     }
 

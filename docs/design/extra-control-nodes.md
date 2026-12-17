@@ -41,8 +41,13 @@
 
 ## AsyncSequence / AsyncFallback
 
-- 上游 `SequenceNode`/`FallbackNode` 以 `make_async` 注册的异步别名也加入 `register_builtins`，共享 `Sequence`/`Fallback` 的 manifest 端口（无）与全部同步行为。
-- 协作式拉取引擎没有独立 `emitWakeUpSignal` 通道，因此上游异步版本在子节点成功后“主动让出并唤醒”的语义在此等价于普通顺序/回退节点（shortcut：出现 wakeup 语义需求时再扩展）。
+- 对应上游以 `make_async` 注册的 `SequenceNode`/`FallbackNode`，加入 `register_builtins`，共享 `Sequence`/`Fallback` 的 manifest 端口（无）与节点类型。
+- 逐 tick 让出语义与上游一致：
+  - `AsyncSequence`：子节点本次 tick 从空闲状态开始并一次性返回 `Success`，若后面还有子节点，则先返回 `Running`（下一次 tick 继续后续子节点）；
+  - `AsyncFallback`：子节点本次 tick 从空闲状态开始并一次性返回 `Failure`，若后面还有子节点，则先返回 `Running`；
+  - 子节点此前处于 `Running`、本次 tick 才完成（`Success`/`Failure`）时不额外让出，继续处理后续子节点；
+  - `Skipped` 不触发让出；`halt` 复位让出状态与子节点。
+- Rust 构建器：`Sequence::new().with_async(true)` / `Fallback::new().with_async(true)`。
 
 ## 与上游差异
 
@@ -53,5 +58,5 @@
 ## 测试
 
 `crates/playact2/tests/builtin_extra_controls.rs` 覆盖：注册与 manifest 端口、`ParallelAll` 阈值/负索引/不可达阈值/跳过、`Switch2` 匹配/默认/数值字符串相等/运行中切换分支/切换时 halt/子节点数校验、`Switch3` 及 `Switch4`..`Switch6` 构造、`SequenceWithMemory` 失败续跑/跳过/跨 halt 记忆。
-`crates/playact2/tests/builtin_async_aliases.rs` 覆盖：`AsyncSequence`/`AsyncFallback` 注册、manifest 类型与基本执行。
+`crates/playact2/tests/builtin_async_aliases.rs`（3 个）：`AsyncSequence`/`AsyncFallback` 注册与 manifest、`AsyncSequence` 逐个子节点让出、`AsyncFallback` 首个失败子节点后让出、已运行子节点完成时不额外让出。
 `crates/playact2/tests/builtin_sequence_star_alias.rs` 覆盖：`SequenceStar` 作为 `SequenceWithMemory` 的兼容别名注册（manifest 与基本实例化执行）。
