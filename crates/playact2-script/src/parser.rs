@@ -314,19 +314,49 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_string(&mut self, quote: u8) -> Result<Token, ScriptError> {
+        let start_pos = self.pos;
         self.pos += 1;
-        let start = self.pos;
+        let mut result = String::new();
+        let mut chunk_start = self.pos;
         while let Some(byte) = self.peek_byte() {
             if byte == quote {
-                let text = self.source[start..self.pos].to_string();
+                result.push_str(&self.source[chunk_start..self.pos]);
                 self.pos += 1;
-                return Ok(Token::Str(text));
+                return Ok(Token::Str(result));
+            }
+            if byte == b'\\' {
+                result.push_str(&self.source[chunk_start..self.pos]);
+                let escape_pos = self.pos;
+                self.pos += 1;
+                let Some(escaped) = self.peek_byte() else {
+                    return Err(ScriptError::parse(format!(
+                        "unterminated string literal starting at byte {start_pos}"
+                    )));
+                };
+                let ch = match escaped {
+                    b'\\' => '\\',
+                    b'\'' => '\'',
+                    b'"' => '"',
+                    b'n' => '\n',
+                    b'r' => '\r',
+                    b't' => '\t',
+                    b'0' => '\0',
+                    other => {
+                        return Err(ScriptError::parse(format!(
+                            "invalid escape sequence '\\{}' at byte {escape_pos}",
+                            other as char
+                        )));
+                    }
+                };
+                result.push(ch);
+                self.pos += 1;
+                chunk_start = self.pos;
+                continue;
             }
             self.pos += 1;
         }
         Err(ScriptError::parse(format!(
-            "unterminated string literal starting at byte {}",
-            start - 1
+            "unterminated string literal starting at byte {start_pos}"
         )))
     }
 
