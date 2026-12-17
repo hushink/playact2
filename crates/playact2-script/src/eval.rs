@@ -265,7 +265,57 @@ fn format_double(value: f64) -> String {
     } else if value == 0.0 {
         "0".into()
     } else {
-        value.to_string()
+        let scientific = format!("{value:e}");
+        let (mantissa, exponent) = scientific
+            .split_once('e')
+            .expect("LowerExp always contains an exponent");
+        let exponent: i32 = exponent.parse().expect("LowerExp exponent is an integer");
+        let negative = mantissa.starts_with('-');
+        let digits: String = mantissa
+            .trim_start_matches('-')
+            .chars()
+            .filter(|ch| *ch != '.')
+            .collect();
+        if !(-4..16).contains(&exponent) {
+            let mut out = String::new();
+            if negative {
+                out.push('-');
+            }
+            out.push(digits.as_bytes()[0] as char);
+            if digits.len() > 1 {
+                out.push('.');
+                out.push_str(&digits[1..]);
+            }
+            out.push('e');
+            out.push(if exponent < 0 { '-' } else { '+' });
+            out.push_str(&format!("{:02}", exponent.unsigned_abs()));
+            out
+        } else {
+            let mut out = String::new();
+            if negative {
+                out.push('-');
+            }
+            if exponent >= 0 {
+                let int_len = (exponent + 1) as usize;
+                if digits.len() <= int_len {
+                    out.push_str(&digits);
+                    for _ in 0..(int_len - digits.len()) {
+                        out.push('0');
+                    }
+                } else {
+                    out.push_str(&digits[..int_len]);
+                    out.push('.');
+                    out.push_str(&digits[int_len..]);
+                }
+            } else {
+                out.push_str("0.");
+                for _ in 0..(-exponent - 1) {
+                    out.push('0');
+                }
+                out.push_str(&digits);
+            }
+            out
+        }
     }
 }
 
@@ -290,6 +340,13 @@ fn eval_unary(op: UnaryOp, value: ScriptValue) -> Result<ScriptValue, ScriptErro
         UnaryOp::Plus => match to_num(&value)? {
             Num::Int(value) => Ok(ScriptValue::Int(value)),
             Num::Double(value) => Ok(ScriptValue::Double(value)),
+        },
+        UnaryOp::BitNot => match value {
+            ScriptValue::Int(value) => Ok(ScriptValue::Int(!value)),
+            other => Err(ScriptError::eval(format!(
+                "bitwise complement requires an integer operand, got {}",
+                other.type_name()
+            ))),
         },
     }
 }

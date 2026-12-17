@@ -44,6 +44,7 @@ pub(crate) enum UnaryOp {
     Neg,
     Plus,
     Not,
+    BitNot,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -111,6 +112,7 @@ enum Token {
     AndAnd,
     OrOr,
     Bang,
+    Tilde,
     Amp,
     Pipe,
     Caret,
@@ -230,6 +232,7 @@ impl<'a> Lexer<'a> {
             b':' => Token::Colon,
             b'=' => Token::Eq,
             b'!' => Token::Bang,
+            b'~' => Token::Tilde,
             b'<' => Token::Lt,
             b'>' => Token::Gt,
             b'&' => Token::Amp,
@@ -624,6 +627,7 @@ impl Parser {
             Token::Minus => UnaryOp::Neg,
             Token::Plus => UnaryOp::Plus,
             Token::Bang => UnaryOp::Not,
+            Token::Tilde => UnaryOp::BitNot,
             _ => return self.parse_primary(depth),
         };
         self.bump();
