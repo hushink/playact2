@@ -33,7 +33,7 @@ let tree = TreeBuilder::new().with_observer(Box::new(logger)).build(root)?;
   `serde::Serialize`）为自定义类型附带 JSON `value`（按注册顺序首个返回 `Some` 的 codec 生效）。
 - 写错误处理：`Observer::on_event` 无法返回错误，因此 `JsonlLogger` 记录最近一次序列化/写入错误，
   通过 `last_error() -> Option<&str>` 查询（不会 panic）。
-- 其他方法：`JsonlLogger::stdout()`、`flush()`；`JsonlLogger::to_file(path)` 覆盖写入，`JsonlLogger::append_file(path)` 追加写入（不存在则创建），`JsonlLogger::to_rotating_file(path, max_bytes)` 按大小单备份轮转（`max_bytes` 必须 > 0；写入下一行将超限且当前文件非空时，当前文件重命名为 `<path>.1`（覆盖旧备份）后重建 `<path>`，单行超限仍完整写入当前文件）。
+- 其他方法：`JsonlLogger::stdout()`、`flush()`；`JsonlLogger::to_file(path)` 覆盖写入，`JsonlLogger::append_file(path)` 追加写入（不存在则创建），`JsonlLogger::to_rotating_file(path, max_bytes)` 按大小单备份轮转，`JsonlLogger::to_rotating_file_with_backups(path, max_bytes, max_backups)` 保留多代 `.1`..`.N` 备份（`max_bytes`/`max_backups` 必须 > 0；写入下一行将超限且当前文件非空时删除最旧备份、依次上移备份、当前文件改名为 `.1` 后重建 `<path>`，单行超限仍完整写入当前文件）。
 
 ## 2. `StatisticsObserver`（运行统计）
 
@@ -105,3 +105,5 @@ replay.finish();
 `crates/playact2-logger/tests/append_file.rs`（1 个测试）：`append_file` 追加写入保留已有日志行并可被 `read_jsonl_file` 读回。
 
 `crates/playact2-logger/tests/rotation.rs`（2 个测试）：`to_rotating_file` 超限时轮转到 `.1` 并写入新文件、后续行继续累计，以及 `max_bytes == 0` 返回 `InvalidInput`。
+
+`crates/playact2-logger/tests/rotation_backups.rs`（2 个测试）：`to_rotating_file_with_backups` 保留配置数量备份并覆盖最旧备份，以及 `max_backups == 0` 返回 `InvalidInput`。

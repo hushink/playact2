@@ -173,11 +173,12 @@ struct RotationState {
     path: PathBuf,
     max_bytes: u64,
     written: u64,
+    max_backups: usize,
 }
 
-fn backup_path(path: &Path) -> PathBuf {
+fn backup_path(path: &Path, index: usize) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
-    name.push(".1");
+    name.push(format!(".{index}"));
     PathBuf::from(name)
 }
 
@@ -230,15 +231,31 @@ impl JsonlLogger {
         Ok(Self::new(file))
     }
 
-    /// 写入按大小轮转的文件（不存在则创建/覆盖，`max_bytes` 必须大于 0）。
-    ///
-    /// 当追加下一行会超过 `max_bytes` 且当前文件非空时，先把当前文件重命名为 `<path>.1`
-    ///（覆盖已有备份），再重新创建 `<path>` 写入该行；单行超过上限时仍单独写入空文件后下次轮转。
+    /// 写入按大小单备份轮转的文件（`max_bytes` 必须大于 0；等价于 `to_rotating_file_with_backups(..., 1)`）。
     pub fn to_rotating_file(path: impl AsRef<Path>, max_bytes: u64) -> io::Result<Self> {
+        Self::to_rotating_file_with_backups(path, max_bytes, 1)
+    }
+
+    /// 写入按大小轮转的文件（不存在则创建/覆盖；`max_bytes` 与 `max_backups` 必须大于 0）。
+    ///
+    /// 当追加下一行会超过 `max_bytes` 且当前文件非空时轮转：最旧备份 `<path>.{max_backups}` 被删除，
+    /// `<path>.{i}` 依次改名到 `<path>.{i+1}`，当前文件改名为 `<path>.1`，再重建 `<path>` 写入该行；
+    /// 单行超过上限时仍单独写入空文件后下次轮转。
+    pub fn to_rotating_file_with_backups(
+        path: impl AsRef<Path>,
+        max_bytes: u64,
+        max_backups: usize,
+    ) -> io::Result<Self> {
         if max_bytes == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "max_bytes must be greater than 0",
+            ));
+        }
+        if max_backups == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "max_backups must be greater than 0",
             ));
         }
         let path = path.as_ref().to_path_buf();
@@ -248,17 +265,24 @@ impl JsonlLogger {
             path,
             max_bytes,
             written: 0,
+            max_backups,
         });
         Ok(logger)
     }
 
     fn rotate(&mut self, rotation: &RotationState) -> io::Result<()> {
         self.writer.flush()?;
-        let backup = backup_path(&rotation.path);
-        if backup.exists() {
-            std::fs::remove_file(&backup)?;
+        let oldest = backup_path(&rotation.path, rotation.max_backups);
+        if oldest.exists() {
+            std::fs::remove_file(&oldest)?;
         }
-        std::fs::rename(&rotation.path, &backup)?;
+        for index in (1..rotation.max_backups).rev() {
+            let from = backup_path(&rotation.path, index);
+            if from.exists() {
+                std::fs::rename(&from, backup_path(&rotation.path, index + 1))?;
+            }
+        }
+        std::fs::rename(&rotation.path, backup_path(&rotation.path, 1))?;
         self.writer = Box::new(File::create(&rotation.path)?);
         if let Some(state) = &mut self.rotation {
             state.written = 0;
