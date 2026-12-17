@@ -1,9 +1,13 @@
 # playact2
 
+[English](README.en.md) | 简体中文
+
 借鉴 [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP) v4（参考 4.11.2）行为语义的 **类型安全、接口抽象先行** 的 Rust 行为树引擎库。
 
 > 不照搬 C++ API 与实现：保留经过验证的行为树运行语义（tick/halt 状态机、控制/装饰节点规则、黑板与端口、子树、XML 互操作），
 > API、数据结构、错误处理与内部实现按 Rust 惯用方式重新设计。
+
+📚 [完整使用指南](docs/usage.md) · 🧪 [可运行示例](#使用文档与示例) · 🔍 [与上游官方示例交叉验证](docs/design/upstream-examples-cross-validation.md) · 📐 [设计文档](#设计文档)
 
 ## 特性
 
@@ -17,7 +21,7 @@
 - **黑板操作与更新检测**：`SetBlackboard`、`UnsetBlackboard`、`WasEntryUpdated`、`SkipUnlessUpdated`、`WaitValueUpdate`；黑板为条目维护写入序号、支持类型安全复制/删除/清空与 `subscribe_entry`/`subscribe_key` 条目变更订阅（写/删/复制/清空回调，所有写入路径均触发）。
 - **Loop 节点族**：`LoopInt`、`LoopBool`、`LoopDouble`、`LoopString` 支持静态分号队列、黑板 `Vec<T>` 复制、`SharedQueue<T>` 原地消费与 `String` 动态队列。
 - **队列消费节点**：泛型 `PopFromQueue<T>`、`QueueSize<T>`、`ConsumeQueue<T>`（配合 `SharedQueue<T>`，使用 `Factory::register_ports_as::<T>(name)` 自定义名称注册）。
-- **BT.CPP v4 兼容 XML**：`XmlLoader` 读取（`BTCPP_format="4"`、XML 默认/前缀命名空间、`<include>` 与自定义 `IncludeResolver`、可插拔文档校验 `XmlValidator`、`<SubTree>` 端口重映射展开、`<TreeNodesModel>` 模型/端口/`MetadataFields` 元数据解析、子树默认端口重映射与可选严格必填端口校验、`load_models`/`load_models_file`、多树文档 `load_document`/`load_document_file`、忽略 `_description`/`_fullpath`/`_uid` 元数据属性）与 `XmlWriter` 写出（子树边界提取/去重/改名、`TreeNodesModel` 与 `MetadataFields` 写出、`Factory::node_models()` + `write_nodes_model_xml` 生成模型文档、可选默认 `xmlns`、转义）。
+- **BT.CPP v4 兼容 XML**：`XmlLoader` 读取（`BTCPP_format="4"`、XML 默认/前缀命名空间、`<include>` 与自定义 `IncludeResolver`、可插拔文档校验 `XmlValidator`、`<SubTree>` 端口重映射展开、`<TreeNodesModel>` 模型/端口/`MetadataFields` 元数据解析、子树默认端口重映射与可选严格必填端口校验、`load_models`/`load_models_file`、多树文档 `load_document`/`load_document_file`、忽略 `_description`/`_fullpath`/`_uid` 元数据属性）与 `XmlWriter` 写出（子树边界提取/去重/改名、`TreeNodesModel` 与 `MetadataFields` 写出、`Factory::node_models()` + `write_nodes_model_xml` 生成模型文档、可选默认 `xmlns`、转义）；支持上游示例兼容 opt-in：`with_anonymous_trees()`、`with_main_tree(id)`、`with_runtime_subtrees()`。
 - **前后置条件脚本**：XML 保留属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）通过可插拔 `ConditionCompiler` 编译为 `Guard`/`Hook`（`ScriptConditionCompiler` 位于 `playact2-script`）；核心新增 `GuardOutcome::Success` 与 `GuardScope`；XML 需 `XmlLoader::with_script_conditions()` 显式启用。
 - **多格式配置**：`playact2-config` 提供 JSON / YAML / TOML / RON 的 `ConfigLoader`（实现 `TreeLoader`）与 `ConfigWriter`，支持端口顺序保留、`subtree` 引用节点、多树文档 `TreeDocument`（`subtrees` 列表 + `register_subtrees`）、`TreeNodesModel` 模型 `models` 与 `metadata` 字段往返、可插拔文本校验 `ConfigValidator`、按扩展名自动推断文件格式。
 - **子树运行时解析**：`Factory::register_tree_definition` + `NodeDefKind::SubTreeRef` 在实例化时展开为 `SubTree` 包装节点（含递归检测与包装名规则）；可选 `Factory::set_runtime_subtree_remapping(true)` 启用端口 `{port}`/字面量重映射、嵌套复合与子树模型默认端口，`set_strict_subtree_ports(true)` 启用模型必填端口校验，包装节点保留条件属性；`Factory::unregister` / `unregister_tree_definition` 支持注销节点与子树定义，`registered_names` / `tree_definition_ids` 提供排序后的注册表查询。
@@ -34,7 +38,7 @@
 | `crates/playact2-macros` | 过程宏：`#[derive(BTNode)]` |
 | `crates/playact2-xml` | BT.CPP v4 兼容 XML 加载器与写出器（依赖 `roxmltree`） |
 | `crates/playact2-config` | JSON / YAML / TOML / RON 树定义加载器与写出器（依赖 `serde` 生态） |
-| `crates/playact2-monitor` | 自有监控协议（观测 + 交互控制，单一协议），WebSocket + JSON（依赖 `tokio`、`tokio-tungstenite`、`serde`、`schemars`，可选 TLS 依赖 `rustls`/`tokio-rustls`/`rustls-pemfile`） |
+| `crates/playact2-monitor` | 自有监控协议（观测 + 交互控制 + 审计录制，单一协议），WebSocket + JSON（依赖 `tokio`、`tokio-tungstenite`、`serde`、`schemars`，可选 TLS 依赖 `rustls`/`tokio-rustls`/`rustls-pemfile`） |
 | `crates/playact2-logger` | JSON Lines 事件日志、日志读回/离线回放与统计观察者，以及 StdCout/Minitrace/FileLogger2(.btlog)/可选 SQLite 日志器（默认依赖 `serde`、`serde_json`；feature `sqlite` 额外依赖 `rusqlite`） |
 | `crates/playact2-script` | 脚本表达式解析/求值、`ScriptConditionCompiler` 与 `Script` / `ScriptCondition` / `Precondition` / `TestNode` 节点、TestNode JSON 替换规则（依赖核心 `playact2` 与 `serde_json`） |
 
@@ -86,6 +90,26 @@ fn main() -> Result<(), Error> {
     Ok(())
 }
 ```
+
+### 组合与装饰节点（核心示例）
+
+```rust
+// 优先级决策：ReactiveFallback 每 tick 重新求值
+let root = reactive_fallback()
+    .named("commander")
+    .child(seq().named("emergency").child(node(LowHealth)).child(node(DrinkPotion)))
+    .child(seq().named("attack").child(node(EnemyAlive)).child(node(BasicAttack)))
+    .child(node(Defend));
+
+// 装饰节点：Repeat / Retry / Timeout（注入时钟）/ Finally / RunOnce
+let tree = repeat(3).child(node(Work));
+let tree = retry_until_successful(5).child(node(AccessNetwork));
+let tree = timeout(500).child(node(LongTask));
+let tree = finally().child(node(DoWork)).child(node(ReleaseResource));
+let tree = run_once(true).child(node(Initialize));
+```
+
+更多组合/装饰/子树/游戏战斗案例见[使用指南](docs/usage.md)与[示例清单](#使用文档与示例)。
 
 ### XML 加载 / 写出
 
@@ -150,23 +174,36 @@ tree.tick_once()?;
 
 ## 使用文档与示例
 
-- [使用指南](docs/usage.md)：安装与 crate 选择、自定义节点、运行时能力、内置节点、XML/配置/子树、脚本、监控、日志与常见问题
+- 📖 [使用指南](docs/usage.md)：安装与 crate 选择、自定义节点、运行时与审计、**组合节点**、
+  **装饰节点与 Loop**、**子树**、XML/配置、脚本、监控、日志、游戏战斗案例与常见问题（含丰富代码片段）。
+- 🔍 [与上游 v4.11.2 官方示例交叉验证](docs/design/upstream-examples-cross-validation.md)：10 个上游示例的
+  行为对照、opt-in XML 选项与差异说明。
 - 可运行示例（全部通过 `cargo check --workspace --examples` 编译检查）：
 
 | 示例 | 运行命令 | 内容 |
 |---|---|---|
 | `playact2::quick_start` | `cargo run -p playact2 --example quick_start` | 派生自定义节点、黑板输入输出、`seq()` |
+| `playact2::battle_commander` | `cargo run -p playact2 --example battle_commander` | **游戏战斗指挥案例**：`ReactiveFallback` 优先级 AI、强类型端口节点、回合制战斗模拟与日志 |
+| `playact2::composite_nodes` | `cargo run -p playact2 --example composite_nodes` | **组合节点示例**：Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
+| `playact2::decorator_nodes` | `cargo run -p playact2 --example decorator_nodes` | **装饰节点示例**：Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | `playact2::simple_nodes` | `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针 |
 | `playact2::runtime_features` | `cargo run -p playact2 --example runtime_features` | 注入时钟、观察者、运行期 Guard/Hook、快照/备份恢复、可中断 sleep |
-| `playact2_xml::load_tree` | `cargo run -p playact2-xml --example load_tree` | XML 多树文档、`<SubTree>`、默认命名空间写出 |
-| `playact2_config::load_config` | `cargo run -p playact2-config --example load_config` | JSON 多树文档、Factory 实例化、YAML 写出 |
-| `playact2_script::script_nodes` | `cargo run -p playact2-script --example script_nodes` | `Script`/`ScriptCondition`、枚举表 |
-| `playact2_monitor::monitor_server` | `cargo run -p playact2-monitor --example monitor_server` | 监控观察者、录制、WebSocket 服务与优雅关闭 |
-| `playact2_logger::jsonl_and_stats` | `cargo run -p playact2-logger --example jsonl_and_stats` | JSON Lines 日志、统计观察者、`LogReplay` |
+| `playact2-xml::load_tree` | `cargo run -p playact2-xml --example load_tree` | XML 多树文档、`<SubTree>`、默认命名空间写出 |
+| `playact2-xml::subtree_usage` | `cargo run -p playact2-xml --example subtree_usage` | **子树使用示例**：子树定义、端口重映射、子树边界与报告输出 |
+| `playact2-config::load_config` | `cargo run -p playact2-config --example load_config` | JSON 多树文档、Factory 实例化、YAML 写出 |
+| `playact2-script::script_nodes` | `cargo run -p playact2-script --example script_nodes` | `Script`/`ScriptCondition`、枚举表 |
+| `playact2-monitor::monitor_server` | `cargo run -p playact2-monitor --example monitor_server` | 监控观察者、录制、WebSocket 服务与优雅关闭 |
+| `playact2-logger::jsonl_and_stats` | `cargo run -p playact2-logger --example jsonl_and_stats` | JSON Lines 日志、统计观察者、`LogReplay` |
+
+```bash
+cargo check --workspace --examples
+cargo test -p playact2-xml --test upstream_examples
+```
 
 ## 设计文档
 
 - [核心抽象层契约](docs/design/milestone-1-abstractions.md)
+- [与上游 v4.11.2 官方示例交叉验证](docs/design/upstream-examples-cross-validation.md)
 - [自有监控协议（观测 + 交互控制）](docs/design/monitoring-protocol.md)
 - [BT.CPP v4 兼容 XML 加载器与写出器](docs/design/xml-loader.md)
 - [可选日志器与统计观察者](docs/design/logger.md)
@@ -188,7 +225,8 @@ tree.tick_once()?;
 
 - `Status { Success, Failure, Running, Skipped }` 与引擎态 `NodeState { Idle, Running, Success, Failure, Skipped }` 分离（节点不能返回 `Idle`；控制节点可传播 `Skipped` 并记录为状态，观察者可见）。
 - 前置/后置条件既可使用 Rust 原生 `Guard`/`Hook`，也可通过 `playact2-script::ScriptConditionCompiler` 编译 XML 脚本属性；`XmlLoader` 默认保持拒绝（向后兼容），需调用 `with_script_conditions()` 显式启用。
-- 子树在共享黑板模型下于加载期展开重映射；`_autoremap` 视为恒等。
+- 子树在共享黑板模型下于加载期展开重映射；`_autoremap` 视为恒等。与上游每子树独立黑板的差异见交叉验证报告。
+- 脚本要求新变量使用 `:=` 创建，`=` 仅更新已有条目。
 - 错误统一为 `Error` / `NodeError`（`Result`，不 panic）；核心零第三方依赖。
 
 ## 测试
@@ -198,7 +236,7 @@ cargo test --workspace
 cargo test -p playact2-logger --features sqlite
 ```
 
-当前共 **604 个集成测试 + 3 个 `compile_fail` doc-test**（默认特性；`--features sqlite` 额外运行 3 个 `SqliteLogger` 测试，共 610 个），覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、闭包简易节点注册、黑板操作/事件/条目与类型化订阅/`keys()` 及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含命名空间、`TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射、自定义 `IncludeResolver`、可插拔 `XmlValidator` 与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返、可插拔 `ConfigValidator`）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、`Factory` 节点/子树注销与重新注册、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、`Tree::halt_node` 子节点中止、`Tree::add_observer`/`remove_observer` 运行期观察者管理与 `tick_seq` 访问、监控协议（单一协议：观测 + 交互控制）与回放重建/JSON 持久化（含节点 tick 前/后断点暂停、黑板 key 变更断点、断点暂停期间在线黑板编辑/删除/清空并通知其他树观察者、自定义类型 `MonitorValueCodec` 编解码与在线编辑、在线 `halt` 整树/节点中止、服务器 `run_with_shutdown` 优雅关闭）、日志读取回放与统计（含自定义类型 `LogValueCodec` 编码）、脚本表达式引擎（含字符串转义、注释与复合赋值 `%=`/`&=`/`|=`/`^=`、内置函数、枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试；**审计扩展**覆盖核心事件元数据（`EventMeta` 时间戳/tick 耗时，`Tree::last_tick_duration`）、逐节点状态订阅（`subscribe_status_change` / RAII `StatusSubscription`）、tick monitor 回调与 `Hook::after_tick_override`/`after_tick_with_duration`、`JsonlLogger` 审计控制项/`AuditLogLine`/相对与绝对时间、`StatisticsObserver` 的 `last_timestamp`/路径与 UID 查询/`reset_statistics`、`StdCoutLogger`、`MinitraceLogger`、`FileLogger2` 与 `.btlog` 往返解析、`SqliteLogger`（feature `sqlite`）、监控 `AuditRecording`/`AuditReplay`/控制命令审计/时间戳事件流/心跳/握手超时，以及 `AuditReplay` 初始树/黑板还原与 JSON 持久化。
+当前共 **614 个集成测试 + 3 个 `compile_fail` doc-test**（默认特性，共 617 个；`--features sqlite` 额外运行 3 个 `SqliteLogger` 测试，共 620 个），覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、闭包简易节点注册、黑板操作/事件/条目与类型化订阅/`keys()` 及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含命名空间、`TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射、自定义 `IncludeResolver`、可插拔 `XmlValidator` 与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返、可插拔 `ConfigValidator`）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、`Factory` 节点/子树注销与重新注册、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、`Tree::halt_node` 子节点中止、`Tree::add_observer`/`remove_observer` 运行期观察者管理与 `tick_seq` 访问、监控协议（单一协议：观测 + 交互控制）与回放重建/JSON 持久化（含节点 tick 前/后断点暂停、黑板 key 变更断点、断点暂停期间在线黑板编辑/删除/清空并通知其他树观察者、自定义类型 `MonitorValueCodec` 编解码与在线编辑、在线 `halt` 整树/节点中止、服务器 `run_with_shutdown` 优雅关闭）、日志读取回放与统计（含自定义类型 `LogValueCodec` 编码）、脚本表达式引擎（含字符串转义、注释与复合赋值 `%=`/`&=`/`|=`/`^=`、内置函数、枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试；**审计扩展**覆盖核心事件元数据（`EventMeta` 时间戳/tick 耗时，`Tree::last_tick_duration`）、逐节点状态订阅、tick monitor 回调与 `Hook::after_tick_override`/`after_tick_with_duration`、`JsonlLogger` 审计控制项/`AuditLogLine`/相对与绝对时间、`StatisticsObserver` 的 `last_timestamp`/路径与 UID 查询/`reset_statistics`、`StdCoutLogger`、`MinitraceLogger`、`FileLogger2` 与 `.btlog` 往返解析、`SqliteLogger`（feature `sqlite`）、监控 `AuditRecording`/`AuditReplay`/控制命令审计/时间戳事件流/心跳/握手超时，以及 **10 个上游 v4.11.2 官方示例的交叉验证**。
 
 ## 许可与归属
 

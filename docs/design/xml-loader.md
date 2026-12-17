@@ -79,6 +79,11 @@ impl IncludeResolver for MyResolver {
   - 模型默认端口重映射：展开非 `_autoremap` 的 `<SubTree>` 时，模型端口中未显式重映射且有 `default` 的端口按默认值参与重映射；显式属性优先；`default=""` 视为已声明默认值（替换为空字符串）；`inout_port` 同输入端处理；默认值中的 `{name}` 会与上层重映射复合；
   - `_autoremap="true"`（或非 `false`/`0`）保持恒等映射并跳过模型默认端口；`_autoremap="false"`/`0` 照常应用默认值；
   - 默认加载（宽松）不检查无 `default` 端口是否重映射，未重映射的 `{port}` 保持原样；调用 `XmlLoader::with_strict_subtree_ports()` 后，非 `_autoremap` 子树中缺少 `default` 且未显式重映射的模型端口（input/output/inout）报错（错误信息包含子树 ID 与端口名）；`default=""` 与 `_autoremap="true"` 不报错。
+- 与上游官方示例交叉验证相关的 opt-in 选项（默认保持严格报错行为）：
+  - `XmlLoader::with_anonymous_trees()`：`<BehaviorTree>` 省略 `ID` 时自动命名 `BehaviorTree_0`、`BehaviorTree_1`…；
+  - `XmlLoader::with_main_tree(id)`：XML 未设置 `main_tree_to_execute` 时指定默认主树；
+  - `XmlLoader::with_runtime_subtrees()`：当前文档未定义的 `<SubTree>` 保留为 `NodeDefKind::SubTreeRef`，由 `Factory::register_tree_definition` 在实例化期解析。
+  详见 [upstream-examples-cross-validation.md](upstream-examples-cross-validation.md)。
 - `<include path="..."/>`：
   - 默认解析相对**包含它的文件所在目录**；
   - 用规范化路径去重，支持循环/自包含与重复 include（静默跳过已访问文件）；

@@ -93,6 +93,9 @@ pub struct XmlLoader {
     base_dir: Option<PathBuf>,
     script_conditions: bool,
     strict_subtree_ports: bool,
+    allow_anonymous_trees: bool,
+    runtime_subtrees: bool,
+    default_main_tree: Option<String>,
     include_resolver: Option<Arc<dyn IncludeResolver>>,
     validator: Option<Arc<dyn XmlValidator>>,
 }
@@ -103,6 +106,9 @@ impl fmt::Debug for XmlLoader {
             .field("base_dir", &self.base_dir)
             .field("script_conditions", &self.script_conditions)
             .field("strict_subtree_ports", &self.strict_subtree_ports)
+            .field("allow_anonymous_trees", &self.allow_anonymous_trees)
+            .field("runtime_subtrees", &self.runtime_subtrees)
+            .field("default_main_tree", &self.default_main_tree)
             .field("include_resolver", &self.include_resolver.is_some())
             .field("validator", &self.validator.is_some())
             .finish()
@@ -158,10 +164,26 @@ impl XmlLoader {
         self
     }
 
-    /// 从文件加载；`<include>` 相对各自所在文件目录解析。
-    pub fn load_file(&self, path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
-        let (canonical, text) = read_source_file(path.as_ref())?;
-        let base_dir = canonical.parent().map(Path::to_path_buf);
+    /// 允许 `<BehaviorTree>` 省略 `ID`：按上游规则自动生成 `BehaviorTree_0`、`BehaviorTree_1`…。
+    pub fn with_anonymous_trees(mut self) -> Self {
+        self.allow_anonymous_trees = true;
+        self
+    }
+
+    /// 保留未定义的 `<SubTree>` 为 `NodeDefKind::SubTreeRef`，供 `Factory::register_tree_definition`
+    /// 在实例化期解析（对应上游分文件注册多棵树的用法）。
+    pub fn with_runtime_subtrees(mut self) -> Self {
+        self.runtime_subtrees = true;
+        self
+    }
+
+    /// 当 XML 未指定 `main_tree_to_execute` 时使用的默认主树 ID。
+    pub fn with_main_tree(mut self, id: impl Into<String>) -> Self {
+        self.default_main_tree = Some(id.into());
+        self
+    }
+
+    fn context(&self, base_dir: Option<PathBuf>) -> ParseContext {
         let mut ctx = ParseContext::new(
             base_dir,
             self.script_conditions,
@@ -169,21 +191,31 @@ impl XmlLoader {
             self.include_resolver.clone(),
             self.validator.clone(),
         );
+        ctx.allow_anonymous_trees = self.allow_anonymous_trees;
+        ctx.runtime_subtrees = self.runtime_subtrees;
+        ctx
+    }
+
+    fn choose_main(&self, main: Option<String>) -> Option<String> {
+        main.or_else(|| self.default_main_tree.clone())
+    }
+
+    /// 从文件加载；`<include>` 相对各自所在文件目录解析。
+    pub fn load_file(&self, path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
+        let (canonical, text) = read_source_file(path.as_ref())?;
+        let base_dir = canonical.parent().map(Path::to_path_buf);
+        let mut ctx = self.context(base_dir);
         ctx.visited.insert(canonical.to_string_lossy().into_owned());
         let main = ctx.parse_document(&text, true)?;
+        let main = self.choose_main(main);
         ctx.finish(main)
     }
 
     /// 从文本加载多树文档：主树 + 文档中其余 `<BehaviorTree>` 定义（子树均已展开）。
     pub fn load_document(&self, xml: &str) -> Result<TreeDocument, LoaderError> {
-        let mut ctx = ParseContext::new(
-            self.base_dir.clone(),
-            self.script_conditions,
-            self.strict_subtree_ports,
-            self.include_resolver.clone(),
-            self.validator.clone(),
-        );
+        let mut ctx = self.context(self.base_dir.clone());
         let main = ctx.parse_document(xml, true)?;
+        let main = self.choose_main(main);
         ctx.finish_document(main)
     }
 
@@ -191,40 +223,24 @@ impl XmlLoader {
     pub fn load_document_file(&self, path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
         let (canonical, text) = read_source_file(path.as_ref())?;
         let base_dir = canonical.parent().map(Path::to_path_buf);
-        let mut ctx = ParseContext::new(
-            base_dir,
-            self.script_conditions,
-            self.strict_subtree_ports,
-            self.include_resolver.clone(),
-            self.validator.clone(),
-        );
+        let mut ctx = self.context(base_dir);
         ctx.visited.insert(canonical.to_string_lossy().into_owned());
         let main = ctx.parse_document(&text, true)?;
+        let main = self.choose_main(main);
         ctx.finish_document(main)
     }
 
     fn load_text(&self, xml: &str) -> Result<TreeDefinition, LoaderError> {
         let base_dir = self.base_dir.clone();
-        let mut ctx = ParseContext::new(
-            base_dir,
-            self.script_conditions,
-            self.strict_subtree_ports,
-            self.include_resolver.clone(),
-            self.validator.clone(),
-        );
+        let mut ctx = self.context(base_dir);
         let main = ctx.parse_document(xml, true)?;
+        let main = self.choose_main(main);
         ctx.finish(main)
     }
 
     /// 仅提取文档（或仅模型文档）中的所有 `TreeNodesModel` 模型，不要求定义行为树。
     pub fn load_models(&self, xml: &str) -> Result<Vec<NodeModel>, LoaderError> {
-        let mut ctx = ParseContext::new(
-            self.base_dir.clone(),
-            self.script_conditions,
-            self.strict_subtree_ports,
-            self.include_resolver.clone(),
-            self.validator.clone(),
-        );
+        let mut ctx = self.context(self.base_dir.clone());
         ctx.parse_document(xml, true)?;
         Ok(ctx.models)
     }
@@ -233,13 +249,7 @@ impl XmlLoader {
     pub fn load_models_file(&self, path: impl AsRef<Path>) -> Result<Vec<NodeModel>, LoaderError> {
         let (canonical, text) = read_source_file(path.as_ref())?;
         let base_dir = canonical.parent().map(Path::to_path_buf);
-        let mut ctx = ParseContext::new(
-            base_dir,
-            self.script_conditions,
-            self.strict_subtree_ports,
-            self.include_resolver.clone(),
-            self.validator.clone(),
-        );
+        let mut ctx = self.context(base_dir);
         ctx.visited.insert(canonical.to_string_lossy().into_owned());
         ctx.parse_document(&text, true)?;
         Ok(ctx.models)
@@ -272,6 +282,9 @@ struct ParseContext {
     base_dir: Option<PathBuf>,
     script_conditions: bool,
     strict_subtree_ports: bool,
+    allow_anonymous_trees: bool,
+    runtime_subtrees: bool,
+    anonymous_counter: usize,
     include_resolver: Option<Arc<dyn IncludeResolver>>,
     validator: Option<Arc<dyn XmlValidator>>,
 }
@@ -292,6 +305,9 @@ impl ParseContext {
             base_dir,
             script_conditions,
             strict_subtree_ports,
+            allow_anonymous_trees: false,
+            runtime_subtrees: false,
+            anonymous_counter: 0,
             include_resolver,
             validator,
         }
@@ -518,10 +534,19 @@ impl ParseContext {
         &mut self,
         element: &roxmltree::Node<'_, '_>,
     ) -> Result<(), LoaderError> {
-        let id = element
-            .attribute("ID")
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| LoaderError::new("<BehaviorTree> requires a non-empty ID attribute"))?;
+        let id = match element.attribute("ID").filter(|id| !id.is_empty()) {
+            Some(id) => id.to_string(),
+            None if self.allow_anonymous_trees => {
+                let id = format!("BehaviorTree_{}", self.anonymous_counter);
+                self.anonymous_counter += 1;
+                id
+            }
+            None => {
+                return Err(LoaderError::new(
+                    "<BehaviorTree> requires a non-empty ID attribute",
+                ));
+            }
+        };
         let mut children = element.children().filter(|node| node.is_element());
         let Some(root_element) = children.next() else {
             return Err(LoaderError::new(format!(
@@ -534,12 +559,12 @@ impl ParseContext {
             )));
         }
         let root_node = parse_node(&root_element, self.script_conditions)?;
-        if self.trees.contains_key(id) {
+        if self.trees.contains_key(&id) {
             return Err(LoaderError::new(format!(
                 "duplicate BehaviorTree ID '{id}'"
             )));
         }
-        self.trees.insert(id.to_string(), root_node);
+        self.trees.insert(id, root_node);
         Ok(())
     }
 
@@ -649,6 +674,16 @@ impl ParseContext {
                     )));
                 }
                 let Some(tree_root) = self.trees.get(tree_id) else {
+                    if self.runtime_subtrees {
+                        return Ok(NodeDef {
+                            kind: NodeDefKind::SubTreeRef {
+                                tree_id: tree_id.clone(),
+                            },
+                            instance_name: node.instance_name.clone(),
+                            ports,
+                            children: Vec::new(),
+                        });
+                    }
                     return Err(LoaderError::new(format!("unknown subtree '{tree_id}'")));
                 };
                 let autoremap = ports
