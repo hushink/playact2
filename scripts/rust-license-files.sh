@@ -526,7 +526,7 @@ for i in "${!member_dirs[@]}"; do
   fi
 
   if ! "$JQ_BIN" -r --arg project "${PROJECT_NAME:-$name}" \
-    -f "$STAGE_ROOT/notice.jq" "$json_out" >"$generated_notice"; then
+    -f "$STAGE_ROOT/notice.jq" "$json_out" | tr -d '\r' >"$generated_notice"; then
     printf '  NOTICE           renderer failed after cargo-about output\n'
     failures=$((failures + 1))
     continue
