@@ -63,6 +63,12 @@ pub enum ClientMessageV2 {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value_type: Option<String>,
     },
+    /// 在线删除黑板条目（在宿主 tick 边界或节点 hook 暂停等待时应用）。
+    UnsetBlackboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        key: String,
+    },
     StartRecording,
     StopRecording,
     GetRecording,

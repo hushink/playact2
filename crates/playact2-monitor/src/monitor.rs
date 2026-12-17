@@ -42,12 +42,21 @@ struct BlackboardEditCommand {
     value_type: Option<String>,
 }
 
+#[derive(Debug)]
+enum PendingBlackboardCommand {
+    Set(BlackboardEditCommand),
+    Unset {
+        request_id: Option<String>,
+        key: String,
+    },
+}
+
 #[derive(Default)]
 struct ControlState {
     paused: bool,
     pending_steps: u32,
     breakpoints: Vec<BreakpointInfo>,
-    pending_commands: VecDeque<BlackboardEditCommand>,
+    pending_commands: VecDeque<PendingBlackboardCommand>,
     shutdown: bool,
 }
 
@@ -326,12 +335,28 @@ impl Monitor {
     ) {
         {
             let mut control = self.inner.control.lock().unwrap();
-            control.pending_commands.push_back(BlackboardEditCommand {
-                request_id,
-                key: key.into(),
-                value,
-                value_type,
-            });
+            control
+                .pending_commands
+                .push_back(PendingBlackboardCommand::Set(BlackboardEditCommand {
+                    request_id,
+                    key: key.into(),
+                    value,
+                    value_type,
+                }));
+        }
+        self.inner.condvar.notify_all();
+    }
+
+    /// 排队一次在线黑板删除（由宿主下一次 `before_tick`/`apply_pending_commands` 或节点 hook 等待循环应用）。
+    pub fn queue_blackboard_unset(&self, request_id: Option<String>, key: impl Into<String>) {
+        {
+            let mut control = self.inner.control.lock().unwrap();
+            control
+                .pending_commands
+                .push_back(PendingBlackboardCommand::Unset {
+                    request_id,
+                    key: key.into(),
+                });
         }
         self.inner.condvar.notify_all();
     }
@@ -383,20 +408,22 @@ impl Monitor {
 
     /// 应用队列中的在线黑板编辑；每条编辑的结果通过控制面通知广播。
     pub fn apply_pending_commands(&self, tree: &mut Tree) {
-        let commands: Vec<BlackboardEditCommand> = {
+        let commands: Vec<PendingBlackboardCommand> = {
             let mut control = self.inner.control.lock().unwrap();
             control.pending_commands.drain(..).collect()
         };
         for command in commands {
-            match apply_edit(tree.blackboard_mut(), &command) {
+            let (request_id, key, result) =
+                execute_pending_command(tree.blackboard_mut(), &command);
+            match result {
                 Ok(event) => {
                     self.inner.handle_event(event);
                     let _ = self
                         .inner
                         .control_events
                         .send(ControlNotification::CommandResult(CommandResultInfo {
-                            request_id: command.request_id,
-                            key: command.key,
+                            request_id,
+                            key,
                             ok: true,
                             error: None,
                         }));
@@ -406,8 +433,8 @@ impl Monitor {
                         .inner
                         .control_events
                         .send(ControlNotification::CommandResult(CommandResultInfo {
-                            request_id: command.request_id,
-                            key: command.key,
+                            request_id,
+                            key,
                             ok: false,
                             error: Some(message),
                         }));
@@ -554,14 +581,19 @@ impl Hook for NodePauseHook {
 }
 
 impl MonitorInner {
-    fn apply_command_in_context(&self, ctx: &mut dyn NodeContext, command: BlackboardEditCommand) {
-        match apply_edit(ctx.blackboard_mut(), &command) {
+    fn apply_command_in_context(
+        &self,
+        ctx: &mut dyn NodeContext,
+        command: PendingBlackboardCommand,
+    ) {
+        let (request_id, key, result) = execute_pending_command(ctx.blackboard_mut(), &command);
+        match result {
             Ok(event) => {
                 ctx.notify(event);
                 let _ = self.control_events.send(ControlNotification::CommandResult(
                     CommandResultInfo {
-                        request_id: command.request_id,
-                        key: command.key,
+                        request_id,
+                        key,
                         ok: true,
                         error: None,
                     },
@@ -570,8 +602,8 @@ impl MonitorInner {
             Err(message) => {
                 let _ = self.control_events.send(ControlNotification::CommandResult(
                     CommandResultInfo {
-                        request_id: command.request_id,
-                        key: command.key,
+                        request_id,
+                        key,
                         ok: false,
                         error: Some(message),
                     },
@@ -632,6 +664,34 @@ impl Observer for MonitorObserver {
 // ---------------------------------------------------------------------------
 // 在线黑板编辑：类型推断/指定 + JSON 反序列化
 // ---------------------------------------------------------------------------
+
+fn execute_pending_command(
+    blackboard: &mut Blackboard,
+    command: &PendingBlackboardCommand,
+) -> (Option<String>, String, Result<ObserverEvent, String>) {
+    match command {
+        PendingBlackboardCommand::Set(command) => (
+            command.request_id.clone(),
+            command.key.clone(),
+            apply_edit(blackboard, command),
+        ),
+        PendingBlackboardCommand::Unset { request_id, key } => (
+            request_id.clone(),
+            key.clone(),
+            apply_unset(blackboard, key),
+        ),
+    }
+}
+
+fn apply_unset(blackboard: &mut Blackboard, key: &str) -> Result<ObserverEvent, String> {
+    if blackboard.unset(key) {
+        Ok(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
+            key,
+        )))
+    } else {
+        Err(format!("blackboard key '{key}' does not exist"))
+    }
+}
 
 fn apply_edit(
     blackboard: &mut Blackboard,

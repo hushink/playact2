@@ -571,6 +571,10 @@ async fn handle_client_message_v2(
             monitor.queue_blackboard_edit(request_id, key, value, value_type);
             Ok(())
         }
+        ClientMessageV2::UnsetBlackboard { request_id, key } => {
+            monitor.queue_blackboard_unset(request_id, key);
+            Ok(())
+        }
         ClientMessageV2::StartRecording => {
             monitor.start_recording();
             Ok(())

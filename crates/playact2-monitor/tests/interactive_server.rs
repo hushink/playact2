@@ -752,6 +752,76 @@ async fn v2_node_after_tick_breakpoint_pauses_and_steps() {
 }
 
 #[tokio::test]
+async fn v2_unset_blackboard_command() {
+    let monitor = Monitor::new();
+    let mut tree = TreeBuilder::new()
+        .with_observer(Box::new(monitor.observer()))
+        .build(always_success())
+        .unwrap();
+    tree.blackboard_mut()
+        .set(&Key::<u32>::new("temp"), 9)
+        .unwrap();
+    monitor.set_tree_snapshot(tree.tree_snapshot());
+    monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
+    let server = TestServer::start(monitor.clone(), None).await;
+
+    let mut ws = connect(server.addr).await;
+    send_v2(&mut ws, ClientMessageV2::Hello { token: None }).await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::Welcome { .. })
+    })
+    .await;
+    wait_v2(&mut ws, |message| {
+        matches!(message, ServerMessageV2::ControlState { .. })
+    })
+    .await;
+
+    send_v2(
+        &mut ws,
+        ClientMessageV2::UnsetBlackboard {
+            request_id: Some("r1".into()),
+            key: "temp".into(),
+        },
+    )
+    .await;
+    // Command is applied on the host thread (here the test thread).
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while tree.blackboard().contains("temp") {
+        assert!(
+            Instant::now() < deadline,
+            "unset command was not queued/applied"
+        );
+        monitor.apply_pending_commands(&mut tree);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let result = wait_v2(&mut ws, |message| {
+        matches!(
+            message,
+            ServerMessageV2::CommandResult {
+                request_id: Some(id),
+                ..
+            } if id == "r1"
+        )
+    })
+    .await;
+    match result {
+        ServerMessageV2::CommandResult { key, ok, error, .. } => {
+            assert_eq!(key, "temp");
+            assert!(ok, "unset failed: {error:?}");
+        }
+        _ => unreachable!(),
+    }
+    let blackboard = get_blackboard(&mut ws).await;
+    assert!(
+        blackboard.entries.iter().all(|entry| entry.key != "temp"),
+        "{blackboard:?}"
+    );
+
+    server.handle.abort();
+}
+
+#[tokio::test]
 async fn v2_auth_and_error_handling() {
     let monitor = Monitor::new();
     let server = TestServer::start(monitor, Some("secret".into())).await;
