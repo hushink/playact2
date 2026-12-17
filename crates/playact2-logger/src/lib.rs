@@ -183,6 +183,21 @@ fn backup_path(path: &Path, index: usize) -> PathBuf {
     PathBuf::from(name)
 }
 
+fn lock_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+fn open_lock_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_path(path))
+}
+
 /// JSON Lines 日志观察者。
 pub struct JsonlLogger {
     writer: Box<dyn Write + Send>,
@@ -190,6 +205,7 @@ pub struct JsonlLogger {
     last_error: Option<String>,
     codecs: Vec<Box<dyn LogValueCodec>>,
     rotation: Option<RotationState>,
+    lock_file: Option<File>,
 }
 
 impl JsonlLogger {
@@ -201,6 +217,7 @@ impl JsonlLogger {
             last_error: None,
             codecs: Vec::new(),
             rotation: None,
+            lock_file: None,
         }
     }
 
@@ -221,15 +238,32 @@ impl JsonlLogger {
         self.with_value_codec(JsonLogValueCodec::<T>::new())
     }
 
-    /// 写入文件（不存在则创建/覆盖）。
+    /// 写入文件（不存在则创建/覆盖）；通过 `<path>.lock` 文件做跨进程互斥。
     pub fn to_file(path: impl AsRef<Path>) -> io::Result<Self> {
-        Ok(Self::new(File::create(path)?))
+        let path = path.as_ref();
+        let lock_file = open_lock_file(path)?;
+        lock_file.lock()?;
+        let opened = File::create(path);
+        let unlocked = lock_file.unlock();
+        let file = opened?;
+        unlocked?;
+        let mut logger = Self::new(file);
+        logger.lock_file = Some(lock_file);
+        Ok(logger)
     }
 
-    /// 追加写入文件（不存在则创建），保留已有日志行。
+    /// 追加写入文件（不存在则创建），保留已有日志行；通过 `<path>.lock` 文件做跨进程互斥。
     pub fn append_file(path: impl AsRef<Path>) -> io::Result<Self> {
-        let file = OpenOptions::new().create(true).append(true).open(path)?;
-        Ok(Self::new(file))
+        let path = path.as_ref();
+        let lock_file = open_lock_file(path)?;
+        lock_file.lock()?;
+        let opened = OpenOptions::new().create(true).append(true).open(path);
+        let unlocked = lock_file.unlock();
+        let file = opened?;
+        unlocked?;
+        let mut logger = Self::new(file);
+        logger.lock_file = Some(lock_file);
+        Ok(logger)
     }
 
     /// 写入按大小单备份轮转的文件（`max_bytes` 必须大于 0；等价于 `to_rotating_file_with_backups(..., 1)`）。
@@ -260,7 +294,12 @@ impl JsonlLogger {
             ));
         }
         let path = path.as_ref().to_path_buf();
-        let file = File::create(&path)?;
+        let lock_file = open_lock_file(&path)?;
+        lock_file.lock()?;
+        let opened = File::create(&path);
+        let unlocked = lock_file.unlock();
+        let file = opened?;
+        unlocked?;
         let mut logger = Self::new(file);
         logger.rotation = Some(RotationState {
             path,
@@ -268,6 +307,7 @@ impl JsonlLogger {
             written: 0,
             max_backups,
         });
+        logger.lock_file = Some(lock_file);
         Ok(logger)
     }
 
@@ -303,7 +343,32 @@ impl JsonlLogger {
 
     /// 手动 flush 底层 writer。
     pub fn flush(&mut self) -> io::Result<()> {
-        self.writer.flush()
+        let lock_result = match &self.lock_file {
+            Some(file) => file.lock(),
+            None => Ok(()),
+        };
+        lock_result?;
+        let result = self.writer.flush();
+        if let Some(file) = &self.lock_file {
+            let _ = file.unlock();
+        }
+        result
+    }
+
+    fn write_line_locked(&mut self, text: &str, line_len: u64) -> io::Result<()> {
+        if let Some(rotation) = self.rotation.clone()
+            && rotation.written > 0
+            && rotation.written + line_len > rotation.max_bytes
+        {
+            self.rotate(&rotation)?;
+        }
+        self.writer.write_all(text.as_bytes())?;
+        self.writer.write_all(b"\n")?;
+        self.writer.flush()?;
+        if let Some(rotation) = &mut self.rotation {
+            rotation.written += line_len;
+        }
+        Ok(())
     }
 }
 
@@ -322,26 +387,20 @@ impl Observer for JsonlLogger {
             }
         };
         let line_len = text.len() as u64 + 1;
-        if let Some(rotation) = self.rotation.clone()
-            && rotation.written > 0
-            && rotation.written + line_len > rotation.max_bytes
-            && let Err(err) = self.rotate(&rotation)
-        {
+        let lock_result = match &self.lock_file {
+            Some(file) => file.lock(),
+            None => Ok(()),
+        };
+        if let Err(err) = lock_result {
             self.last_error = Some(err.to_string());
             return;
         }
-        let result = self
-            .writer
-            .write_all(text.as_bytes())
-            .and_then(|_| self.writer.write_all(b"\n"))
-            .and_then(|_| self.writer.flush());
-        match result {
-            Ok(()) => {
-                if let Some(rotation) = &mut self.rotation {
-                    rotation.written += line_len;
-                }
-            }
-            Err(err) => self.last_error = Some(err.to_string()),
+        let result = self.write_line_locked(&text, line_len);
+        if let Some(file) = &self.lock_file {
+            let _ = file.unlock();
+        }
+        if let Err(err) = result {
+            self.last_error = Some(err.to_string());
         }
     }
 }

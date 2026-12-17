@@ -34,6 +34,7 @@ let tree = TreeBuilder::new().with_observer(Box::new(logger)).build(root)?;
 - 写错误处理：`Observer::on_event` 无法返回错误，因此 `JsonlLogger` 记录最近一次序列化/写入错误，
   通过 `last_error() -> Option<&str>` 查询（不会 panic）。
 - 其他方法：`JsonlLogger::stdout()`、`flush()`；`JsonlLogger::to_file(path)` 覆盖写入，`JsonlLogger::append_file(path)` 追加写入（不存在则创建），`JsonlLogger::to_rotating_file(path, max_bytes)` 按大小单备份轮转，`JsonlLogger::to_rotating_file_with_backups(path, max_bytes, max_backups)` 保留多代 `.1`..`.N` 备份（`max_bytes`/`max_backups` 必须 > 0；写入下一行将超限且当前文件非空时删除最旧备份、依次上移备份、当前文件改名为 `.1` 后重建 `<path>`，单行超限仍完整写入当前文件）。
+- 文件输出的跨进程互斥：文件模式（`to_file`/`append_file`/`to_rotating_file*`）使用同目录 `<path>.lock` 文件的排他文件锁（`std::fs::File::lock`），打开/截断目标文件及每条事件写入/轮转/flush 期间持锁，避免多进程并发写破坏 JSONL 行。
 
 ## 2. `StatisticsObserver`（运行统计）
 
@@ -109,5 +110,7 @@ replay.finish();
 `crates/playact2-logger/tests/rotation.rs`（2 个测试）：`to_rotating_file` 超限时轮转到 `.1` 并写入新文件、后续行继续累计，以及 `max_bytes == 0` 返回 `InvalidInput`。
 
 `crates/playact2-logger/tests/rotation_backups.rs`（2 个测试）：`to_rotating_file_with_backups` 保留配置数量备份并覆盖最旧备份，以及 `max_backups == 0` 返回 `InvalidInput`。
+
+`crates/playact2-logger/tests/file_lock.rs`（2 个测试）：外部持有 `<path>.lock` 时 `append_file` 与事件写入阻塞，释放后正常完成并写入日志行。
 
 `crates/playact2-logger/tests/statistics_state.rs`（2 个测试）：`current_status`/`last_result`/`transitions_count` 随状态转换更新（Idle 不计转换、last_result 仅终态更新）及序列化字段。
