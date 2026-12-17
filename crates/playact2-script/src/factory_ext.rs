@@ -8,7 +8,7 @@ use playact2::{
 
 use crate::{
     PreconditionNode, ScriptConditionCompiler, ScriptConditionCompilerWithEnums,
-    ScriptConditionNode, ScriptEnums, ScriptNode, TestNode,
+    ScriptConditionNode, ScriptEnums, ScriptFunctions, ScriptNode, TestNode,
 };
 
 /// 便捷的脚本节点/条件编译注册扩展。
@@ -22,8 +22,23 @@ pub trait ScriptFactoryExt {
         enums: Option<Arc<ScriptEnums>>,
     ) -> Result<(), RegistryError>;
 
+    /// 同 [`ScriptFactoryExt::register_script_nodes`]，并可同时绑定共享自定义函数表。
+    fn register_script_nodes_with_functions(
+        &mut self,
+        enums: Option<Arc<ScriptEnums>>,
+        functions: Option<Arc<ScriptFunctions>>,
+    ) -> Result<(), RegistryError>;
+
     /// 设置前后置条件脚本编译器；提供 `enums` 时使用带枚举表的编译器。
     fn set_script_condition_compiler(&mut self, enums: Option<Arc<ScriptEnums>>);
+
+    /// 设置前后置条件脚本编译器，并可同时绑定共享自定义函数表
+    /// （无枚举表但提供函数时使用空枚举表的 `ScriptConditionCompilerWithEnums`）。
+    fn set_script_condition_compiler_with_functions(
+        &mut self,
+        enums: Option<Arc<ScriptEnums>>,
+        functions: Option<Arc<ScriptFunctions>>,
+    );
 
     /// 从 BT.CPP 兼容 JSON（`TestNodeConfigs` + `SubstitutionRules`）加载节点替换规则：
     /// 目标名在 `TestNodeConfigs` 中时替换为对应配置的 `TestNode`，否则替换为已注册节点类型。
@@ -37,22 +52,52 @@ pub trait ScriptFactoryExt {
     ) -> Result<(), LoaderError>;
 }
 
-fn register_with_enums<N, F>(
+trait ScriptNodeOptions: Sized {
+    fn with_script_enums_option(self, enums: Option<Arc<ScriptEnums>>) -> Self;
+    fn with_script_functions_option(self, functions: Option<Arc<ScriptFunctions>>) -> Self;
+}
+
+macro_rules! impl_script_node_options {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl ScriptNodeOptions for $ty {
+                fn with_script_enums_option(self, enums: Option<Arc<ScriptEnums>>) -> Self {
+                    match enums {
+                        Some(enums) => self.with_enums(enums),
+                        None => self,
+                    }
+                }
+
+                fn with_script_functions_option(
+                    self,
+                    functions: Option<Arc<ScriptFunctions>>,
+                ) -> Self {
+                    match functions {
+                        Some(functions) => self.with_functions(functions),
+                        None => self,
+                    }
+                }
+            }
+        )*
+    };
+}
+
+impl_script_node_options!(ScriptNode, ScriptConditionNode, PreconditionNode, TestNode);
+
+fn register_script_node<N>(
     factory: &mut Factory,
     manifest: NodeManifestInfo,
     enums: Option<Arc<ScriptEnums>>,
-    bind: F,
+    functions: Option<Arc<ScriptFunctions>>,
 ) -> Result<(), RegistryError>
 where
-    N: Node + FromPortValues + 'static,
-    F: Fn(N, Arc<ScriptEnums>) -> N + Send + Sync + 'static,
+    N: Node + FromPortValues + ScriptNodeOptions + 'static,
 {
     factory.register_ports_builder(manifest, move |ports| {
         let node = N::from_port_values(ports)?;
-        let node = match &enums {
-            Some(enums) => bind(node, Arc::clone(enums)),
-            None => node,
-        };
+        let node = node
+            .with_script_enums_option(enums.clone())
+            .with_script_functions_option(functions.clone());
         Ok(Box::new(node) as Box<dyn Node>)
     })
 }
@@ -62,36 +107,54 @@ impl ScriptFactoryExt for Factory {
         &mut self,
         enums: Option<Arc<ScriptEnums>>,
     ) -> Result<(), RegistryError> {
-        register_with_enums::<ScriptNode, _>(
+        self.register_script_nodes_with_functions(enums, None)
+    }
+
+    fn register_script_nodes_with_functions(
+        &mut self,
+        enums: Option<Arc<ScriptEnums>>,
+        functions: Option<Arc<ScriptFunctions>>,
+    ) -> Result<(), RegistryError> {
+        register_script_node::<ScriptNode>(
             self,
             ScriptNode::MANIFEST,
             enums.clone(),
-            |node, enums| node.with_enums(enums),
+            functions.clone(),
         )?;
-        register_with_enums::<ScriptConditionNode, _>(
+        register_script_node::<ScriptConditionNode>(
             self,
             ScriptConditionNode::MANIFEST,
             enums.clone(),
-            |node, enums| node.with_enums(enums),
+            functions.clone(),
         )?;
-        register_with_enums::<PreconditionNode, _>(
+        register_script_node::<PreconditionNode>(
             self,
             PreconditionNode::MANIFEST,
             enums.clone(),
-            |node, enums| node.with_enums(enums),
+            functions.clone(),
         )?;
-        register_with_enums::<TestNode, _>(self, TestNode::MANIFEST, enums, |node, enums| {
-            node.with_enums(enums)
-        })
+        register_script_node::<TestNode>(self, TestNode::MANIFEST, enums, functions)
     }
 
     fn set_script_condition_compiler(&mut self, enums: Option<Arc<ScriptEnums>>) {
-        match enums {
-            Some(enums) => {
-                self.set_condition_compiler(Arc::new(ScriptConditionCompilerWithEnums::new(enums)));
-            }
-            None => self.set_condition_compiler(Arc::new(ScriptConditionCompiler)),
+        self.set_script_condition_compiler_with_functions(enums, None);
+    }
+
+    fn set_script_condition_compiler_with_functions(
+        &mut self,
+        enums: Option<Arc<ScriptEnums>>,
+        functions: Option<Arc<ScriptFunctions>>,
+    ) {
+        if enums.is_none() && functions.is_none() {
+            self.set_condition_compiler(Arc::new(ScriptConditionCompiler));
+            return;
         }
+        let enums = enums.unwrap_or_else(|| Arc::new(ScriptEnums::new()));
+        let mut compiler = ScriptConditionCompilerWithEnums::new(enums);
+        if let Some(functions) = functions {
+            compiler = compiler.with_functions(functions);
+        }
+        self.set_condition_compiler(Arc::new(compiler));
     }
 
     fn load_test_node_substitutions(&mut self, json: &str) -> Result<(), LoaderError> {
