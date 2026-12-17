@@ -270,8 +270,8 @@ impl Node for ReactiveFallback {
 
 #[derive(Debug)]
 pub struct Parallel {
-    success_threshold: i32,
-    failure_threshold: i32,
+    pub(crate) success_threshold: Input<i32>,
+    pub(crate) failure_threshold: Input<i32>,
     completed: HashSet<usize>,
     success_count: usize,
     failure_count: usize,
@@ -287,27 +287,19 @@ impl Parallel {
     /// `success_count` 与 `failure_count` 采用上游 Python 风格负索引语义（-1 等价于子节点数）。
     pub fn new(success_count: i32, failure_count: i32) -> Self {
         Self {
-            success_threshold: success_count,
-            failure_threshold: failure_count,
+            success_threshold: Input::new(Key::new("success_count")).with_default(success_count),
+            failure_threshold: Input::new(Key::new("failure_count")).with_default(failure_count),
             completed: HashSet::new(),
             success_count: 0,
             failure_count: 0,
         }
     }
 
-    fn success_threshold(&self, children_count: usize) -> usize {
-        if self.success_threshold < 0 {
-            (children_count as i32 + self.success_threshold + 1).max(0) as usize
+    fn threshold(value: i32, children_count: usize) -> usize {
+        if value < 0 {
+            (children_count as i32 + value + 1).max(0) as usize
         } else {
-            self.success_threshold as usize
-        }
-    }
-
-    fn failure_threshold(&self, children_count: usize) -> usize {
-        if self.failure_threshold < 0 {
-            (children_count as i32 + self.failure_threshold + 1).max(0) as usize
-        } else {
-            self.failure_threshold as usize
+            value as usize
         }
     }
 
@@ -321,8 +313,10 @@ impl Parallel {
 impl Node for Parallel {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let children_count = ctx.child_count();
-        let required_success = self.success_threshold(children_count);
-        let required_failure = self.failure_threshold(children_count);
+        let success_threshold = self.success_threshold.get(ctx)?;
+        let failure_threshold = self.failure_threshold.get(ctx)?;
+        let required_success = Self::threshold(success_threshold, children_count);
+        let required_failure = Self::threshold(failure_threshold, children_count);
         if children_count < required_success {
             return Err(NodeError::new(
                 "Number of children is less than threshold. Can never succeed.",
@@ -352,8 +346,7 @@ impl Node for Parallel {
             }
 
             if self.success_count >= required_success
-                || (self.success_threshold < 0
-                    && self.success_count + skipped_count >= required_success)
+                || (success_threshold < 0 && self.success_count + skipped_count >= required_success)
             {
                 self.clear();
                 reset_children(ctx)?;
@@ -511,18 +504,24 @@ impl Node for WhileDoElse {
 
 /// 前 N-1 个子节点按 Sequence 执行，任一失败时停止并执行最后一个 catch 子节点；
 /// 无论 catch 结果如何，整体返回 Failure。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct TryCatch {
-    catch_on_halt: bool,
+    pub(crate) catch_on_halt: Input<bool>,
     current_child_idx: usize,
     skipped_count: usize,
     in_catch: bool,
 }
 
+impl Default for TryCatch {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
 impl TryCatch {
     pub fn new(catch_on_halt: bool) -> Self {
         Self {
-            catch_on_halt,
+            catch_on_halt: Input::new(Key::new("catch_on_halt")).with_default(catch_on_halt),
             current_child_idx: 0,
             skipped_count: 0,
             in_catch: false,
@@ -586,7 +585,8 @@ impl Node for TryCatch {
 
     fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
         let children_count = ctx.child_count();
-        if self.catch_on_halt && !self.in_catch && children_count >= 2 {
+        let catch_on_halt = self.catch_on_halt.get(ctx)?;
+        if catch_on_halt && !self.in_catch && children_count >= 2 {
             let try_count = children_count - 1;
             for index in 0..try_count {
                 ctx.halt_child(index)?;
@@ -620,7 +620,7 @@ impl Node for TryCatch {
 /// 等待全部子节点完成；失败数达到阈值时返回 `Failure`，否则 `Success`。
 #[derive(Debug)]
 pub struct ParallelAll {
-    max_failures: i32,
+    pub(crate) max_failures: Input<i32>,
     completed: HashSet<usize>,
     failure_count: usize,
 }
@@ -635,17 +635,17 @@ impl ParallelAll {
     /// `max_failures` 采用上游 Python 风格负索引语义（-1 等价于全部子节点都失败）。
     pub fn new(max_failures: i32) -> Self {
         Self {
-            max_failures,
+            max_failures: Input::new(Key::new("max_failures")).with_default(max_failures),
             completed: HashSet::new(),
             failure_count: 0,
         }
     }
 
-    fn failure_threshold(&self, children_count: usize) -> usize {
-        if self.max_failures < 0 {
-            (children_count as i32 + self.max_failures + 1).max(0) as usize
+    fn threshold(value: i32, children_count: usize) -> usize {
+        if value < 0 {
+            (children_count as i32 + value + 1).max(0) as usize
         } else {
-            self.max_failures as usize
+            value as usize
         }
     }
 
@@ -658,7 +658,8 @@ impl ParallelAll {
 impl Node for ParallelAll {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let children_count = ctx.child_count();
-        let threshold = self.failure_threshold(children_count);
+        let max_failures = self.max_failures.get(ctx)?;
+        let threshold = Self::threshold(max_failures, children_count);
         if children_count < threshold {
             return Err(NodeError::new(
                 "Number of children is less than threshold. Can never fail.",

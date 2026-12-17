@@ -253,10 +253,16 @@ fn build_definition_reports_port_errors() {
     );
 
     let err = expect_err(
-        factory.build_definition(&NodeDef::new("Repeat").with_port("num_cycles", "{n}")),
+        factory.build_definition(&NodeDef::new("Repeat").with_port("num_cycles", "abc")),
     );
     assert!(
         matches!(err, Error::Port(PortError::ParseFailed { port, .. }) if port == "num_cycles")
+    );
+
+    assert!(
+        factory
+            .build_definition(&NodeDef::new("Repeat").with_port("num_cycles", "{n}"))
+            .is_ok()
     );
 
     let err =

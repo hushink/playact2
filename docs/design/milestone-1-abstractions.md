@@ -175,7 +175,7 @@
   - `Repeat`：`num_cycles`（Input i32，必填）；`RetryUntilSuccessful`：`num_attempts`（Input i32，必填）。
   - `SubTree`：`ID`（Input String，必填）；`Sleep`：`msec`（Input u64，必填）。
   - `Factory::register_builtins(&mut self)` 注册全部 16 个（重名默认报错）。
-  - 限制：内置节点的参数端口在定义加载时只接受字面量（不能是 `{key}` 指针），因为其参数在构造期解析。
+  - 标量参数端口支持 `{key}` / `=` 黑板指针与字面量（按宏生成代码相同规则，由 `configure_input` 配置 `Input<T>`）：`Parallel`、`ParallelAll`、`Repeat`、`RetryUntilSuccessful`、`Timeout`、`Delay`、`Sleep`、`RunOnce`、`TryCatch` 在 tick 时从黑板读取指针目标（缺省仍可用 manifest 默认值）；`SubTree` 的 `ID` 与 `Finally` 的 `halt_timeout_msec` 仍为静态字面量参数。
 - **端口感知构造**（`api/config.rs`）：
   - trait `FromPortValues: NodeManifest + Sized { fn from_port_values(&[PortValueDef]) -> Result<Self, Error>; }`（`#[derive(BTNode)]` 自动生成；也可手写）。
   - 校验：`validate_ports(manifest, ports)` 拒绝未知端口，并要求必填且无默认值的端口已提供。
@@ -249,5 +249,6 @@
 - `crates/playact2/tests/simple_nodes.rs`（4 个）：闭包注册 Action/Condition/Decorator 的 manifest 类型与执行、装饰器接收子节点状态、子节点数校验与闭包错误传播。
 - `crates/playact2/tests/node_error_conversions.rs`（3 个）：`BlackboardError`/`PortError` 转换为 `NodeError`（含 source 链）及闭包内 `?` 直接传播黑板错误。
 - `crates/playact2/tests/instantiate_tree_with.rs`（2 个）：`Factory::instantiate_tree_with` 注入 `ManualClock`（驱动 `Sleep`）与 `Observer`。
+- `crates/playact2/tests/builtin_port_pointers.rs`（4 个）：`Sleep`/`Delay`/`Timeout`/`Repeat`/`RetryUntilSuccessful`/`Parallel`/`ParallelAll`/`RunOnce` 参数端口通过 `{key}` 黑板指针读取。
 - compile-fail 用例验证第 3 节类型安全不变量。
 - 后续里程碑：过程宏、真实 Tree 运行时（实现本契约）、核心节点集、加载器实现、自有监控协议。

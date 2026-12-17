@@ -1,8 +1,8 @@
 pub use blackboard::{Blackboard, BlackboardSnapshot, BlackboardSubscription};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use config::{
-    FromPortValues, optional_port_value, parse_port_literal, port_value, required_port_value,
-    resolve_port_pointer, validate_ports,
+    FromPortValues, configure_input, optional_port_value, parse_port_literal, port_value,
+    required_port_value, resolve_port_pointer, validate_ports,
 };
 pub use error::{
     BlackboardError, BuildError, Error, LoaderError, NodeError, PortError, RegistryError,

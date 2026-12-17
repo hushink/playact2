@@ -1,8 +1,10 @@
 //! 从格式无关的原始端口值构造节点的能力（供注册表与加载器使用）。
 
 use crate::api::error::{Error, PortError};
+use crate::api::key::Key;
 use crate::api::loader::PortValueDef;
 use crate::api::manifest::{NodeManifest, NodeManifestInfo, PortManifest};
+use crate::api::port::{Input, PortValue};
 
 /// 节点可由「端口名 → 原始字符串值」构造（通常由 `#[derive(BTNode)]` 生成）。
 pub trait FromPortValues: NodeManifest + Sized {
@@ -110,4 +112,31 @@ pub fn optional_port_value<T: Clone + Send + Sync + 'static>(
         Some(raw) => parse_port_literal::<T>(port, raw).map(Some),
         None => Ok(None),
     }
+}
+
+/// 按宏生成代码相同的规则配置输入端口：
+/// `{key}` / `=` 重映射黑板指针（保留已有默认值）；字面量按 manifest 转换器解析并设为默认值。
+pub fn configure_input<T>(
+    input: &mut Input<T>,
+    manifest: NodeManifestInfo,
+    ports: &[PortValueDef],
+    port_name: &str,
+) -> Result<(), Error>
+where
+    T: PortValue + Clone + Send + Sync + 'static,
+{
+    let Some(raw) = port_value(ports, port_name) else {
+        return Ok(());
+    };
+    let port = manifest.port(port_name).ok_or_else(|| {
+        Error::from(PortError::UnknownPort {
+            port: port_name.to_string(),
+        })
+    })?;
+    if let Some(key_name) = resolve_port_pointer(raw, port_name) {
+        input.set_key(Key::new(key_name.to_string()));
+    } else {
+        input.set_default(parse_port_literal::<T>(port, raw)?);
+    }
+    Ok(())
 }

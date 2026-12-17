@@ -57,14 +57,14 @@ impl Node for AlwaysFailure {
 
 #[derive(Debug)]
 pub struct Sleep {
-    msec: u64,
+    pub(crate) msec: Input<u64>,
     started_at: Option<Instant>,
 }
 
 impl Sleep {
     pub fn new(msec: u64) -> Self {
         Self {
-            msec,
+            msec: Input::new(Key::new("msec")).with_default(msec),
             started_at: None,
         }
     }
@@ -72,7 +72,8 @@ impl Sleep {
 
 impl Node for Sleep {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        if self.msec == 0 {
+        let msec = self.msec.get(ctx)?;
+        if msec == 0 {
             return Ok(Status::Success);
         }
         let now = ctx.clock().now();
@@ -82,7 +83,7 @@ impl Node for Sleep {
                 Ok(Status::Running)
             }
             Some(start) => {
-                if now.duration_since(start) >= Duration::from_millis(self.msec) {
+                if now.duration_since(start) >= Duration::from_millis(msec) {
                     self.started_at = None;
                     Ok(Status::Success)
                 } else {

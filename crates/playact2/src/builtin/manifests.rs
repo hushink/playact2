@@ -2,8 +2,8 @@
 
 use crate::api::{
     Error, Factory, FromPortValues, Node, NodeKind, NodeManifest, NodeManifestInfo, PortDirection,
-    PortManifest, PortValueDef, RegistryError, optional_port_value, required_port_value,
-    validate_ports,
+    PortManifest, PortValueDef, RegistryError, configure_input, optional_port_value,
+    required_port_value, validate_ports,
 };
 use crate::builtin::{
     AlwaysFailure, AlwaysSuccess, Delay, Fallback, Finally, ForceFailure, ForceSuccess, IfThenElse,
@@ -123,11 +123,20 @@ impl NodeManifest for Parallel {
 impl FromPortValues for Parallel {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let success =
-            optional_port_value::<i32>(Self::MANIFEST, ports, "success_count")?.unwrap_or(-1);
-        let failure =
-            optional_port_value::<i32>(Self::MANIFEST, ports, "failure_count")?.unwrap_or(1);
-        Ok(Self::new(success, failure))
+        let mut node = Self::new(-1, 1);
+        configure_input(
+            &mut node.success_threshold,
+            Self::MANIFEST,
+            ports,
+            "success_count",
+        )?;
+        configure_input(
+            &mut node.failure_threshold,
+            Self::MANIFEST,
+            ports,
+            "failure_count",
+        )?;
+        Ok(node)
     }
 }
 
@@ -147,8 +156,9 @@ impl NodeManifest for Repeat {
 impl FromPortValues for Repeat {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let num_cycles = required_port_value::<i32>(Self::MANIFEST, ports, "num_cycles")?;
-        Ok(Self::new(num_cycles))
+        let mut node = Self::new(0);
+        configure_input(&mut node.num_cycles, Self::MANIFEST, ports, "num_cycles")?;
+        Ok(node)
     }
 }
 
@@ -168,8 +178,14 @@ impl NodeManifest for RetryUntilSuccessful {
 impl FromPortValues for RetryUntilSuccessful {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let num_attempts = required_port_value::<i32>(Self::MANIFEST, ports, "num_attempts")?;
-        Ok(Self::new(num_attempts))
+        let mut node = Self::new(0);
+        configure_input(
+            &mut node.max_attempts,
+            Self::MANIFEST,
+            ports,
+            "num_attempts",
+        )?;
+        Ok(node)
     }
 }
 
@@ -208,8 +224,9 @@ impl NodeManifest for Sleep {
 impl FromPortValues for Sleep {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let msec = required_port_value::<u64>(Self::MANIFEST, ports, "msec")?;
-        Ok(Self::new(msec))
+        let mut node = Self::new(0);
+        configure_input(&mut node.msec, Self::MANIFEST, ports, "msec")?;
+        Ok(node)
     }
 }
 
@@ -304,9 +321,9 @@ impl NodeManifest for RunOnce {
 impl FromPortValues for RunOnce {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let then_skip =
-            optional_port_value::<bool>(Self::MANIFEST, ports, "then_skip")?.unwrap_or(true);
-        Ok(Self::new(then_skip))
+        let mut node = Self::new(true);
+        configure_input(&mut node.then_skip, Self::MANIFEST, ports, "then_skip")?;
+        Ok(node)
     }
 }
 
@@ -326,8 +343,9 @@ impl NodeManifest for Timeout {
 impl FromPortValues for Timeout {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let msec = required_port_value::<u64>(Self::MANIFEST, ports, "msec")?;
-        Ok(Self::new(msec))
+        let mut node = Self::new(0);
+        configure_input(&mut node.msec, Self::MANIFEST, ports, "msec")?;
+        Ok(node)
     }
 }
 
@@ -346,8 +364,9 @@ impl NodeManifest for Delay {
 impl FromPortValues for Delay {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let msec = required_port_value::<u64>(Self::MANIFEST, ports, "delay_msec")?;
-        Ok(Self::new(msec))
+        let mut node = Self::new(0);
+        configure_input(&mut node.msec, Self::MANIFEST, ports, "delay_msec")?;
+        Ok(node)
     }
 }
 
@@ -369,9 +388,14 @@ impl NodeManifest for TryCatch {
 impl FromPortValues for TryCatch {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let catch_on_halt =
-            optional_port_value::<bool>(Self::MANIFEST, ports, "catch_on_halt")?.unwrap_or(false);
-        Ok(Self::new(catch_on_halt))
+        let mut node = Self::new(false);
+        configure_input(
+            &mut node.catch_on_halt,
+            Self::MANIFEST,
+            ports,
+            "catch_on_halt",
+        )?;
+        Ok(node)
     }
 }
 
@@ -394,9 +418,14 @@ impl NodeManifest for ParallelAll {
 impl FromPortValues for ParallelAll {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let max_failures =
-            optional_port_value::<i32>(Self::MANIFEST, ports, "max_failures")?.unwrap_or(1);
-        Ok(Self::new(max_failures))
+        let mut node = Self::new(1);
+        configure_input(
+            &mut node.max_failures,
+            Self::MANIFEST,
+            ports,
+            "max_failures",
+        )?;
+        Ok(node)
     }
 }
 

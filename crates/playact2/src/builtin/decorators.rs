@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    Error, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo, Output, PortError,
+    Error, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo, Output, PortError,
     PortValue, PortValueDef, Status, TickOutcome, optional_port_value, port_value,
     resolve_port_pointer, validate_ports,
 };
@@ -108,7 +108,7 @@ impl Node for ForceFailure {
 
 #[derive(Debug)]
 pub struct Repeat {
-    num_cycles: i32,
+    pub(crate) num_cycles: Input<i32>,
     repeat_count: i32,
 }
 
@@ -116,7 +116,7 @@ impl Repeat {
     /// `num_cycles` 为 -1 表示无限循环（需配合异步/可中断子节点使用）。
     pub fn new(num_cycles: i32) -> Self {
         Self {
-            num_cycles,
+            num_cycles: Input::new(Key::new("num_cycles")).with_default(num_cycles),
             repeat_count: 0,
         }
     }
@@ -124,8 +124,9 @@ impl Repeat {
 
 impl Node for Repeat {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let num_cycles = self.num_cycles.get(ctx)?;
         loop {
-            let do_loop = self.repeat_count < self.num_cycles || self.num_cycles == -1;
+            let do_loop = self.repeat_count < num_cycles || num_cycles == -1;
             if !do_loop {
                 break;
             }
@@ -162,7 +163,7 @@ impl Node for Repeat {
 
 #[derive(Debug)]
 pub struct RetryUntilSuccessful {
-    max_attempts: i32,
+    pub(crate) max_attempts: Input<i32>,
     try_count: i32,
 }
 
@@ -170,7 +171,7 @@ impl RetryUntilSuccessful {
     /// `num_attempts` 为 -1 表示无限重试（需配合异步/可中断子节点使用）。
     pub fn new(num_attempts: i32) -> Self {
         Self {
-            max_attempts: num_attempts,
+            max_attempts: Input::new(Key::new("num_attempts")).with_default(num_attempts),
             try_count: 0,
         }
     }
@@ -178,8 +179,9 @@ impl RetryUntilSuccessful {
 
 impl Node for RetryUntilSuccessful {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let max_attempts = self.max_attempts.get(ctx)?;
         loop {
-            let do_loop = self.try_count < self.max_attempts || self.max_attempts == -1;
+            let do_loop = self.try_count < max_attempts || max_attempts == -1;
             if !do_loop {
                 break;
             }
@@ -259,7 +261,7 @@ impl Node for SubTree {
 /// 只执行一次子节点；完成后默认跳过，或按配置重复返回首次完成的状态。
 #[derive(Debug)]
 pub struct RunOnce {
-    then_skip: bool,
+    pub(crate) then_skip: Input<bool>,
     already_ticked: bool,
     returned_status: Option<Status>,
 }
@@ -273,7 +275,7 @@ impl Default for RunOnce {
 impl RunOnce {
     pub fn new(then_skip: bool) -> Self {
         Self {
-            then_skip,
+            then_skip: Input::new(Key::new("then_skip")).with_default(then_skip),
             already_ticked: false,
             returned_status: None,
         }
@@ -283,7 +285,8 @@ impl RunOnce {
 impl Node for RunOnce {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         if self.already_ticked {
-            return Ok(if self.then_skip {
+            let then_skip = self.then_skip.get(ctx)?;
+            return Ok(if then_skip {
                 Status::Skipped
             } else {
                 self.returned_status.unwrap_or(Status::Skipped)
@@ -354,14 +357,14 @@ impl Node for KeepRunningUntilFailure {
 /// 超时装饰器：基于注入的 `Clock` 在 tick 边界检查超时并 halt 子节点（同步模型中不能抢占正在执行的 tick）。
 #[derive(Debug)]
 pub struct Timeout {
-    msec: u64,
+    pub(crate) msec: Input<u64>,
     started_at: Option<Instant>,
 }
 
 impl Timeout {
     pub fn new(msec: u64) -> Self {
         Self {
-            msec,
+            msec: Input::new(Key::new("msec")).with_default(msec),
             started_at: None,
         }
     }
@@ -369,9 +372,10 @@ impl Timeout {
 
 impl Node for Timeout {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let msec = self.msec.get(ctx)?;
         let now = ctx.clock().now();
         let start = *self.started_at.get_or_insert(now);
-        if self.msec > 0 && now.duration_since(start) >= Duration::from_millis(self.msec) {
+        if msec > 0 && now.duration_since(start) >= Duration::from_millis(msec) {
             self.started_at = None;
             ctx.halt_child(0)?;
             return Ok(Status::Failure);
@@ -379,7 +383,7 @@ impl Node for Timeout {
         match ctx.tick_child(0)? {
             TickOutcome::Running => {
                 let now = ctx.clock().now();
-                if self.msec > 0 && now.duration_since(start) >= Duration::from_millis(self.msec) {
+                if msec > 0 && now.duration_since(start) >= Duration::from_millis(msec) {
                     self.started_at = None;
                     ctx.halt_child(0)?;
                     Ok(Status::Failure)
@@ -417,14 +421,14 @@ impl Node for Timeout {
 /// 延迟装饰器：等待 `msec` 后才首次 tick 子节点（基于注入的 `Clock`）。
 #[derive(Debug)]
 pub struct Delay {
-    msec: u64,
+    pub(crate) msec: Input<u64>,
     started_at: Option<Instant>,
 }
 
 impl Delay {
     pub fn new(msec: u64) -> Self {
         Self {
-            msec,
+            msec: Input::new(Key::new("delay_msec")).with_default(msec),
             started_at: None,
         }
     }
@@ -432,9 +436,10 @@ impl Delay {
 
 impl Node for Delay {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        let msec = self.msec.get(ctx)?;
         let now = ctx.clock().now();
         let start = *self.started_at.get_or_insert(now);
-        if self.msec > 0 && now.duration_since(start) < Duration::from_millis(self.msec) {
+        if msec > 0 && now.duration_since(start) < Duration::from_millis(msec) {
             return Ok(Status::Running);
         }
         match ctx.tick_child(0)? {
