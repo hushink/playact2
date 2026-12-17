@@ -1,8 +1,8 @@
 //! 真实运行时内核：按 docs/design/milestone-1-abstractions.md 第 4 节实现 tick/halt 状态机。
 
 use crate::api::{
-    Blackboard, Clock, Executor, Guard, GuardOutcome, GuardScope, Hook, Node, NodeContext,
-    NodeError, NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange, Observer,
+    Blackboard, Clock, Executor, Guard, GuardId, GuardOutcome, GuardScope, Hook, HookId, Node,
+    NodeContext, NodeError, NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange, Observer,
     ObserverEvent, Status, TickOutcome,
 };
 
@@ -14,7 +14,9 @@ pub(crate) struct Slot {
     pub children: Vec<NodeId>,
     pub state: NodeState,
     pub guards: Vec<Box<dyn Guard>>,
+    pub guard_ids: Vec<Option<GuardId>>,
     pub hooks: Vec<Box<dyn Hook>>,
+    pub hook_ids: Vec<Option<HookId>>,
 }
 
 pub(crate) fn emit(observers: &mut [Box<dyn Observer>], event: &ObserverEvent) {

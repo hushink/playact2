@@ -122,6 +122,8 @@ impl TreeBuilder {
             observer_ids: vec![None; self.observers.len()],
             observers: self.observers,
             next_observer_id: 1,
+            next_guard_id: 1,
+            next_hook_id: 1,
             clock: self.clock.unwrap_or_else(|| Box::new(SystemClock::new())),
             executor: self
                 .executor
@@ -152,6 +154,8 @@ fn insert_node(
         .map_err(|err| BuildError::new(format!("node '{full_path}': {err}")))?;
 
     let id = NodeId::new(slots.len() as u32);
+    let guard_ids = vec![None; guards.len()];
+    let hook_ids = vec![None; hooks.len()];
     slots.push(Slot {
         node: Some(node),
         name,
@@ -160,7 +164,9 @@ fn insert_node(
         children: Vec::new(),
         state: NodeState::Idle,
         guards,
+        guard_ids,
         hooks,
+        hook_ids,
     });
 
     let mut child_ids = Vec::with_capacity(children.len());

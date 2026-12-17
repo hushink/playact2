@@ -4,8 +4,8 @@ use std::fmt;
 
 use crate::api::{
     Blackboard, BlackboardChange, BlackboardError, BlackboardSnapshot, BuildError, Clock, Error,
-    Executor, Guard, Hook, Key, NodeId, NodeSnapshot, NodeState, Observer, ObserverEvent,
-    ObserverId, TreeSnapshot,
+    Executor, Guard, GuardId, Hook, HookId, Key, NodeId, NodeSnapshot, NodeState, Observer,
+    ObserverEvent, ObserverId, TreeSnapshot,
 };
 use crate::runtime::engine::{Slot, emit, execute_tick, halt_node};
 
@@ -17,6 +17,8 @@ pub struct Tree {
     pub(crate) observers: Vec<Box<dyn Observer>>,
     pub(crate) observer_ids: Vec<Option<ObserverId>>,
     pub(crate) next_observer_id: u64,
+    pub(crate) next_guard_id: u64,
+    pub(crate) next_hook_id: u64,
     pub(crate) clock: Box<dyn Clock>,
     pub(crate) executor: Box<dyn Executor>,
     pub(crate) tick_seq: u64,
@@ -174,25 +176,93 @@ impl Tree {
 
     /// 运行期向指定节点追加一个前置守卫（与构建期 guard 一样在 tick 前求值）。
     pub fn add_guard(&mut self, node: NodeId, guard: Box<dyn Guard>) -> Result<(), Error> {
-        self.slot_mut(node)?.guards.push(guard);
+        self.push_guard(node, guard, None)
+    }
+
+    /// 同 [`Tree::add_guard`]，但返回可用于 [`Tree::remove_guard`] 的句柄。
+    pub fn add_guard_with_id(
+        &mut self,
+        node: NodeId,
+        guard: Box<dyn Guard>,
+    ) -> Result<GuardId, Error> {
+        let id = GuardId::new(self.next_guard_id);
+        self.next_guard_id += 1;
+        self.push_guard(node, guard, Some(id))?;
+        Ok(id)
+    }
+
+    fn push_guard(
+        &mut self,
+        node: NodeId,
+        guard: Box<dyn Guard>,
+        id: Option<GuardId>,
+    ) -> Result<(), Error> {
+        let slot = self.slot_mut(node)?;
+        slot.guards.push(guard);
+        slot.guard_ids.push(id);
         Ok(())
+    }
+
+    /// 移除指定节点上运行期追加的守卫；返回是否存在并被移除（构建期 guard 不可以此方式移除）。
+    pub fn remove_guard(&mut self, node: NodeId, id: GuardId) -> Result<bool, Error> {
+        let slot = self.slot_mut(node)?;
+        let Some(index) = slot.guard_ids.iter().position(|entry| *entry == Some(id)) else {
+            return Ok(false);
+        };
+        slot.guards.remove(index);
+        slot.guard_ids.remove(index);
+        Ok(true)
     }
 
     /// 清除指定节点的全部前置守卫（包含构建期附加的 guard）。
     pub fn clear_guards(&mut self, node: NodeId) -> Result<(), Error> {
-        self.slot_mut(node)?.guards.clear();
+        let slot = self.slot_mut(node)?;
+        slot.guards.clear();
+        slot.guard_ids.clear();
         Ok(())
     }
 
     /// 运行期向指定节点追加一个后置钩子（与构建期 hook 一样参与 before_tick/after_tick/after_halt）。
     pub fn add_hook(&mut self, node: NodeId, hook: Box<dyn Hook>) -> Result<(), Error> {
-        self.slot_mut(node)?.hooks.push(hook);
+        self.push_hook(node, hook, None)
+    }
+
+    /// 同 [`Tree::add_hook`]，但返回可用于 [`Tree::remove_hook`] 的句柄。
+    pub fn add_hook_with_id(&mut self, node: NodeId, hook: Box<dyn Hook>) -> Result<HookId, Error> {
+        let id = HookId::new(self.next_hook_id);
+        self.next_hook_id += 1;
+        self.push_hook(node, hook, Some(id))?;
+        Ok(id)
+    }
+
+    fn push_hook(
+        &mut self,
+        node: NodeId,
+        hook: Box<dyn Hook>,
+        id: Option<HookId>,
+    ) -> Result<(), Error> {
+        let slot = self.slot_mut(node)?;
+        slot.hooks.push(hook);
+        slot.hook_ids.push(id);
         Ok(())
+    }
+
+    /// 移除指定节点上运行期追加的钩子；返回是否存在并被移除（构建期 hook 不可以此方式移除）。
+    pub fn remove_hook(&mut self, node: NodeId, id: HookId) -> Result<bool, Error> {
+        let slot = self.slot_mut(node)?;
+        let Some(index) = slot.hook_ids.iter().position(|entry| *entry == Some(id)) else {
+            return Ok(false);
+        };
+        slot.hooks.remove(index);
+        slot.hook_ids.remove(index);
+        Ok(true)
     }
 
     /// 清除指定节点的全部后置钩子（包含构建期附加的 hook）。
     pub fn clear_hooks(&mut self, node: NodeId) -> Result<(), Error> {
-        self.slot_mut(node)?.hooks.clear();
+        let slot = self.slot_mut(node)?;
+        slot.hooks.clear();
+        slot.hook_ids.clear();
         Ok(())
     }
 

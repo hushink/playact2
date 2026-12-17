@@ -10,7 +10,7 @@ pub use error::{
 pub use executor::{
     AsyncActionNode, AsyncNodeAdapter, CancelToken, Executor, ManualExecutor, Task, ThreadExecutor,
 };
-pub use guard::{ConditionCompiler, Guard, GuardOutcome, GuardScope, Hook};
+pub use guard::{ConditionCompiler, Guard, GuardId, GuardOutcome, GuardScope, Hook, HookId};
 pub use key::Key;
 pub use loader::{
     ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel, PortModelDirection,

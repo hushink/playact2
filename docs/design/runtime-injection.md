@@ -9,17 +9,24 @@
 ```rust
 let leaf = tree.node_id("Sequence/leaf").unwrap();
 tree.add_guard(leaf, Box::new(MyGuard))?;   // 追加到该节点已有 guards 之后
+let guard_id = tree.add_guard_with_id(leaf, Box::new(MyGuard))?; // 返回可移除句柄
 tree.add_hook(leaf, Box::new(MyHook))?;     // 追加到该节点已有 hooks 之后
+let hook_id = tree.add_hook_with_id(leaf, Box::new(MyHook))?;    // 返回可移除句柄
+tree.remove_guard(leaf, guard_id)?;         // 移除指定运行期 guard（不存在返回 false）
+tree.remove_hook(leaf, hook_id)?;           // 移除指定运行期 hook（不存在返回 false）
 tree.clear_guards(leaf)?;                   // 清除该节点全部 guards（含构建期附加）
 tree.clear_hooks(leaf)?;                    // 清除该节点全部 hooks（含构建期附加）
 ```
 
-- 方法返回 `Result<(), Error>`：`NodeId` 越界（如已不存在的节点 ID）返回 `Error::Build`，信息包含节点编号。
+- `add_guard`/`add_hook` 返回 `Result<(), Error>`；`add_guard_with_id`/`add_hook_with_id` 返回 `Result<GuardId/HookId, Error>`：
+  `NodeId` 越界（如已不存在的节点 ID）返回 `Error::Build`，信息包含节点编号。
 - 注入的 Guard/Hook 与构建期附加的完全一致：
   - Guard 仍遵循 `Guard::scope()`（`Always` / `ActivationOnly`）、顺序求值、首个非 `Continue` 短路；
   - Hook 仍参与 `before_tick` / `after_tick(status)` / `after_halt`；guard 短路为 `Success`/`Failure` 时仍执行 `after_tick` hook；
-  - 下一 tick 立即生效；`clear_*` 后不再执行。
-- `clear_guards`/`clear_hooks` 清除该节点的全部同类型回调（不做单条区分）；如需替换单个 hook 可先清除再追加。
+  - 下一 tick 立即生效；`clear_*` / `remove_*` 后不再执行。
+- `remove_guard`/`remove_hook` 仅移除通过 `*_with_id` 追加的对应回调，重复移除/未知 ID 返回 `Ok(false)`；
+  不会影响构建期注入或通过无句柄 `add_*` 追加的回调；剩余回调保持原有相对顺序。
+- `clear_guards`/`clear_hooks` 清除该节点的全部同类型回调（不做单条区分）。
 
 ## 运行期中止单个节点
 
@@ -54,8 +61,7 @@ assert!(tree.remove_observer(handle));                 // 停止后续事件分�
 ## 与上游差异
 
 - 上游 `TreeNode::setPreTickFunction` / `setPostTickFunction` 提供单一可替换回调；本实现复用统一的
-  `Guard`/`Hook` trait，按节点维护 Vec 并支持追加/清除全部。
-- 本实现不提供按回调句柄单独移除（需要时可用带 `Arc<AtomicBool>` 的自定义 Hook 实现禁用）。
+  `Guard`/`Hook` trait，按节点维护 Vec 并支持追加/清除全部，以及通过 `GuardId`/`HookId` 移除单个运行期回调。
 
 ## 测试
 
@@ -66,5 +72,7 @@ assert!(tree.remove_observer(handle));                 // 停止后续事件分�
 中止控制节点子树、越界 `NodeId` 报错。
 
 `crates/playact2/tests/observer_runtime.rs`（1 个）：构建后 `Tree::add_observer` 追加的观察者收到后续 tick、状态与黑板事件。
+
+`crates/playact2/tests/runtime_callback_removal.rs`（2 个）：`add_guard_with_id`/`add_hook_with_id` 返回句柄并经 `remove_guard`/`remove_hook` 移除后停止回调、重复移除返回 `false`、越界 `NodeId` 报错；移除运行期 hook 保持构建期及其他运行期 hook 的顺序。
 
 `crates/playact2/tests/observer_removal.rs`（2 个）：`remove_observer` 停止对应观察者的事件分发、重复移除返回 `false`，以及移除运行期观察者不影响构建期注入的观察者。

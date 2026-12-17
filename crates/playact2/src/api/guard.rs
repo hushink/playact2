@@ -37,6 +37,34 @@ pub trait Guard: Send + 'static {
     }
 }
 
+/// 运行期追加守卫的句柄标识（由 `Tree::add_guard` 返回，用于 `Tree::remove_guard`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GuardId(pub u64);
+
+impl GuardId {
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// 运行期追加钩子的句柄标识（由 `Tree::add_hook` 返回，用于 `Tree::remove_hook`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HookId(pub u64);
+
+impl HookId {
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
 /// 脚本条件编译器：把 NodeDef 保留属性（`_failureIf` 等）编译为 Guard / Hook。
 ///
 /// 核心库不依赖脚本引擎；由调用方通过 `Factory::set_condition_compiler` 注入实现
