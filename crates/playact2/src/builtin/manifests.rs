@@ -6,7 +6,7 @@ use crate::api::{
     validate_ports,
 };
 use crate::builtin::{
-    AlwaysFailure, AlwaysSuccess, Delay, Fallback, ForceFailure, ForceSuccess, IfThenElse,
+    AlwaysFailure, AlwaysSuccess, Delay, Fallback, Finally, ForceFailure, ForceSuccess, IfThenElse,
     Inverter, KeepRunningUntilFailure, Parallel, ParallelAll, ReactiveFallback, ReactiveSequence,
     Repeat, RetryUntilSuccessful, RunOnce, Sequence, SequenceWithMemory, SetBlackboard,
     SkipUnlessUpdated, Sleep, SubTree, Switch2, Switch3, Switch4, Switch5, Switch6, Timeout,
@@ -249,6 +249,7 @@ impl Factory {
         self.register_ports::<WasEntryUpdated>()?;
         self.register_ports::<SkipUnlessUpdated>()?;
         self.register_ports::<WaitValueUpdate>()?;
+        self.register_ports::<Finally>()?;
         Ok(())
     }
 }
@@ -508,5 +509,28 @@ impl NodeManifest for WaitValueUpdate {
 impl FromPortValues for WaitValueUpdate {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         Self::from_ports(ports, Self::MANIFEST)
+    }
+}
+
+impl NodeManifest for Finally {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "Finally",
+        NodeKind::Control,
+        &[
+            PortManifest::convertible::<u64>("halt_timeout_msec", PortDirection::Input)
+                .default_value("0")
+                .description(
+                    "Accepted for compatibility; the synchronous engine only ticks cleanup once on halt",
+                ),
+        ],
+    )
+    .description("Executes the first child and always runs the second child as cleanup");
+}
+
+impl FromPortValues for Finally {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        validate_ports(Self::MANIFEST, ports)?;
+        let _ = optional_port_value::<u64>(Self::MANIFEST, ports, "halt_timeout_msec")?;
+        Ok(Self::new())
     }
 }

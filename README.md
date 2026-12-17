@@ -13,7 +13,7 @@
 - **过程宏**：`#[derive(BTNode)]` 声明端口、生成 `NodeManifest`、`Default` 与 `FromPortValues`。
 - **v1 核心节点（16 个）**：`Sequence`、`Fallback`、`ReactiveSequence`、`ReactiveFallback`、`Parallel`、`IfThenElse`、`WhileDoElse`、`Inverter`、`ForceSuccess`、`ForceFailure`、`RetryUntilSuccessful`、`Repeat`、`SubTree`、`AlwaysSuccess`、`AlwaysFailure`、`Sleep`（附组合器函数 `seq()`、`fallback()`、`repeat(n)` 等）。
 - **高级节点（5 个）**：`Timeout`、`Delay`、`RunOnce`、`KeepRunningUntilFailure`、`TryCatch`（全部支持 manifest/注册/XML 实例化）。
-- **扩展控制节点**：`ParallelAll`、`Switch2`..`Switch6`、`SequenceWithMemory`（全部支持 manifest/注册/XML 实例化）。
+- **扩展控制节点**：`ParallelAll`、`Switch2`..`Switch6`、`SequenceWithMemory`、`Finally`（全部支持 manifest/注册/XML 实例化）。
 - **黑板操作与更新检测**：`SetBlackboard`、`UnsetBlackboard`、`WasEntryUpdated`、`SkipUnlessUpdated`、`WaitValueUpdate`；黑板为条目维护写入序号并支持类型安全复制/删除。
 - **BT.CPP v4 兼容 XML**：`XmlLoader` 读取（`BTCPP_format="4"`、`<include>`、`<SubTree>` 端口重映射展开、`<TreeNodesModel>` 忽略）与 `XmlWriter` 写出（子树边界提取/去重/改名、转义）。
 - **自有监控协议**（不兼容 Groot2）：
@@ -154,6 +154,7 @@ tree.tick_once()?;
 - [脚本表达式引擎与 Script 节点](docs/design/scripting.md)
 - [扩展控制节点（ParallelAll/Switch2-6/SequenceWithMemory）](docs/design/extra-control-nodes.md)
 - [黑板操作与更新检测节点](docs/design/blackboard-actions.md)
+- [Finally 控制节点](docs/design/finally.md)
 
 ## 与上游的主要差异（有意改进）
 
@@ -168,7 +169,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **279 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、XML 加载与写出、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script 节点。
+当前共 **293 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、黑板操作与更新检测节点、XML 加载与写出、监控协议 v1/v2、日志与统计、脚本表达式引擎与 Script 节点。
 
 ## 许可与归属
 

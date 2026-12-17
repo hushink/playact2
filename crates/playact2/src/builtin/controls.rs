@@ -858,3 +858,126 @@ switch_node!(Switch3, 3);
 switch_node!(Switch4, 4);
 switch_node!(Switch5, 5);
 switch_node!(Switch6, 6);
+
+/// `Finally`：子节点 0 为主块，子节点 1 为清理块；主块结束（含异常）后必定执行清理块。
+///
+/// 清理块返回 `Failure` 或出错会覆盖主块结果；主块错误会延迟到清理块完成后重新抛出。
+/// 同步引擎中 `halt_timeout_msec` 端口仅做校验，halt 时清理块只 tick 一次（不阻塞等待）。
+#[derive(Debug)]
+pub struct Finally {
+    in_cleanup: bool,
+    main_started: bool,
+    main_status: Status,
+    pending_error: Option<NodeError>,
+}
+
+impl Default for Finally {
+    fn default() -> Self {
+        Self {
+            in_cleanup: false,
+            main_started: false,
+            main_status: Status::Failure,
+            pending_error: None,
+        }
+    }
+}
+
+impl Finally {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn reset_state(&mut self) {
+        self.in_cleanup = false;
+        self.main_started = false;
+        self.main_status = Status::Failure;
+        self.pending_error = None;
+    }
+
+    fn tick_cleanup(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        match ctx.tick_child(1) {
+            Ok(TickOutcome::Running) => Ok(Status::Running),
+            Ok(outcome) => {
+                let cleanup_status = Status::from(outcome);
+                reset_children(ctx)?;
+                let pending = self.pending_error.take();
+                let main_status = std::mem::replace(&mut self.main_status, Status::Failure);
+                self.in_cleanup = false;
+                self.main_started = false;
+                if let Some(err) = pending {
+                    return Err(err);
+                }
+                if cleanup_status == Status::Failure {
+                    return Ok(Status::Failure);
+                }
+                Ok(main_status)
+            }
+            Err(err) => {
+                let _ = reset_children(ctx);
+                self.reset_state();
+                Err(err)
+            }
+        }
+    }
+}
+
+impl Node for Finally {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        if self.in_cleanup {
+            return self.tick_cleanup(ctx);
+        }
+
+        match ctx.tick_child(0) {
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                self.pending_error = Some(err);
+                self.main_status = Status::Failure;
+                self.main_started = false;
+                self.in_cleanup = true;
+                self.tick_cleanup(ctx)
+            }
+            Ok(TickOutcome::Running) => {
+                self.main_started = true;
+                Ok(Status::Running)
+            }
+            Ok(outcome) => {
+                let status = Status::from(outcome);
+                if status == Status::Skipped && !self.main_started {
+                    reset_children(ctx)?;
+                    return Ok(Status::Skipped);
+                }
+                self.main_status = status;
+                self.main_started = false;
+                self.in_cleanup = true;
+                self.tick_cleanup(ctx)
+            }
+        }
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        if ctx.child_count() == 2 {
+            if !self.in_cleanup {
+                ctx.halt_child(0)?;
+            }
+            if let Ok(TickOutcome::Running) = ctx.tick_child(1) {
+                ctx.halt_child(1)?;
+            }
+        }
+        self.reset_state();
+        reset_children(ctx)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Control
+    }
+
+    fn validate_children(&self, child_count: usize) -> Result<(), BuildError> {
+        if child_count == 2 {
+            Ok(())
+        } else {
+            Err(BuildError::new(format!(
+                "Finally node must have exactly 2 children (main + cleanup), got {child_count}"
+            )))
+        }
+    }
+}

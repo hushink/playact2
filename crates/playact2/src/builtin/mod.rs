@@ -9,8 +9,9 @@ pub use actions::{
     AlwaysFailure, AlwaysSuccess, SetBlackboard, Sleep, UnsetBlackboard, WasEntryUpdated,
 };
 pub use controls::{
-    Fallback, IfThenElse, Parallel, ParallelAll, ReactiveFallback, ReactiveSequence, Sequence,
-    SequenceWithMemory, Switch2, Switch3, Switch4, Switch5, Switch6, TryCatch, WhileDoElse,
+    Fallback, Finally, IfThenElse, Parallel, ParallelAll, ReactiveFallback, ReactiveSequence,
+    Sequence, SequenceWithMemory, Switch2, Switch3, Switch4, Switch5, Switch6, TryCatch,
+    WhileDoElse,
 };
 pub use decorators::{
     Delay, ForceFailure, ForceSuccess, Inverter, KeepRunningUntilFailure, Repeat,
@@ -193,4 +194,8 @@ pub fn skip_unless_updated(entry: impl Into<String>) -> NodeBuilder {
 
 pub fn wait_value_update(entry: impl Into<String>) -> NodeBuilder {
     node(WaitValueUpdate::new(entry)).named("WaitValueUpdate")
+}
+
+pub fn finally() -> NodeBuilder {
+    node(Finally::new()).named("Finally")
 }
