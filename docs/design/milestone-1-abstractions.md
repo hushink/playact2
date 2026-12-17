@@ -145,7 +145,7 @@
   - `tick_seq(&self) -> u64`：当前 tick 序号（`Tree` 从 0 开始，首次 tick 后为 1，与节点上下文/观察者事件一致）。
   - `tick_until_complete(&mut self) -> Result<NodeState, Error>`：循环调用内部 tick 步骤直到根节点状态不再是 `Running`；**不内置 sleep/节流**，循环节奏由调用方控制。
   - `halt(&mut self) -> Result<(), Error>`：中止整棵树（根节点按 4.3 处理，控制/装饰节点向运行中的子节点传播）。
-  - 只读/注入访问：`root_id()`、`node_count()`、`node_id(full_path)`、`state(id)`、`full_path(id)`、`blackboard()`、`blackboard_mut()`、`tree_snapshot()`、`blackboard_snapshot()`。
+  - 只读/注入访问：`root_id()`、`node_count()`、`node_id(full_path)`、`state(id)`、`full_path(id)`、`blackboard()`、`blackboard_mut()`、`tree_snapshot()`、`blackboard_snapshot()`、`add_observer(Box<dyn Observer>)`（运行期追加观察者）。
   - 带事件通知的黑板变更（供宿主/工具在 tick 外同步观察者与监控镜像）：`set_blackboard(&Key<T>, T)`、`remove_blackboard(&Key<T>)`、`unset_blackboard(&str)`、`copy_blackboard_entry(source, target)`、`clear_blackboard() -> Vec<String>`。成功变更时发出 `BlackboardChanged(Written/Removed)`；类型不匹配/条目不存在时不发事件；`clear_blackboard` 按排序后的 key 逐个发出 `Removed`。
 - **Rust 原生类型安全构建**（`runtime/builder.rs`）：
   - `NodeBuilder::new(node)` / 自由函数 `node(node)`：包装节点实例；`.named(...)`、`.child(...)`、`.with_guard(Box<dyn Guard>)`、`.with_hook(Box<dyn Hook>)`。

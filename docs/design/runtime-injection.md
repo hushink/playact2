@@ -33,6 +33,16 @@ tree.halt_node(worker)?; // 中止指定节点/子树并复位为 Idle（Tree::h
 - 不改变祖先节点状态；下次 tick 由父节点按自身语义重新 tick 该子节点。
 - `NodeId` 越界返回 `Error::Build`（信息包含节点编号）。
 
+## 运行期追加观察者
+
+```rust
+let mut tree = TreeBuilder::new().build(root)?;
+tree.add_observer(Box::new(my_observer)); // 从下一次事件起同步接收观察者事件
+```
+
+- 与构建期 `TreeBuilder::with_observer` 注入的观察者等价，追加后立即参与后续事件（含黑板/状态/tick 事件）。
+- 当前不提供运行期移除观察者（可在 `Observer::on_event` 内部自行忽略事件）。
+
 ## 典型用途
 
 - 运行期挂接调试/追踪 hook（记录特定节点 tick 前后状态）；
@@ -52,3 +62,5 @@ tree.halt_node(worker)?; // 中止指定节点/子树并复位为 Idle（Tree::h
 
 `crates/playact2/tests/halt_node.rs`（2 个）：`halt_node` 中止运行中节点并发出状态转换、幂等与再次 tick 重启、
 中止控制节点子树、越界 `NodeId` 报错。
+
+`crates/playact2/tests/observer_runtime.rs`（1 个）：构建后 `Tree::add_observer` 追加的观察者收到后续 tick、状态与黑板事件。

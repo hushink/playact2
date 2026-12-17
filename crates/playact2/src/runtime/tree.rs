@@ -26,6 +26,11 @@ impl Tree {
         self.root
     }
 
+    /// 运行期追加观察者：从下一次事件起与构建期注入的观察者一同同步接收事件。
+    pub fn add_observer(&mut self, observer: Box<dyn Observer>) {
+        self.observers.push(observer);
+    }
+
     /// 节点总数。
     pub fn node_count(&self) -> usize {
         self.slots.len()
