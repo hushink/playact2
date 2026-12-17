@@ -37,6 +37,8 @@ let tree = factory.instantiate_tree(&def)?;
   - main 树 ID 不存在时报错。
 - `<BehaviorTree ID="...">`：必须含 ID 与恰好一个根节点元素；重复 ID 报错（被循环/重复 include 跳过的文件不会触发重复）。
 - 普通节点：元素标签名 → `NodeDefKind::Node.registration_name`；属性 → 端口（`name` 属性作为实例名，不进入 ports）；子元素 → `children`。
+- 上游元数据属性 `_description`、`_fullpath`、`_uid` 在节点与 `<SubTree>` 上被接受并忽略（不进入 `ports`、不保存/写出）；`<BehaviorTree _description="...">` 同样忽略。
+- 条件属性（`_failureIf` 等）默认仍报错，需 `with_script_conditions()` 启用；其它未知 `_` 属性（如 `_bogus`）仍报错。
 - `<TreeNodesModel>`：解析为 `TreeDefinition.models: Vec<NodeModel>`（Groot2 元数据），支持
   `Action` / `Condition` / `Control` / `Decorator` / `SubTree` 模型及
   `input_port` / `output_port` / `inout_port` 声明：
@@ -84,8 +86,9 @@ let tree = factory.instantiate_tree(&def)?;
 
 ## 4. 明确不支持（v1）
 
-- 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）以及其他 `_` 前缀保留属性：默认加载返回 `LoaderError`（向后兼容）；
+- 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）：默认加载返回 `LoaderError`（向后兼容）；
   调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
+  已知元数据属性 `_description` / `_fullpath` / `_uid` 始终被接受但忽略（不保留）。
 - `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
 - `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用；不保留 `<MetadataFields>`。
 - 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models`（字段名与枚举大小写见 `config-loaders.md`）。
@@ -137,3 +140,7 @@ let tree = factory.instantiate_tree(&def)?;
 - 默认宽松加载不要求模型端口重映射；
 - 严格模式下缺失必填 input/output/inout 端口报错（含子树 ID 与端口名）；
 - 严格模式接受显式重映射、非空/空默认值以及 `_autoremap="true"`。
+
+`crates/playact2-xml/tests/xml_reserved_attrs.rs`（2 个测试）：
+- `_description`/`_fullpath`/`_uid` 在节点与子树/BehaviorTree 上被接受且不进入端口（含实例化运行）；
+- 条件属性默认仍报错、启用后仅保留条件属性并忽略 `_description`。

@@ -527,11 +527,17 @@ fn parse_node(
                         value: attr.value().to_string(),
                     });
                 }
-                name if allow_conditions && is_condition_attribute(name) => {
+                name if is_condition_attribute(name) => {
+                    if !allow_conditions {
+                        return Err(unsupported_reserved_attribute(name));
+                    }
                     condition_ports.push(PortValueDef {
                         port: name.to_string(),
                         value: attr.value().to_string(),
                     });
+                }
+                "_description" | "_fullpath" | "_uid" => {
+                    // 上游元数据属性，忽略。
                 }
                 name if name.starts_with('_') => {
                     return Err(unsupported_reserved_attribute(name));
@@ -563,11 +569,17 @@ fn parse_node(
     for attr in element.attributes() {
         match attr.name() {
             "name" => instance_name = Some(attr.value().to_string()),
-            name if allow_conditions && is_condition_attribute(name) => {
+            name if is_condition_attribute(name) => {
+                if !allow_conditions {
+                    return Err(unsupported_reserved_attribute(name));
+                }
                 condition_ports.push(PortValueDef {
                     port: name.to_string(),
                     value: attr.value().to_string(),
                 });
+            }
+            "_description" | "_fullpath" | "_uid" => {
+                // 上游元数据属性，忽略。
             }
             name if name.starts_with('_') => {
                 return Err(unsupported_reserved_attribute(name));
@@ -626,8 +638,8 @@ fn trimmed_text(element: &roxmltree::Node<'_, '_>) -> Option<String> {
 
 fn unsupported_reserved_attribute(name: &str) -> LoaderError {
     LoaderError::new(format!(
-        "attribute '{name}' is not supported: pre/post condition scripts and reserved \
-         attributes are not part of playact2 v1"
+        "condition attribute '{name}' is not supported by default; \
+         enable it with XmlLoader::with_script_conditions"
     ))
 }
 
