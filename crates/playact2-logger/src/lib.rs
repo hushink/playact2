@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -168,12 +168,26 @@ impl LogEvent {
     }
 }
 
+#[derive(Debug, Clone)]
+struct RotationState {
+    path: PathBuf,
+    max_bytes: u64,
+    written: u64,
+}
+
+fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".1");
+    PathBuf::from(name)
+}
+
 /// JSON Lines 日志观察者。
 pub struct JsonlLogger {
     writer: Box<dyn Write + Send>,
     started: Instant,
     last_error: Option<String>,
     codecs: Vec<Box<dyn LogValueCodec>>,
+    rotation: Option<RotationState>,
 }
 
 impl JsonlLogger {
@@ -184,6 +198,7 @@ impl JsonlLogger {
             started: Instant::now(),
             last_error: None,
             codecs: Vec::new(),
+            rotation: None,
         }
     }
 
@@ -213,6 +228,42 @@ impl JsonlLogger {
     pub fn append_file(path: impl AsRef<Path>) -> io::Result<Self> {
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Self::new(file))
+    }
+
+    /// 写入按大小轮转的文件（不存在则创建/覆盖，`max_bytes` 必须大于 0）。
+    ///
+    /// 当追加下一行会超过 `max_bytes` 且当前文件非空时，先把当前文件重命名为 `<path>.1`
+    ///（覆盖已有备份），再重新创建 `<path>` 写入该行；单行超过上限时仍单独写入空文件后下次轮转。
+    pub fn to_rotating_file(path: impl AsRef<Path>, max_bytes: u64) -> io::Result<Self> {
+        if max_bytes == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "max_bytes must be greater than 0",
+            ));
+        }
+        let path = path.as_ref().to_path_buf();
+        let file = File::create(&path)?;
+        let mut logger = Self::new(file);
+        logger.rotation = Some(RotationState {
+            path,
+            max_bytes,
+            written: 0,
+        });
+        Ok(logger)
+    }
+
+    fn rotate(&mut self, rotation: &RotationState) -> io::Result<()> {
+        self.writer.flush()?;
+        let backup = backup_path(&rotation.path);
+        if backup.exists() {
+            std::fs::remove_file(&backup)?;
+        }
+        std::fs::rename(&rotation.path, &backup)?;
+        self.writer = Box::new(File::create(&rotation.path)?);
+        if let Some(state) = &mut self.rotation {
+            state.written = 0;
+        }
+        Ok(())
     }
 
     /// 写入标准输出。
@@ -245,13 +296,27 @@ impl Observer for JsonlLogger {
                 return;
             }
         };
+        let line_len = text.len() as u64 + 1;
+        if let Some(rotation) = self.rotation.clone()
+            && rotation.written > 0
+            && rotation.written + line_len > rotation.max_bytes
+            && let Err(err) = self.rotate(&rotation)
+        {
+            self.last_error = Some(err.to_string());
+            return;
+        }
         let result = self
             .writer
             .write_all(text.as_bytes())
             .and_then(|_| self.writer.write_all(b"\n"))
             .and_then(|_| self.writer.flush());
-        if let Err(err) = result {
-            self.last_error = Some(err.to_string());
+        match result {
+            Ok(()) => {
+                if let Some(rotation) = &mut self.rotation {
+                    rotation.written += line_len;
+                }
+            }
+            Err(err) => self.last_error = Some(err.to_string()),
         }
     }
 }
