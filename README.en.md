@@ -128,8 +128,19 @@ cargo clippy --workspace --lib -- -D warnings
 cargo clippy --workspace --examples -- -D warnings
 ```
 
+License and dependency compliance checks (run on Linux/macOS or Git Bash; CI uses Ubuntu with pinned `cargo-deny`/`cargo-about` versions):
+
+```bash
+cargo deny --all-features --locked --workspace check bans licenses sources
+cargo deny --all-features --locked --workspace check advisories
+CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-files.sh generate
+CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-files.sh check
+```
+
+After changing dependencies, run `generate` to refresh each crate's `LICENSE` and `NOTICE`; the CI pull-request check verifies they match `Cargo.lock`.
+
 ## License and attribution
 
-Licensed under Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Licensed under Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Each crate directory also carries its own `LICENSE` and a `NOTICE` listing that crate's third-party dependencies, so both are included in the published package.
 
 Interfaces and behavior semantics reference [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP) v4 (MIT License); no C++ source was copied, and tests and test data are independently written.

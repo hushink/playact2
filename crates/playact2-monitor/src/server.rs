@@ -289,7 +289,9 @@ fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
 }
 
 fn build_tls_acceptor(credentials: TlsCredentials) -> Result<TlsAcceptor, MonitorError> {
-    let certs = rustls_pemfile::certs(&mut std::io::Cursor::new(credentials.cert_pem))
+    use rustls::pki_types::pem::PemObject;
+
+    let certs = rustls::pki_types::CertificateDer::pem_slice_iter(&credentials.cert_pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|err| MonitorError::Tls(format!("failed to parse TLS certificate: {err}")))?;
     if certs.is_empty() {
@@ -297,15 +299,20 @@ fn build_tls_acceptor(credentials: TlsCredentials) -> Result<TlsAcceptor, Monito
             "no certificates found in TLS certificate PEM".into(),
         ));
     }
-    let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(credentials.key_pem))
-        .map_err(|err| MonitorError::Tls(format!("failed to parse TLS private key: {err}")))?
-        .ok_or_else(|| MonitorError::Tls("no private key found in TLS private key PEM".into()))?;
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(&credentials.key_pem).map_err(
+        |err| match err {
+            rustls::pki_types::pem::Error::NoItemsFound => {
+                MonitorError::Tls("no private key found in TLS private key PEM".into())
+            }
+            err => MonitorError::Tls(format!("failed to parse TLS private key: {err}")),
+        },
+    )?;
     let provider = crypto_provider();
     let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .map_err(|err| MonitorError::Tls(format!("failed to configure TLS versions: {err}")))?;
     let builder = if let Some(ca_pem) = credentials.client_ca_pem {
-        let client_certs = rustls_pemfile::certs(&mut std::io::Cursor::new(ca_pem))
+        let client_certs = rustls::pki_types::CertificateDer::pem_slice_iter(&ca_pem)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| MonitorError::Tls(format!("failed to parse TLS client CA: {err}")))?;
         if client_certs.is_empty() {

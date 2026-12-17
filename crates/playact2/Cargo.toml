@@ -9,4 +9,4 @@ repository.workspace = true
 description = "Type-safe behavior tree engine for Rust, inspired by BehaviorTree.CPP"
 
 [dependencies]
-playact2-macros = { path = "../playact2-macros" }
+playact2-macros = { version = "0.0.1", path = "../playact2-macros" }

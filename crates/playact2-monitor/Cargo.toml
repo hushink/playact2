@@ -9,7 +9,7 @@ repository.workspace = true
 description = "WebSocket + JSON monitoring protocol for playact2: observation, interactive control, and audit replay"
 
 [dependencies]
-playact2 = { path = "../playact2" }
+playact2 = { version = "0.0.1", path = "../playact2" }
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 schemars.workspace = true
@@ -18,7 +18,6 @@ tokio-tungstenite.workspace = true
 futures-util.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
-rustls-pemfile.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true

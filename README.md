@@ -128,8 +128,19 @@ cargo clippy --workspace --lib -- -D warnings
 cargo clippy --workspace --examples -- -D warnings
 ```
 
+许可证与依赖合规检查（在 Linux/macOS 或 Git Bash 中运行；CI 使用 Ubuntu 与固定版本的 `cargo-deny`/`cargo-about`）：
+
+```bash
+cargo deny --all-features --locked --workspace check bans licenses sources
+cargo deny --all-features --locked --workspace check advisories
+CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-files.sh generate
+CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-files.sh check
+```
+
+依赖变更后运行 `generate` 更新各 crate 的 `LICENSE` 与 `NOTICE`；CI 的 PR 检查会验证这些文件与 `Cargo.lock` 一致。
+
 ## 许可与归属
 
-本项目采用 Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+本项目采用 Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。每个 crate 目录也各自携带 `LICENSE` 与包含该 crate 第三方依赖声明的 `NOTICE`，随 crate 一起打包。
 
 接口与行为语义参考 [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP) v4（MIT License）；未复制其 C++ 源码，测试与测试数据独立编写。

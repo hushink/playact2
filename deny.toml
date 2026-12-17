@@ -1,0 +1,77 @@
+# cargo-deny policy.
+#
+# Keep this file aligned with about.toml:
+#   [licenses].allow         <-> accepted
+#   [graph].targets          <-> targets
+#   [licenses].include-dev   <-> ignore-dev-dependencies
+#   [licenses].include-build <-> ignore-build-dependencies
+#
+# Run locally: cargo deny check --workspace
+
+[graph]
+# Desktop platforms supported by the workspace. Keep identical to about.toml `targets`.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+all-features = true
+
+[advisories]
+# New vulnerabilities always fail. cargo-deny 0.22 scopes unmaintained and
+# unsound advisories to direct workspace dependencies by default.
+yanked = "deny"
+unmaintained = "workspace"
+unsound = "workspace"
+ignore = []
+
+[bans]
+# Duplicate versions are common in the Rust ecosystem; start at warn and
+# tighten to deny once the graph is clean.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+# Dependencies must come from crates.io only.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[licenses]
+# Dev-dependencies are not checked; build dependencies are.
+# These are the defaults, shown for clarity.
+include-dev = false
+include-build = true
+
+# Higher values mean the detected license text must closely match the SPDX
+# text. Keep the same value as cargo-about's --threshold.
+confidence-threshold = 0.9
+
+# The permissive allowlist is intentionally complete even when the current
+# dependency graph only exercises some of its entries.
+unused-allowed-license = "allow"
+
+# Default policy: permissive, commercial-friendly licenses only.
+# Every license not listed here is rejected. MPL/EPL (weak copyleft) and
+# LGPL/GPL/AGPL (copyleft) are intentionally absent; add one only as a
+# deliberate policy decision, preferably as a per-crate exception.
+# `Unicode-3.0` is required by unicode-ident's AND expression.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# Per-crate additions. Prefer an exception over adding a license globally.
+# Add entries inside this array. Do not also add a `[[licenses.exceptions]]`
+# table: TOML treats both spellings as the same key.
+exceptions = [
+    # Reason belongs in a comment here; this table has no `reason` field.
+    # { crate = "some-crate", allow = ["MPL-2.0"] },
+]
