@@ -34,6 +34,7 @@ pub(crate) enum Expr {
     Var(String),
     Unary(UnaryOp, Box<Expr>),
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
+    CompareChain(Vec<Expr>, Vec<BinaryOp>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
     Assign(AssignOp, String, Box<Expr>),
 }
@@ -345,9 +346,11 @@ impl<'a> Lexer<'a> {
                 self.pos += 1;
             }
         }
+        let trailing_dot = self.peek_byte() == Some(b'.') && self.byte_at(1) != Some(b'.');
         if self
             .peek_byte()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.')
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            || trailing_dot
         {
             return Err(ScriptError::parse(format!(
                 "invalid character in numeric literal at byte {}",
@@ -538,7 +541,8 @@ impl Parser {
     }
 
     fn parse_comparison(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_concat(depth)?;
+        let mut operands = vec![self.parse_concat(depth)?];
+        let mut ops = Vec::new();
         loop {
             let op = match self.peek() {
                 Token::EqEq => BinaryOp::Eq,
@@ -551,10 +555,23 @@ impl Parser {
             };
             self.bump();
             self.count_op()?;
-            let right = self.parse_concat(depth)?;
-            left = Expr::Binary(op, Box::new(left), Box::new(right));
+            ops.push(op);
+            operands.push(self.parse_concat(depth)?);
         }
-        Ok(left)
+        if ops.len() <= 1 {
+            let mut operands = operands.into_iter();
+            let first = operands.next().expect("first comparison operand");
+            Ok(match ops.pop() {
+                Some(op) => Expr::Binary(
+                    op,
+                    Box::new(first),
+                    Box::new(operands.next().expect("second comparison operand")),
+                ),
+                None => first,
+            })
+        } else {
+            Ok(Expr::CompareChain(operands, ops))
+        }
     }
 
     fn parse_concat(&mut self, depth: usize) -> Result<Expr, ScriptError> {

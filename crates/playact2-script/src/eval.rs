@@ -60,6 +60,17 @@ fn eval_expr(expr: &Expr, env: &mut dyn ScriptEnv) -> Result<ScriptValue, Script
             let right = eval_expr(right, env)?;
             eval_binary(*op, &left, &right)
         }
+        Expr::CompareChain(operands, ops) => {
+            let mut left = eval_expr(&operands[0], env)?;
+            for (op, operand) in ops.iter().zip(&operands[1..]) {
+                let right = eval_expr(operand, env)?;
+                if !eval_comparison(*op, &left, &right)?.truthy() {
+                    return Ok(ScriptValue::Int(0));
+                }
+                left = right;
+            }
+            Ok(ScriptValue::Int(1))
+        }
         Expr::Ternary(condition, then_branch, else_branch) => {
             let condition = eval_expr(condition, env)?;
             if condition.truthy() {
@@ -213,7 +224,7 @@ fn values_equal(left: &ScriptValue, right: &ScriptValue) -> bool {
     if let Some((a, b)) = numeric_pair(left, right) {
         return match (a, b) {
             (Num::Int(x), Num::Int(y)) => x == y,
-            _ => a.as_f64() == b.as_f64(),
+            _ => (a.as_f64() - b.as_f64()).abs() <= f64::from(f32::EPSILON),
         };
     }
     match (left, right) {
@@ -283,6 +294,29 @@ fn eval_unary(op: UnaryOp, value: ScriptValue) -> Result<ScriptValue, ScriptErro
     }
 }
 
+fn eval_comparison(
+    op: BinaryOp,
+    left: &ScriptValue,
+    right: &ScriptValue,
+) -> Result<ScriptValue, ScriptError> {
+    match op {
+        BinaryOp::Eq => Ok(ScriptValue::Int(i64::from(values_equal(left, right)))),
+        BinaryOp::Ne => Ok(ScriptValue::Int(i64::from(!values_equal(left, right)))),
+        BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+            let ordering = compare_values(left, right)?;
+            let result = match op {
+                BinaryOp::Lt => ordering == Ordering::Less,
+                BinaryOp::Le => ordering != Ordering::Greater,
+                BinaryOp::Gt => ordering == Ordering::Greater,
+                BinaryOp::Ge => ordering != Ordering::Less,
+                _ => unreachable!(),
+            };
+            Ok(ScriptValue::Int(i64::from(result)))
+        }
+        _ => unreachable!("not a comparison operator"),
+    }
+}
+
 fn eval_binary(
     op: BinaryOp,
     left: &ScriptValue,
@@ -308,18 +342,8 @@ fn eval_binary(
             };
             Ok(ScriptValue::Int(result))
         }
-        BinaryOp::Eq => Ok(ScriptValue::Int(i64::from(values_equal(left, right)))),
-        BinaryOp::Ne => Ok(ScriptValue::Int(i64::from(!values_equal(left, right)))),
-        BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
-            let ordering = compare_values(left, right)?;
-            let result = match op {
-                BinaryOp::Lt => ordering == Ordering::Less,
-                BinaryOp::Le => ordering != Ordering::Greater,
-                BinaryOp::Gt => ordering == Ordering::Greater,
-                BinaryOp::Ge => ordering != Ordering::Less,
-                _ => unreachable!(),
-            };
-            Ok(ScriptValue::Int(i64::from(result)))
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+            eval_comparison(op, left, right)
         }
         BinaryOp::And | BinaryOp::Or => unreachable!("logical operators are short-circuited"),
         BinaryOp::Concat => {
