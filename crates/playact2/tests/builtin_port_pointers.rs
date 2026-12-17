@@ -146,3 +146,39 @@ fn timeout_and_retry_ports_accept_blackboard_pointers() {
         .unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
 }
+
+#[test]
+fn loop_if_empty_and_finally_timeout_accept_blackboard_pointers() {
+    let mut bb = Blackboard::new();
+    bb.set(&Key::<String>::new("empty_status"), "FAILURE".to_string())
+        .unwrap();
+    let def = TreeDefinition::new(
+        "Main",
+        NodeDef::new("LoopInt")
+            .with_port("queue", "")
+            .with_port("if_empty", "{empty_status}")
+            .with_port("value", "{out}")
+            .with_child(NodeDef::new("AlwaysSuccess")),
+    );
+    let mut tree = factory()
+        .instantiate_tree_with(&def, |builder| builder.with_blackboard(bb))
+        .unwrap();
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
+    tree.set_blackboard(&Key::<String>::new("empty_status"), "SUCCESS".to_string())
+        .unwrap();
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+
+    let mut bb = Blackboard::new();
+    bb.set(&Key::<u64>::new("timeout"), 5).unwrap();
+    let def = TreeDefinition::new(
+        "Main",
+        NodeDef::new("Finally")
+            .with_port("halt_timeout_msec", "{timeout}")
+            .with_child(NodeDef::new("AlwaysSuccess"))
+            .with_child(NodeDef::new("AlwaysSuccess")),
+    );
+    let mut tree = factory()
+        .instantiate_tree_with(&def, |builder| builder.with_blackboard(bb))
+        .unwrap();
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+}

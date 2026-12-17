@@ -7,7 +7,7 @@
 
 | 端口 | 方向 | 类型 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `halt_timeout_msec` | Input | `u64` | `0` | 兼容上游端口；同步引擎在 halt 时只 tick 清理块一次，不阻塞等待该超时 |
+| `halt_timeout_msec` | Input | `u64` | `0` | 兼容上游端口（支持字面量或 `{key}` 黑板指针）；同步引擎在 halt 时只 tick 清理块一次，不阻塞等待该超时 |
 
 - 必须恰好 2 个子节点（主块 + 清理块），构建期由 `validate_children` 校验。
 - `NodeKind::Control`。

@@ -50,7 +50,7 @@
 - 不再使用 `BT::Any`/`SharedQueue` 类型擦除：黑板条目必须是强类型 `Vec<T>`、`SharedQueue<T>` 或 `String`；`SharedQueue<T>` 为 `Arc<Mutex<VecDeque<T>>>`（线程安全）。
 - 子节点 `Failure`/`halt` 后本实现会显式复位激活状态，下次 tick 重新从头迭代；上游对 `Failure` 后的内部状态复用较隐晦。
 - `LoopInt` 使用 `i32` 与上游 `int` 对应；不提供 `LoopAny`（上游也未在默认工厂注册）。
-- 上游 `if_empty` 通过 `InputPort<NodeStatus>` 解析；本实现以 `String` 端口承载并在构建期解析为 `Status`（仅接受 `SUCCESS`/`FAILURE`/`SKIPPED`）。
+- 上游 `if_empty` 通过 `InputPort<NodeStatus>` 解析；本实现以 `String` 端口承载（字面量在构建期解析为 `Status`，仅接受 `SUCCESS`/`FAILURE`/`SKIPPED`；`{key}` 指针在 tick 队列为空时读取黑板 `String` 并解析）。
 
 ## 测试
 

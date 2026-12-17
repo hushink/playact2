@@ -4,6 +4,7 @@ mod actions;
 mod controls;
 mod decorators;
 mod manifests;
+mod manual;
 mod queue;
 
 pub use actions::{
@@ -19,6 +20,7 @@ pub use decorators::{
     LoopInt, LoopString, Repeat, RetryUntilSuccessful, RunOnce, SkipUnlessUpdated, SubTree,
     Timeout, WaitValueUpdate,
 };
+pub use manual::ManualSelector;
 pub use queue::{ConsumeQueue, PopFromQueue, QueueSize};
 
 /// 线程安全共享队列（`Loop*` 节点动态队列黑板值类型）。
@@ -204,4 +206,37 @@ pub fn wait_value_update(entry: impl Into<String>) -> NodeBuilder {
 
 pub fn finally() -> NodeBuilder {
     node(Finally::new()).named("Finally")
+}
+
+pub fn manual_selector(repeat_last_selection: bool, selection: impl Into<String>) -> NodeBuilder {
+    node(ManualSelector::new(repeat_last_selection).with_selection(selection))
+        .named("ManualSelector")
+}
+
+pub fn async_sequence() -> NodeBuilder {
+    node(Sequence::new().with_async(true)).named("AsyncSequence")
+}
+
+pub fn async_fallback() -> NodeBuilder {
+    node(Fallback::new().with_async(true)).named("AsyncFallback")
+}
+
+pub fn switch2() -> NodeBuilder {
+    node(Switch2::default()).named("Switch2")
+}
+
+pub fn switch3() -> NodeBuilder {
+    node(Switch3::default()).named("Switch3")
+}
+
+pub fn switch4() -> NodeBuilder {
+    node(Switch4::default()).named("Switch4")
+}
+
+pub fn switch5() -> NodeBuilder {
+    node(Switch5::default()).named("Switch5")
+}
+
+pub fn switch6() -> NodeBuilder {
+    node(Switch6::default()).named("Switch6")
 }

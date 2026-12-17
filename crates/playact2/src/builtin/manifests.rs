@@ -2,16 +2,16 @@
 
 use crate::api::{
     Error, Factory, FromPortValues, Node, NodeKind, NodeManifest, NodeManifestInfo, PortDirection,
-    PortManifest, PortValueDef, RegistryError, configure_input, optional_port_value,
-    required_port_value, validate_ports,
+    PortManifest, PortValueDef, RegistryError, configure_input, required_port_value,
+    validate_ports,
 };
 use crate::builtin::{
     AlwaysFailure, AlwaysSuccess, Delay, Fallback, Finally, ForceFailure, ForceSuccess, IfThenElse,
-    Inverter, KeepRunningUntilFailure, LoopBool, LoopDouble, LoopInt, LoopString, Parallel,
-    ParallelAll, ReactiveFallback, ReactiveSequence, Repeat, RetryUntilSuccessful, RunOnce,
-    Sequence, SequenceWithMemory, SetBlackboard, SkipUnlessUpdated, Sleep, SubTree, Switch2,
-    Switch3, Switch4, Switch5, Switch6, Timeout, TryCatch, UnsetBlackboard, WaitValueUpdate,
-    WasEntryUpdated, WhileDoElse,
+    Inverter, KeepRunningUntilFailure, LoopBool, LoopDouble, LoopInt, LoopString, ManualSelector,
+    Parallel, ParallelAll, ReactiveFallback, ReactiveSequence, Repeat, RetryUntilSuccessful,
+    RunOnce, Sequence, SequenceWithMemory, SetBlackboard, SkipUnlessUpdated, Sleep, SubTree,
+    Switch2, Switch3, Switch4, Switch5, Switch6, Timeout, TryCatch, UnsetBlackboard,
+    WaitValueUpdate, WasEntryUpdated, WhileDoElse,
 };
 
 fn portless_from_ports<T>(_: &[PortValueDef]) -> Result<T, Error>
@@ -279,6 +279,7 @@ impl Factory {
         self.register_ports::<SequenceWithMemory>()?;
         // 上游兼容别名。
         self.register_ports_as::<SequenceWithMemory>("SequenceStar")?;
+        self.register_ports::<ManualSelector>()?;
         self.register_ports::<Switch2>()?;
         self.register_ports::<Switch3>()?;
         self.register_ports::<Switch4>()?;
@@ -436,6 +437,30 @@ portless_node!(
     "Executes children sequentially while remembering the last running child"
 );
 
+impl NodeManifest for ManualSelector {
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "ManualSelector",
+        NodeKind::Control,
+        &[
+            PortManifest::convertible::<bool>("repeat_last_selection", PortDirection::Input)
+                .default_value("false")
+                .description("If true, reuse the previous selection instead of reading selection again"),
+            PortManifest::convertible::<String>("selection", PortDirection::Input)
+                .required(false)
+                .description(
+                    "Child index or SUCCESS/FAILURE/RUNNING/SKIPPED; use {key} to read the blackboard",
+                ),
+        ],
+    )
+    .description("Selects a child to execute or returns a status directly");
+}
+
+impl FromPortValues for ManualSelector {
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        Self::from_ports(ports, Self::MANIFEST)
+    }
+}
+
 const fn optional_string_port(name: &'static str, description: &'static str) -> PortManifest {
     PortManifest::convertible::<String>(name, PortDirection::Input)
         .required(false)
@@ -586,8 +611,14 @@ impl NodeManifest for Finally {
 impl FromPortValues for Finally {
     fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
         validate_ports(Self::MANIFEST, ports)?;
-        let _ = optional_port_value::<u64>(Self::MANIFEST, ports, "halt_timeout_msec")?;
-        Ok(Self::new())
+        let mut node = Self::new();
+        configure_input(
+            &mut node.halt_timeout_msec,
+            Self::MANIFEST,
+            ports,
+            "halt_timeout_msec",
+        )?;
+        Ok(node)
     }
 }
 

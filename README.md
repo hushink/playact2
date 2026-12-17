@@ -13,7 +13,7 @@
 - **过程宏**：`#[derive(BTNode)]` 声明端口、生成 `NodeManifest`、`Default` 与 `FromPortValues`。
 - **v1 核心节点（16 个）**：`Sequence`、`Fallback`、`ReactiveSequence`、`ReactiveFallback`、`Parallel`、`IfThenElse`、`WhileDoElse`、`Inverter`、`ForceSuccess`、`ForceFailure`、`RetryUntilSuccessful`、`Repeat`、`SubTree`、`AlwaysSuccess`、`AlwaysFailure`、`Sleep`（标量参数端口支持 `{key}` 黑板指针；附组合器函数 `seq()`、`fallback()`、`repeat(n)` 等）。
 - **高级节点（5 个）**：`Timeout`、`Delay`、`RunOnce`、`KeepRunningUntilFailure`、`TryCatch`（全部支持 manifest/注册/XML 实例化）。
-- **扩展控制节点**：`ParallelAll`、`Switch2`..`Switch6`、`SequenceWithMemory`（兼容别名 `SequenceStar`）、`Finally`、`AsyncSequence`/`AsyncFallback`（同步完成子节点后逐 tick 让出；全部支持 manifest/注册/XML 实例化）。
+- **扩展控制节点**：`ParallelAll`、`Switch2`..`Switch6`、`SequenceWithMemory`（兼容别名 `SequenceStar`）、`Finally`、`ManualSelector`（无头黑板/端口选择）、`AsyncSequence`/`AsyncFallback`（同步完成子节点后逐 tick 让出；全部支持 manifest/注册/XML 实例化与组合器辅助函数）。
 - **黑板操作与更新检测**：`SetBlackboard`、`UnsetBlackboard`、`WasEntryUpdated`、`SkipUnlessUpdated`、`WaitValueUpdate`；黑板为条目维护写入序号、支持类型安全复制/删除/清空与 `subscribe_entry`/`subscribe_key` 条目变更订阅（写/删/复制/清空回调，所有写入路径均触发）。
 - **Loop 节点族**：`LoopInt`、`LoopBool`、`LoopDouble`、`LoopString` 支持静态分号队列、黑板 `Vec<T>` 复制、`SharedQueue<T>` 原地消费与 `String` 动态队列。
 - **队列消费节点**：泛型 `PopFromQueue<T>`、`QueueSize<T>`、`ConsumeQueue<T>`（配合 `SharedQueue<T>`，使用 `Factory::register_ports_as::<T>(name)` 自定义名称注册）。
@@ -181,7 +181,7 @@ tree.tick_once()?;
 cargo test --workspace
 ```
 
-当前共 **558 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、闭包简易节点注册、黑板操作/事件/条目与类型化订阅/`keys()` 及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含命名空间、`TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射、自定义 `IncludeResolver`、可插拔 `XmlValidator` 与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返、可插拔 `ConfigValidator`）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、`Factory` 节点/子树注销与重新注册、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、`Tree::halt_node` 子节点中止、`Tree::add_observer`/`remove_observer` 运行期观察者管理与 `tick_seq` 访问、监控协议（单一协议：观测 + 交互控制）与回放重建/JSON 持久化（含节点 tick 前/后断点暂停、黑板 key 变更断点、断点暂停期间在线黑板编辑/删除/清空并通知其他树观察者、自定义类型 `MonitorValueCodec` 编解码与在线编辑、在线 `halt` 整树/节点中止、服务器 `run_with_shutdown` 优雅关闭）、日志读取回放与统计（含自定义类型 `LogValueCodec` 编码）、脚本表达式引擎（含字符串转义、注释与复合赋值 `%=`/`&=`/`|=`/`^=`、内置函数、枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试。
+当前共 **566 个集成测试 + 3 个 `compile_fail` doc-test**，覆盖核心契约/状态机、宏、内置/高级/扩展控制节点、闭包简易节点注册、黑板操作/事件/条目与类型化订阅/`keys()` 及更新检测节点、Loop 与队列消费节点、前后置条件脚本、XML（含命名空间、`TreeNodesModel` 元数据与 `MetadataFields`、模型生成、严格端口校验、子树默认端口重映射、自定义 `IncludeResolver`、可插拔 `XmlValidator` 与 `_description` 等元数据属性忽略）与 JSON/YAML/TOML/RON 加载写出（含模型与 `metadata` 往返、可插拔 `ConfigValidator`）、SubTreeRef 运行时解析（含可选端口重映射、模型默认端口与严格必填校验）、`Factory` 节点/子树注销与重新注册、节点替换规则（TestNode/节点类型）、运行期 Guard/Hook 注入、`Tree::halt_node` 子节点中止、`Tree::add_observer`/`remove_observer` 运行期观察者管理与 `tick_seq` 访问、监控协议（单一协议：观测 + 交互控制）与回放重建/JSON 持久化（含节点 tick 前/后断点暂停、黑板 key 变更断点、断点暂停期间在线黑板编辑/删除/清空并通知其他树观察者、自定义类型 `MonitorValueCodec` 编解码与在线编辑、在线 `halt` 整树/节点中止、服务器 `run_with_shutdown` 优雅关闭）、日志读取回放与统计（含自定义类型 `LogValueCodec` 编码）、脚本表达式引擎（含字符串转义、注释与复合赋值 `%=`/`&=`/`|=`/`^=`、内置函数、枚举常量表、链式比较与浮点容差、位运算/比较优先级、按位取反与科学计数法格式化、上游词法/求值兼容回归、TestNode JSON 替换规则）与 Script/ScriptCondition/Precondition/TestNode 节点；`ManualClock`/`ManualExecutor` 支持确定性时间与异步测试。
 
 ## 许可与归属
 

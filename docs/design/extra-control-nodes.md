@@ -39,6 +39,21 @@
 - `halt` 只复位子节点与内部 active 标记，保留 `current_child_idx`（与上游一致）；下次 tick 仍从记忆位置继续。
 - 组合器：`sequence_with_memory()`。
 
+## ManualSelector
+
+对应上游 `controls/manual_node.h` 的无头实现（库不依赖 ncurses TUI）；加入 `Factory::register_builtins`，可按 XML/配置实例化。
+
+| 端口 | 方向 | 类型 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `repeat_last_selection` | Input | `bool` | `false` | 为真且已有上次选择时复用上次选择，不重新读取 `selection`；支持 `{key}` 指针 |
+| `selection` | Input | `String` | 可选（缺失时报错） | 子节点索引（非负整数），或 `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`；也支持 `{key}` 指针读取黑板中的 `String` 或整数（按非负索引解析） |
+
+- 每次 tick 选定 `Child(index)` 时 tick 对应子节点并返回其结果；尚未完成时选中另一个子节点会先 halt 之前运行中的子节点。
+- 选择 `Status` 时直接返回该状态（若之前有运行中子节点会先 halt）。
+- `repeat_last_selection=true` 时复用上次选择（首次 tick 读取并记录）；`halt` 中止运行中子节点但保留上次选择。
+- 缺失 `selection`、非法文本、负数/越界索引、黑板键缺失或不支持类型返回 `NodeError`。
+- 允许 0 个子节点（仅能通过 `Status` 选择返回状态）；Rust 构建器：`manual_selector(repeat_last_selection, selection)` 或 `ManualSelector::new(..).with_selection(..)` / `.with_selection_key(..)`。
+
 ## AsyncSequence / AsyncFallback
 
 - 对应上游以 `make_async` 注册的 `SequenceNode`/`FallbackNode`，加入 `register_builtins`，共享 `Sequence`/`Fallback` 的 manifest 端口（无）与节点类型。
@@ -59,4 +74,6 @@
 
 `crates/playact2/tests/builtin_extra_controls.rs` 覆盖：注册与 manifest 端口、`ParallelAll` 阈值/负索引/不可达阈值/跳过、`Switch2` 匹配/默认/数值字符串相等/运行中切换分支/切换时 halt/子节点数校验、`Switch3` 及 `Switch4`..`Switch6` 构造、`SequenceWithMemory` 失败续跑/跳过/跨 halt 记忆。
 `crates/playact2/tests/builtin_async_aliases.rs`（3 个）：`AsyncSequence`/`AsyncFallback` 注册与 manifest、`AsyncSequence` 逐个子节点让出、`AsyncFallback` 首个失败子节点后让出、已运行子节点完成时不额外让出。
+`crates/playact2/tests/builtin_manual_selector.rs`（4 个）：`ManualSelector` 注册与 manifest 端口、字面量选择子节点、`{key}` 指针选择与 `repeat_last_selection`、状态选择/缺失选择/越界索引错误。
+`crates/playact2/tests/builtin_builder_helpers.rs`（3 个）：`manual_selector`、`async_sequence`/`async_fallback`、`switch2`/`switch3` 构建器辅助函数。
 `crates/playact2/tests/builtin_sequence_star_alias.rs` 覆盖：`SequenceStar` 作为 `SequenceWithMemory` 的兼容别名注册（manifest 与基本实例化执行）。

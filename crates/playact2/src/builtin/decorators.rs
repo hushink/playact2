@@ -7,8 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::api::{
     Error, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo, Output, PortError,
-    PortValue, PortValueDef, Status, TickOutcome, optional_port_value, port_value,
-    resolve_port_pointer, validate_ports,
+    PortValue, PortValueDef, Status, TickOutcome, port_value, resolve_port_pointer, validate_ports,
 };
 use crate::builtin::{SharedQueue, required_key_port};
 
@@ -569,10 +568,16 @@ enum Working<T> {
     Shared(SharedQueue<T>),
 }
 
+#[derive(Debug, Clone)]
+enum IfEmptySource {
+    Literal(Status),
+    Key(String),
+}
+
 struct LoopBase<T: Clone + Send + Sync + 'static> {
     source: QueueSource<T>,
     value: Output<T>,
-    if_empty: Status,
+    if_empty: IfEmptySource,
     working: Option<Working<T>>,
     child_running: bool,
     active: bool,
@@ -629,14 +634,18 @@ where
             })
         })?;
         let value = Output::new(Key::<T>::new(key_name.to_string()));
-        let if_empty_raw = optional_port_value::<String>(manifest, ports, "if_empty")?
-            .unwrap_or_else(|| "SUCCESS".to_string());
-        let if_empty = parse_if_empty_status(&if_empty_raw).map_err(|message| {
-            Error::Port(PortError::ParseFailed {
-                port: "if_empty".to_string(),
-                message,
-            })
-        })?;
+        let if_empty = match port_value(ports, "if_empty") {
+            None => IfEmptySource::Literal(Status::Success),
+            Some(raw) => match resolve_port_pointer(raw, "if_empty") {
+                Some(key_name) => IfEmptySource::Key(key_name.to_string()),
+                None => IfEmptySource::Literal(parse_if_empty_status(raw).map_err(|message| {
+                    Error::Port(PortError::ParseFailed {
+                        port: "if_empty".to_string(),
+                        message,
+                    })
+                })?),
+            },
+        };
         Ok(Self {
             source,
             value,
@@ -698,6 +707,26 @@ where
         self.working = None;
     }
 
+    fn resolve_if_empty(&self, ctx: &dyn NodeContext) -> Result<Status, NodeError> {
+        match &self.if_empty {
+            IfEmptySource::Literal(status) => Ok(*status),
+            IfEmptySource::Key(key) => {
+                let Some(view) = ctx.blackboard().get_view(key) else {
+                    return Err(NodeError::new(format!(
+                        "LoopNode: if_empty key '{key}' not found in blackboard"
+                    )));
+                };
+                let Some(text) = view.downcast_ref::<String>() else {
+                    return Err(NodeError::new(format!(
+                        "LoopNode: if_empty key '{key}' has unsupported type '{}'; expected String",
+                        view.type_name()
+                    )));
+                };
+                parse_if_empty_status(text).map_err(NodeError::new)
+            }
+        }
+    }
+
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         if !self.active {
             self.child_running = false;
@@ -709,7 +738,7 @@ where
             if let Some(value) = self.pop()? {
                 self.value.set(ctx, value)?;
             } else {
-                let status = self.if_empty;
+                let status = self.resolve_if_empty(ctx)?;
                 self.reset_activation();
                 return Ok(status);
             }

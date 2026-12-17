@@ -918,6 +918,7 @@ pub struct Finally {
     main_started: bool,
     main_status: Status,
     pending_error: Option<NodeError>,
+    pub(crate) halt_timeout_msec: Input<u64>,
 }
 
 impl Default for Finally {
@@ -927,6 +928,7 @@ impl Default for Finally {
             main_started: false,
             main_status: Status::Failure,
             pending_error: None,
+            halt_timeout_msec: Input::new(Key::new("halt_timeout_msec")).with_default(0),
         }
     }
 }
