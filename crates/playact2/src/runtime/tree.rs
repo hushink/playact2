@@ -5,7 +5,7 @@ use std::fmt;
 use crate::api::{
     Blackboard, BlackboardChange, BlackboardError, BlackboardSnapshot, BuildError, Clock, Error,
     Executor, Guard, Hook, Key, NodeId, NodeSnapshot, NodeState, Observer, ObserverEvent,
-    TreeSnapshot,
+    ObserverId, TreeSnapshot,
 };
 use crate::runtime::engine::{Slot, emit, execute_tick, halt_node};
 
@@ -15,6 +15,8 @@ pub struct Tree {
     pub(crate) root: NodeId,
     pub(crate) blackboard: Blackboard,
     pub(crate) observers: Vec<Box<dyn Observer>>,
+    pub(crate) observer_ids: Vec<Option<ObserverId>>,
+    pub(crate) next_observer_id: u64,
     pub(crate) clock: Box<dyn Clock>,
     pub(crate) executor: Box<dyn Executor>,
     pub(crate) tick_seq: u64,
@@ -26,9 +28,28 @@ impl Tree {
         self.root
     }
 
-    /// 运行期追加观察者：从下一次事件起与构建期注入的观察者一同同步接收事件。
-    pub fn add_observer(&mut self, observer: Box<dyn Observer>) {
+    /// 运行期追加观察者：从下一次事件起与构建期注入的观察者一同同步接收事件；
+    /// 返回的 [`ObserverId`] 可用于 [`Tree::remove_observer`]。
+    pub fn add_observer(&mut self, observer: Box<dyn Observer>) -> ObserverId {
+        let id = ObserverId::new(self.next_observer_id);
+        self.next_observer_id += 1;
         self.observers.push(observer);
+        self.observer_ids.push(Some(id));
+        id
+    }
+
+    /// 移除运行期追加的观察者；返回是否存在并被移除（构建期注入的观察者不可以此方式移除）。
+    pub fn remove_observer(&mut self, id: ObserverId) -> bool {
+        let Some(index) = self
+            .observer_ids
+            .iter()
+            .position(|entry| *entry == Some(id))
+        else {
+            return false;
+        };
+        self.observers.remove(index);
+        self.observer_ids.remove(index);
+        true
     }
 
     /// 节点总数。

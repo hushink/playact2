@@ -25,7 +25,7 @@ pub use node::{
 };
 pub use observer::{
     BlackboardChange, BlackboardChangeKind, NodeErrorEvent, NodeSnapshot, NodeStateChange,
-    Observer, ObserverEvent, TreeSnapshot,
+    Observer, ObserverEvent, ObserverId, TreeSnapshot,
 };
 pub use port::{InOut, Input, Output, PortDirection, PortValue};
 pub use registry::{Factory, NodeRegistration, RegisterOptions};

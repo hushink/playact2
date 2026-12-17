@@ -71,6 +71,20 @@ pub trait Observer {
     fn on_event(&mut self, event: &ObserverEvent);
 }
 
+/// 运行期追加观察者的句柄标识（由 `Tree::add_observer` 返回，用于 `Tree::remove_observer`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ObserverId(pub u64);
+
+impl ObserverId {
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
 /// 单个节点的只读快照。
 #[derive(Debug, Clone)]
 pub struct NodeSnapshot {

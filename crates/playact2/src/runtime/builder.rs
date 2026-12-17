@@ -119,7 +119,9 @@ impl TreeBuilder {
             slots,
             root: root_id,
             blackboard: self.blackboard.unwrap_or_default(),
+            observer_ids: vec![None; self.observers.len()],
             observers: self.observers,
+            next_observer_id: 1,
             clock: self.clock.unwrap_or_else(|| Box::new(SystemClock::new())),
             executor: self
                 .executor

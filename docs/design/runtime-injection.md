@@ -37,11 +37,13 @@ tree.halt_node(worker)?; // 中止指定节点/子树并复位为 Idle（Tree::h
 
 ```rust
 let mut tree = TreeBuilder::new().build(root)?;
-tree.add_observer(Box::new(my_observer)); // 从下一次事件起同步接收观察者事件
+let handle = tree.add_observer(Box::new(my_observer)); // 从下一次事件起同步接收观察者事件
+assert!(tree.remove_observer(handle));                 // 停止后续事件分发（已移除返回 false）
 ```
 
 - 与构建期 `TreeBuilder::with_observer` 注入的观察者等价，追加后立即参与后续事件（含黑板/状态/tick 事件）。
-- 当前不提供运行期移除观察者（可在 `Observer::on_event` 内部自行忽略事件）。
+- `add_observer` 返回 `ObserverId`（每次追加唯一，从 1 递增）；`remove_observer` 只移除对应运行期观察者，
+  不影响构建期注入的观察者；移除后再次移除同一 ID 返回 `false`。
 
 ## 典型用途
 
@@ -64,3 +66,5 @@ tree.add_observer(Box::new(my_observer)); // 从下一次事件起同步接收�
 中止控制节点子树、越界 `NodeId` 报错。
 
 `crates/playact2/tests/observer_runtime.rs`（1 个）：构建后 `Tree::add_observer` 追加的观察者收到后续 tick、状态与黑板事件。
+
+`crates/playact2/tests/observer_removal.rs`（2 个）：`remove_observer` 停止对应观察者的事件分发、重复移除返回 `false`，以及移除运行期观察者不影响构建期注入的观察者。
