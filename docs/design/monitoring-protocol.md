@@ -86,8 +86,9 @@ tokio::spawn(server.run());
   可通过 `Monitor::with_buffer_capacities(event_capacity, control_capacity)` 自定义事件流/控制通知缓冲容量（默认 1024/256，0 会被钳制为 1）。
 - 快照：`tree_snapshot()` / `blackboard_snapshot()` 返回由初始快照 + 后续事件维护的只读视图。
 - 关闭：`MonitorServer::run_with_shutdown(shutdown_future)` 在 `shutdown` future 完成时返回 `Ok(())`
-  并释放监听套接字、不再接受新连接（`run()` 等价于永不完成的 shutdown；已在处理的连接任务不强杀）。
-  测试 `tests/server_shutdown.rs`（2）：关闭后任务结束且端口释放、已就绪 shutdown 立即返回。
+  并释放监听套接字、不再接受新连接，同时中止并回收所有活动连接任务（`run()` 等价于永不完成的 shutdown）。
+  测试 `tests/server_shutdown.rs`（2）：关闭后任务结束且端口释放、已就绪 shutdown 立即返回；
+  `tests/server_shutdown_connections.rs`（1）：关闭时活动客户端连接被中止/关闭。
 - 注意：核心在端口 `Output`/`InOut::set` 写入、`SetBlackboard`/`UnsetBlackboard` 节点以及
   宿主的 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`
   调用时发出 `BlackboardChanged` 事件；`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入/删除

@@ -124,7 +124,7 @@ impl MonitorServer {
     }
 
     /// 运行接受连接循环，直到 `shutdown` future 完成（返回 `Ok(())`）或发生监听错误；
-    /// 关闭后监听套接字被释放，不再接受新连接。
+    /// 关闭后监听套接字被释放、不再接受新连接，并中止/回收所有活动连接任务。
     pub async fn run_with_shutdown<F>(self, shutdown: F) -> Result<(), MonitorError>
     where
         F: std::future::Future<Output = ()>,
@@ -134,15 +134,21 @@ impl MonitorServer {
             monitor,
             token,
         } = self;
+        let mut connections = tokio::task::JoinSet::new();
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
-                _ = &mut shutdown => return Ok(()),
+                _ = &mut shutdown => {
+                    connections.abort_all();
+                    while connections.join_next().await.is_some() {}
+                    return Ok(());
+                }
+                Some(_) = connections.join_next(), if !connections.is_empty() => {}
                 accepted = listener.accept() => {
                     let (stream, _peer) = accepted?;
                     let monitor = monitor.clone();
                     let token = token.clone();
-                    tokio::spawn(async move {
+                    connections.spawn(async move {
                         let _ = handle_connection(stream, monitor, token).await;
                     });
                 }
