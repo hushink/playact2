@@ -12,6 +12,7 @@ use playact2_xml::{XmlLoader, XmlWriter, write_nodes_model_xml, write_xml};
 
 let loader = XmlLoader::new();
 let def = loader.load(xml_text)?;               // 文本（include 需基准目录）
+let custom = XmlLoader::new().with_include_resolver(MyResolver); // 自定义 <include> 解析
 let strict = XmlLoader::new().with_strict_subtree_ports(); // 模型必填端口缺失报错（默认关闭）
 let def = XmlLoader::with_base_dir(dir).load(xml_text)?;
 let def = loader.load_file("path/to/tree.xml")?; // 文件（include 相对各自文件所在目录解析）
@@ -28,6 +29,24 @@ let tree = factory.instantiate_tree(&def)?;
 ```
 
 `XmlLoader` 实现 `TreeLoader<Source = str>`。
+
+自定义 include 解析通过实现 `IncludeResolver` 提供：
+
+```rust
+use playact2::LoaderError;
+use playact2_xml::{IncludeResolver, ResolvedInclude, XmlLoader};
+
+struct MyResolver;
+impl IncludeResolver for MyResolver {
+    fn resolve(&self, path: &str, base_dir: Option<&std::path::Path>) -> Result<ResolvedInclude, LoaderError> {
+        Ok(ResolvedInclude {
+            canonical_id: format!("mem://{path}"),
+            xml: String::new(),                       // 被包含文档文本
+            base_dir: base_dir.map(std::path::Path::to_path_buf),
+        })
+    }
+}
+```
 
 ## 2. 支持的 XML 特性
 
@@ -54,9 +73,11 @@ let tree = factory.instantiate_tree(&def)?;
   - `_autoremap="true"`（或非 `false`/`0`）保持恒等映射并跳过模型默认端口；`_autoremap="false"`/`0` 照常应用默认值；
   - 默认加载（宽松）不检查无 `default` 端口是否重映射，未重映射的 `{port}` 保持原样；调用 `XmlLoader::with_strict_subtree_ports()` 后，非 `_autoremap` 子树中缺少 `default` 且未显式重映射的模型端口（input/output/inout）报错（错误信息包含子树 ID 与端口名）；`default=""` 与 `_autoremap="true"` 不报错。
 - `<include path="..."/>`：
-  - 解析相对**包含它的文件所在目录**；
+  - 默认解析相对**包含它的文件所在目录**；
   - 用规范化路径去重，支持循环/自包含与重复 include（静默跳过已访问文件）；
-  - 文本加载（`TreeLoader::load`）需要 `XmlLoader::with_base_dir` 或 `load_file`，否则报错。
+  - 文本加载（`TreeLoader::load`）需要 `XmlLoader::with_base_dir` 或 `load_file`，否则报错；
+  - `XmlLoader::with_include_resolver` 可替换为自定义 `IncludeResolver`（虚拟路径/远程加载等）：解析器返回
+    `canonical_id`（去重键）、`xml` 与嵌套 include 的 `base_dir`；其错误原样传播，且同样适用于 `load_models`。
 - `<SubTree ID="..." .../>`：
   - 引用同文档/include 中的 `<BehaviorTree ID="...">`；
   - 其他属性为端口重映射：`port="{name}"` 在子树内替换 `{port}` 指针；`port="literal"` 替换为字面量；嵌套子树的重映射会被外层重映射复合；
@@ -91,7 +112,7 @@ let tree = factory.instantiate_tree(&def)?;
 - 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）：默认加载返回 `LoaderError`（向后兼容）；
   调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
   已知元数据属性 `_description` / `_fullpath` / `_uid` 始终被接受但忽略（不保留）。
-- `<include>` 的远程/自定义路径解析器、命名空间、XSD/Schematron 校验：未实现。
+- 内置远程加载器（可自行实现 `IncludeResolver` 接入）、命名空间、XSD/Schematron 校验：未实现。
 - `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用。
 - 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models` 与 `model_metadata`（模型条目上的 `metadata` 映射，字段名与枚举大小写见 `config-loaders.md`）；重复 metadata key 无法在配置 map 中表达（写出报错）。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
@@ -151,3 +172,8 @@ let tree = factory.instantiate_tree(&def)?;
 - `MetadataFields` 解析为按模型归属的扁平字段并保留 `models` 原值；
 - `MetadataFields` 写出往返、值转义与非法字段名报错；
 - 未知 `MetadataFields` 子元素与带子元素的 `Metadata` 报错。
+
+`crates/playact2-xml/tests/xml_include_resolver.rs`（3 个测试）：
+- 自定义 `IncludeResolver` 解析嵌套 include（传入 `base_dir`）并按 `canonical_id` 跳过循环包含；
+- 解析器错误原样传播；
+- `load_models` 同样通过自定义解析器合并被包含文档的模型。

@@ -2,7 +2,8 @@
 //!
 //! 读取 `<root BTCPP_format="4" main_tree_to_execute="...">` 文档：
 //! - `<BehaviorTree ID="...">` 树定义（可多个）；
-//! - `<include path="..."/>` 递归包含（相对被包含文件所在目录解析，循环包含自动跳过）；
+//! - `<include path="..."/>` 递归包含（默认相对被包含文件所在目录解析，循环包含自动跳过；
+//!   可通过 [`XmlLoader::with_include_resolver`] 注入自定义 [`IncludeResolver`]）；
 //! - `<SubTree ID="..." .../>` 子树展开：端口重映射（`{name}` 指针替换与字面量替换）、
 //!   嵌套子树组合、递归子树检测；展开后生成 `SubTree` 节点包裹子树根；
 //! - `<TreeNodesModel>` 元数据解析为 `TreeDefinition.models`（Action/Condition/Control/Decorator/SubTree
@@ -21,8 +22,10 @@ mod writer;
 pub use writer::{XmlWriter, write_nodes_model_xml, write_xml};
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use playact2::{
     LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
@@ -30,12 +33,71 @@ use playact2::{
     TreeLoader, is_condition_attribute,
 };
 
+/// `<include path="...">` 解析结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedInclude {
+    /// 用于循环/重复包含去重的规范标识（相同标识只加载一次）。
+    pub canonical_id: String,
+    /// 被包含文档的 XML 文本。
+    pub xml: String,
+    /// 解析该文档内嵌套 `<include>` 时传入的基准目录。
+    pub base_dir: Option<PathBuf>,
+}
+
+/// `<include>` 内容解析器抽象（可替换默认的文件系统解析，以支持虚拟路径/远程加载）。
+pub trait IncludeResolver: Send + Sync {
+    /// 解析 `path`（相对 `base_dir`）；错误由调用方直接作为 `LoaderError` 返回。
+    fn resolve(&self, path: &str, base_dir: Option<&Path>) -> Result<ResolvedInclude, LoaderError>;
+}
+
+fn resolve_filesystem_include(
+    path: &str,
+    base_dir: Option<&Path>,
+) -> Result<ResolvedInclude, LoaderError> {
+    let base = base_dir.ok_or_else(|| {
+        LoaderError::new(format!(
+            "<include path=\"{path}\"> requires a base directory; \
+             use XmlLoader::with_base_dir or XmlLoader::load_file"
+        ))
+    })?;
+    let joined = base.join(path);
+    let canonical = fs::canonicalize(&joined).map_err(|err| {
+        LoaderError::new(format!(
+            "failed to resolve include '{}': {err}",
+            joined.display()
+        ))
+    })?;
+    let xml = fs::read_to_string(&canonical).map_err(|err| {
+        LoaderError::new(format!(
+            "failed to read include '{}': {err}",
+            canonical.display()
+        ))
+    })?;
+    Ok(ResolvedInclude {
+        canonical_id: canonical.to_string_lossy().into_owned(),
+        xml,
+        base_dir: canonical.parent().map(Path::to_path_buf),
+    })
+}
+
 /// BehaviorTree.CPP v4 兼容 XML 加载器。
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct XmlLoader {
     base_dir: Option<PathBuf>,
     script_conditions: bool,
     strict_subtree_ports: bool,
+    include_resolver: Option<Arc<dyn IncludeResolver>>,
+}
+
+impl fmt::Debug for XmlLoader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("XmlLoader")
+            .field("base_dir", &self.base_dir)
+            .field("script_conditions", &self.script_conditions)
+            .field("strict_subtree_ports", &self.strict_subtree_ports)
+            .field("include_resolver", &self.include_resolver.is_some())
+            .finish()
+    }
 }
 
 impl XmlLoader {
@@ -47,9 +109,18 @@ impl XmlLoader {
     pub fn with_base_dir(dir: impl Into<PathBuf>) -> Self {
         Self {
             base_dir: Some(dir.into()),
-            script_conditions: false,
-            strict_subtree_ports: false,
+            ..Self::default()
         }
+    }
+
+    /// 使用自定义 `<include>` 解析器（替代默认文件系统解析）；解析器接收的 `base_dir`
+    /// 来自顶层 `with_base_dir`/`load_file` 或上一层 `ResolvedInclude::base_dir`。
+    pub fn with_include_resolver<R>(mut self, resolver: R) -> Self
+    where
+        R: IncludeResolver + 'static,
+    {
+        self.include_resolver = Some(Arc::new(resolver));
+        self
     }
 
     /// 启用前后置条件脚本属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、
@@ -81,17 +152,25 @@ impl XmlLoader {
         let text = fs::read_to_string(&canonical).map_err(|err| {
             LoaderError::new(format!("failed to read '{}': {err}", canonical.display()))
         })?;
-        let mut ctx =
-            ParseContext::new(base_dir, self.script_conditions, self.strict_subtree_ports);
-        ctx.visited.insert(canonical);
+        let mut ctx = ParseContext::new(
+            base_dir,
+            self.script_conditions,
+            self.strict_subtree_ports,
+            self.include_resolver.clone(),
+        );
+        ctx.visited.insert(canonical.to_string_lossy().into_owned());
         let main = ctx.parse_document(&text, true)?;
         ctx.finish(main)
     }
 
     fn load_text(&self, xml: &str) -> Result<TreeDefinition, LoaderError> {
         let base_dir = self.base_dir.clone();
-        let mut ctx =
-            ParseContext::new(base_dir, self.script_conditions, self.strict_subtree_ports);
+        let mut ctx = ParseContext::new(
+            base_dir,
+            self.script_conditions,
+            self.strict_subtree_ports,
+            self.include_resolver.clone(),
+        );
         let main = ctx.parse_document(xml, true)?;
         ctx.finish(main)
     }
@@ -102,6 +181,7 @@ impl XmlLoader {
             self.base_dir.clone(),
             self.script_conditions,
             self.strict_subtree_ports,
+            self.include_resolver.clone(),
         );
         ctx.parse_document(xml, true)?;
         Ok(ctx.models)
@@ -120,14 +200,20 @@ struct ParseContext {
     trees: HashMap<String, NodeDef>,
     models: Vec<NodeModel>,
     model_metadata: Vec<ModelMetadata>,
-    visited: HashSet<PathBuf>,
+    visited: HashSet<String>,
     base_dir: Option<PathBuf>,
     script_conditions: bool,
     strict_subtree_ports: bool,
+    include_resolver: Option<Arc<dyn IncludeResolver>>,
 }
 
 impl ParseContext {
-    fn new(base_dir: Option<PathBuf>, script_conditions: bool, strict_subtree_ports: bool) -> Self {
+    fn new(
+        base_dir: Option<PathBuf>,
+        script_conditions: bool,
+        strict_subtree_ports: bool,
+        include_resolver: Option<Arc<dyn IncludeResolver>>,
+    ) -> Self {
         Self {
             trees: HashMap::new(),
             models: Vec::new(),
@@ -136,6 +222,7 @@ impl ParseContext {
             base_dir,
             script_conditions,
             strict_subtree_ports,
+            include_resolver,
         }
     }
 
@@ -338,32 +425,17 @@ impl ParseContext {
                 "<include> requires a non-empty 'path' attribute",
             ));
         }
-        let base = self.base_dir.clone().ok_or_else(|| {
-            LoaderError::new(format!(
-                "<include path=\"{path_attr}\"> requires a base directory; \
-                 use XmlLoader::with_base_dir or XmlLoader::load_file"
-            ))
-        })?;
-        let joined = base.join(path_attr);
-        let canonical = fs::canonicalize(&joined).map_err(|err| {
-            LoaderError::new(format!(
-                "failed to resolve include '{}': {err}",
-                joined.display()
-            ))
-        })?;
-        if !self.visited.insert(canonical.clone()) {
-            // 已加载过的文件（包括循环包含）直接跳过。
+        let resolved = match &self.include_resolver {
+            Some(resolver) => resolver.resolve(path_attr, self.base_dir.as_deref())?,
+            None => resolve_filesystem_include(path_attr, self.base_dir.as_deref())?,
+        };
+        if !self.visited.insert(resolved.canonical_id) {
+            // 已加载过的文档（包括循环包含）直接跳过。
             return Ok(());
         }
-        let text = fs::read_to_string(&canonical).map_err(|err| {
-            LoaderError::new(format!(
-                "failed to read include '{}': {err}",
-                canonical.display()
-            ))
-        })?;
         let previous_base = self.base_dir.clone();
-        self.base_dir = canonical.parent().map(Path::to_path_buf);
-        let result = self.parse_document(&text, false);
+        self.base_dir = resolved.base_dir;
+        let result = self.parse_document(&resolved.xml, false);
         self.base_dir = previous_base;
         result.map(|_| ())
     }
