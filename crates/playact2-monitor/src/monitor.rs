@@ -36,6 +36,7 @@ struct MonitorState {
 struct RecordingState {
     active: bool,
     events: Vec<MonitorEvent>,
+    limit: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -109,7 +110,11 @@ impl MonitorInner {
         }
         {
             let mut recording = self.recording.lock().unwrap();
-            if recording.active {
+            if recording.active
+                && recording
+                    .limit
+                    .is_none_or(|limit| recording.events.len() < limit)
+            {
                 let converted = self.monitor_event(event.clone());
                 recording.events.push(converted);
             }
@@ -611,6 +616,12 @@ impl Monitor {
     }
 
     // ----- 录制 -----
+
+    /// 设置录制事件上限（`None` 表示不限制）；达到上限后后续事件不再追加，直到下一次
+    /// `start_recording` 清空缓冲区。对已录制事件不做截断。
+    pub fn set_recording_limit(&self, limit: Option<usize>) {
+        self.inner.recording.lock().unwrap().limit = limit;
+    }
 
     /// 开始录制（清空旧缓冲区），记录后续观察者事件。
     pub fn start_recording(&self) {
