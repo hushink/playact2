@@ -25,8 +25,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
+pub use playact2::TreeDocument;
 use playact2::{
-    Factory, LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
+    LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
     PortModelDirection, PortValueDef, TreeDefinition, TreeLoader,
 };
 use serde::de::{MapAccess, Visitor};
@@ -227,35 +228,6 @@ struct TreeConfig {
     subtrees: Vec<TreeConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     models: Vec<ModelConfig>,
-}
-
-/// 多树文档：主树定义 + 可注册到 `Factory` 的子树定义列表。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeDocument {
-    pub main: TreeDefinition,
-    pub subtrees: Vec<TreeDefinition>,
-}
-
-impl TreeDocument {
-    pub fn new(main: TreeDefinition) -> Self {
-        Self {
-            main,
-            subtrees: Vec::new(),
-        }
-    }
-
-    pub fn with_subtree(mut self, def: TreeDefinition) -> Self {
-        self.subtrees.push(def);
-        self
-    }
-
-    /// 把全部子树定义注册到 `Factory`（等价于逐个调用 `register_tree_definition`）。
-    pub fn register_subtrees(&self, factory: &mut Factory) -> Result<(), LoaderError> {
-        for subtree in &self.subtrees {
-            factory.register_tree_definition(subtree.clone())?;
-        }
-        Ok(())
-    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

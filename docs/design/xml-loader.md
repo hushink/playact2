@@ -17,6 +17,9 @@ let validated = XmlLoader::new().with_validator(MyValidator); // 自定义文档
 let strict = XmlLoader::new().with_strict_subtree_ports(); // 模型必填端口缺失报错（默认关闭）
 let def = XmlLoader::with_base_dir(dir).load(xml_text)?;
 let def = loader.load_file("path/to/tree.xml")?; // 文件（include 相对各自文件所在目录解析）
+let doc = loader.load_document(xml_text)?;       // 多树文档：main + 其余 BehaviorTree 定义（子树展开）
+let doc = loader.load_document_file("path/to/tree.xml")?; // 从文件加载多树文档
+// TreeDocument { main, subtrees } 由 playact2 核心提供，playact2_config 亦 re-export；doc.register_subtrees(&mut factory)
 let models = loader.load_models(xml_text)?;      // 仅提取 TreeNodesModel（支持完整树文档或无树模型文档）
 let models = loader.load_models_file("models.xml")?; // 从文件加载模型（include 相对文件目录解析）
 
@@ -191,3 +194,7 @@ impl IncludeResolver for MyResolver {
 `crates/playact2-xml/tests/xml_validator.rs`（2 个测试）：
 - 自定义 `XmlValidator` 对根文档与每个被包含文档各调用一次（解析前）；
 - 被包含文档校验失败时错误中止加载，`load_models` 同样经过校验。
+
+`crates/playact2-xml/tests/xml_document.rs`（2 个测试）：
+- `load_document` 返回主树与其余 `BehaviorTree` 定义（子树展开、模型/元数据附带，可 `register_subtrees` 注册）；
+- `load_document_file` 解析相对 `<include>` 并包含被包含文件中的子树定义。

@@ -1,6 +1,36 @@
 //! 格式无关的树定义 IR 与加载器抽象。
 
 use crate::api::error::LoaderError;
+use crate::api::registry::Factory;
+
+/// 多树文档：主树定义 + 可注册到 `Factory` 的子树定义列表。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeDocument {
+    pub main: TreeDefinition,
+    pub subtrees: Vec<TreeDefinition>,
+}
+
+impl TreeDocument {
+    pub fn new(main: TreeDefinition) -> Self {
+        Self {
+            main,
+            subtrees: Vec::new(),
+        }
+    }
+
+    pub fn with_subtree(mut self, def: TreeDefinition) -> Self {
+        self.subtrees.push(def);
+        self
+    }
+
+    /// 把全部子树定义注册到 `Factory`（等价于逐个调用 `register_tree_definition`）。
+    pub fn register_subtrees(&self, factory: &mut Factory) -> Result<(), LoaderError> {
+        for subtree in &self.subtrees {
+            factory.register_tree_definition(subtree.clone())?;
+        }
+        Ok(())
+    }
+}
 
 /// 行为树定义（格式无关）。
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -32,7 +32,7 @@ use std::sync::Arc;
 use playact2::{
     LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
     PortModelDirection, PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition,
-    TreeLoader, is_condition_attribute,
+    TreeDocument, TreeLoader, is_condition_attribute,
 };
 
 /// `<include path="...">` 解析结果。
@@ -172,6 +172,35 @@ impl XmlLoader {
         ctx.visited.insert(canonical.to_string_lossy().into_owned());
         let main = ctx.parse_document(&text, true)?;
         ctx.finish(main)
+    }
+
+    /// 从文本加载多树文档：主树 + 文档中其余 `<BehaviorTree>` 定义（子树均已展开）。
+    pub fn load_document(&self, xml: &str) -> Result<TreeDocument, LoaderError> {
+        let mut ctx = ParseContext::new(
+            self.base_dir.clone(),
+            self.script_conditions,
+            self.strict_subtree_ports,
+            self.include_resolver.clone(),
+            self.validator.clone(),
+        );
+        let main = ctx.parse_document(xml, true)?;
+        ctx.finish_document(main)
+    }
+
+    /// 从文件加载多树文档；`<include>` 相对各自所在文件目录解析。
+    pub fn load_document_file(&self, path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
+        let (canonical, text) = read_source_file(path.as_ref())?;
+        let base_dir = canonical.parent().map(Path::to_path_buf);
+        let mut ctx = ParseContext::new(
+            base_dir,
+            self.script_conditions,
+            self.strict_subtree_ports,
+            self.include_resolver.clone(),
+            self.validator.clone(),
+        );
+        ctx.visited.insert(canonical.to_string_lossy().into_owned());
+        let main = ctx.parse_document(&text, true)?;
+        ctx.finish_document(main)
     }
 
     fn load_text(&self, xml: &str) -> Result<TreeDefinition, LoaderError> {
@@ -514,7 +543,7 @@ impl ParseContext {
         Ok(())
     }
 
-    fn finish(self, main: Option<String>) -> Result<TreeDefinition, LoaderError> {
+    fn resolve_main_id(&self, main: Option<String>) -> Result<String, LoaderError> {
         let main_id = match main {
             Some(id) => id,
             None => {
@@ -527,17 +556,54 @@ impl ParseContext {
                 }
             }
         };
-        let Some(raw_root) = self.trees.get(&main_id) else {
+        if !self.trees.contains_key(&main_id) {
             return Err(LoaderError::new(format!(
                 "main_tree_to_execute references unknown BehaviorTree '{main_id}'"
             )));
-        };
+        }
+        Ok(main_id)
+    }
+
+    fn finish(self, main: Option<String>) -> Result<TreeDefinition, LoaderError> {
+        let main_id = self.resolve_main_id(main)?;
+        let raw_root = &self.trees[&main_id];
         let mut stack = vec![main_id.clone()];
         let remap = HashMap::new();
         let expanded = self.expand_node(raw_root, &remap, &mut stack)?;
         Ok(TreeDefinition::new(main_id, expanded)
             .with_models(self.models)
             .with_model_metadata(self.model_metadata))
+    }
+
+    fn finish_document(self, main: Option<String>) -> Result<TreeDocument, LoaderError> {
+        let main_id = self.resolve_main_id(main)?;
+        let raw_root = &self.trees[&main_id];
+        let mut stack = vec![main_id.clone()];
+        let expanded_main = self.expand_node(raw_root, &HashMap::new(), &mut stack)?;
+        let models = self.models.clone();
+        let metadata = self.model_metadata.clone();
+        let main_def = TreeDefinition::new(main_id.clone(), expanded_main)
+            .with_models(models.clone())
+            .with_model_metadata(metadata.clone());
+        let mut subtree_ids: Vec<String> = self
+            .trees
+            .keys()
+            .filter(|id| **id != main_id)
+            .cloned()
+            .collect();
+        subtree_ids.sort();
+        let mut document = TreeDocument::new(main_def);
+        for id in subtree_ids {
+            let root = &self.trees[&id];
+            let mut stack = vec![id.clone()];
+            let expanded = self.expand_node(root, &HashMap::new(), &mut stack)?;
+            document.subtrees.push(
+                TreeDefinition::new(id, expanded)
+                    .with_models(models.clone())
+                    .with_model_metadata(metadata.clone()),
+            );
+        }
+        Ok(document)
     }
 
     fn expand_node(

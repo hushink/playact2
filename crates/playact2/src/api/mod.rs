@@ -14,7 +14,7 @@ pub use guard::{ConditionCompiler, Guard, GuardId, GuardOutcome, GuardScope, Hoo
 pub use key::Key;
 pub use loader::{
     ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel, PortModelDirection,
-    PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition, TreeLoader,
+    PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition, TreeDocument, TreeLoader,
     is_condition_attribute,
 };
 pub use manifest::{
