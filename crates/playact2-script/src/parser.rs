@@ -663,10 +663,7 @@ impl Parser {
     /// Precedence levels: `||` < `&&` < comparisons < `| ^` < `&` < `..` < `+ -` < `* / %` < unary.
     fn parse_binary(&mut self, depth: usize, min_prec: u8) -> Result<Expr, ScriptError> {
         let mut left = self.parse_unary(depth)?;
-        loop {
-            let Some((op, prec)) = self.peek_binary_op() else {
-                break;
-            };
+        while let Some((op, prec)) = self.peek_binary_op() {
             if prec < min_prec {
                 break;
             }
