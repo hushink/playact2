@@ -141,11 +141,14 @@ CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-file
 
 ### 发布
 
-发布由 `.github/workflows/release-plz.yml` 驱动（release-plz 0.4.3）：
+发布由 `.github/workflows/release-plz.yml` 驱动（release-plz 0.4.3），并且必须经过 release PR 审核后才会发布：
 
-- 推送到 `main` 后，`release-pr` 根据 conventional commits 更新版本与各 crate 的 `CHANGELOG.md` 并创建或更新 release PR；`release` 发布 `Cargo.toml` 中尚未发布到 crates.io 的版本，并创建 tag 与 GitHub Release。
-- 需要在仓库 Secrets 配置 `CARGO_REGISTRY_TOKEN`。默认 `GITHUB_TOKEN` 创建的 release PR 不会触发其他工作流；如需在 release PR 上运行检查，请改用 PAT 或 GitHub App token。
+- 推送到 `main` 后，`release-pr` 根据 conventional commits 更新版本与各 crate 的 `CHANGELOG.md` 并创建或更新 release PR；只有合并该 release PR 后，`release` 任务才会发布版本、创建 tag 与 GitHub Release（`release_always = false`）。
+- release PR 必须使用 **Create a merge commit** 合并，不能使用 squash 或 rebase，否则无法识别 release PR 与提交的关联。
+- release PR 由 `RELEASE_PLZ_TOKEN`（fine-grained PAT，需 Contents 与 Pull requests 读写权限）创建，因此会正常触发其他工作流（如 license 检查）。仅使用默认 `GITHUB_TOKEN` 时不会触发这些工作流。
 - 所有 crate 共用 `[workspace.package].version` 并一起发布；`0.x` 下 `feat:` 默认只递增 patch，API 破坏由 `cargo-semver-checks` 检测，必要时可用 `release-plz set-version` 覆盖。
+- 首次发布同样通过 GitHub Actions 完成：设置仓库 Variable `RELEASE_PLZ_FIRST_PUBLISH=true` 与 Secret `CARGO_REGISTRY_TOKEN`，release 任务在 release PR 合并后使用 registry token 发布所有新 crate（crates.io Trusted Publishing 不能创建全新 crate）。
+- 首次发布完成后，将 `RELEASE_PLZ_FIRST_PUBLISH` 设为 `false` 或删除，并移除 `CARGO_REGISTRY_TOKEN`；后续发布使用 crates.io Trusted Publishing（OIDC，job 已声明 `id-token: write`）。需在 crates.io 为每个 crate 配置 Trusted Publishing，指向仓库 `hushink/playact2` 与工作流 `release-plz.yml`。
 - 本地预览版本与 changelog 改动：`release-plz update --allow-dirty`（已发布版本需要安装 `cargo-semver-checks`）。
 
 ## 许可与归属

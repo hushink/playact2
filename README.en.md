@@ -141,11 +141,14 @@ After changing dependencies, run `generate` to refresh each crate's `LICENSE` an
 
 ### Releasing
 
-Releases are driven by `.github/workflows/release-plz.yml` (release-plz 0.4.3):
+Releases are driven by `.github/workflows/release-plz.yml` (release-plz 0.4.3) and only happen after a release PR is reviewed and merged:
 
-- On pushes to `main`, `release-pr` updates versions and each crate's `CHANGELOG.md` from conventional commits and opens or updates the release PR; `release` publishes versions present in `Cargo.toml` that are not yet on crates.io and creates the tags and GitHub Releases.
-- Configure `CARGO_REGISTRY_TOKEN` in repository Secrets. A release PR created with the default `GITHUB_TOKEN` does not trigger other workflows; use a PAT or GitHub App token if checks must run on the release PR.
+- On pushes to `main`, `release-pr` updates versions and each crate's `CHANGELOG.md` from conventional commits and opens or updates the release PR; the `release` job publishes, tags, and creates GitHub Releases only after that release PR is merged (`release_always = false`).
+- Merge release PRs with **Create a merge commit**, not squash or rebase; otherwise the PR-to-commit association cannot be detected.
+- Release PRs are created with `RELEASE_PLZ_TOKEN` (a fine-grained PAT with Contents and Pull requests read/write), so other workflows such as the license checks are triggered normally. The default `GITHUB_TOKEN` would not trigger them.
 - All crates share `[workspace.package].version` and are released together. On `0.x`, `feat:` commits bump the patch version by default; `cargo-semver-checks` detects API breakage, and `release-plz set-version` can override the computed version when needed.
+- The first release also runs through GitHub Actions: set repository Variable `RELEASE_PLZ_FIRST_PUBLISH=true` and Secret `CARGO_REGISTRY_TOKEN`; after the release PR is merged, the release job publishes all new crates with the registry token (crates.io trusted publishing cannot create brand-new crates).
+- After the first release, set `RELEASE_PLZ_FIRST_PUBLISH=false` or delete it and remove `CARGO_REGISTRY_TOKEN`; subsequent releases use crates.io Trusted Publishing (OIDC via `id-token: write`). Configure trusted publishing in crates.io for every crate, pointing at repository `hushink/playact2` and workflow `release-plz.yml`.
 - Preview local version and changelog edits with `release-plz update --allow-dirty` (`cargo-semver-checks` is required once a version has been published).
 
 ## License and attribution

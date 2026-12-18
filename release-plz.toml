@@ -1,10 +1,8 @@
 [workspace]
-# Default release strategy: release-pr opens/updates the release PR on every
-# push to main, and release publishes any version present in Cargo.toml that
-# is not yet on crates.io. All crates inherit [workspace.package].version and
-# are released together; on 0.x, feat commits bump the patch version unless
-# cargo-semver-checks detects an API break.
-release_always = true
+# Publish only after a reviewed release PR is merged (GitHub only). The release
+# PR must be merged with a merge commit, not squash/rebase, so the latest commit
+# on main stays associated with the `release-plz-` branch.
+release_always = false
 publish = true
 semver_check = true
 repo_url = "https://github.com/hushink/playact2"
