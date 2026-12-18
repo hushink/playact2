@@ -55,6 +55,9 @@ jobs:
   release-plz-pr:
     name: Release-plz PR
     runs-on: ubuntu-latest
+    # Wait for publishing/tagging to finish; otherwise release-pr can observe the
+    # pre-publish registry state and open a duplicate PR for the same version.
+    needs: release-plz-release
     if: github.repository_owner == 'hushink'
     permissions:
       contents: write
