@@ -90,6 +90,7 @@ done = Some(true)
 |---|---|
 | `cargo run -p playact2 --example quick_start` | 派生自定义节点、黑板输入输出、`seq()` |
 | `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针 |
+| `cargo run -p playact2 --example nested_subtree` | 纯代码三层嵌套子树（`SubTreeRef`）、模型默认端口与逐层复合重映射 |
 | `cargo run -p playact2 --example closure_nodes` | `action_fn`/`condition_fn`/`decorator_fn`、`FnNode`、闭包 Guard/Hook 与异步闭包节点 |
 | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |

@@ -90,6 +90,7 @@ done = Some(true)
 |---|---|
 | `cargo run -p playact2 --example quick_start` | Deriving a custom node, blackboard input/output, `seq()` |
 | `cargo run -p playact2 --example simple_nodes` | Closure nodes, `SimplePorts`, `{key}` pointers |
+| `cargo run -p playact2 --example nested_subtree` | Pure-code three-level nested subtrees (`SubTreeRef`), model default ports, layer-by-layer remapping |
 | `cargo run -p playact2 --example closure_nodes` | `action_fn`/`condition_fn`/`decorator_fn`, `FnNode`, closure Guard/Hook, async closure node |
 | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |

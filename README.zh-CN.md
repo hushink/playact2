@@ -110,7 +110,8 @@ fn main() -> Result<(), Error> {
 | 组合节点 | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | 装饰节点 | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | 子树 | `cargo run -p playact2-xml --example subtree_usage` | 多树 XML、端口重映射、子树边界与报告 |
-| 嵌套子树 | `cargo run -p playact2-xml --example nested_subtree_usage` | 三层嵌套 `<SubTree>`、模型默认端口、逐层复合重映射 |
+| 嵌套子树（XML） | `cargo run -p playact2-xml --example nested_subtree_usage` | 三层嵌套 `<SubTree>`、模型默认端口、逐层复合重映射 |
+| 嵌套子树（代码） | `cargo run -p playact2 --example nested_subtree` | 纯 Rust `SubTreeRef` 三层嵌套、模型默认端口、逐层复合重映射 |
 
 ## 与上游的主要差异（有意改进）
 

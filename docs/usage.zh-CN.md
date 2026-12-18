@@ -1039,7 +1039,7 @@ tree.tick_once()?;
 
   <BehaviorTree ID="Main">
     <Sequence>
-      <SetBlackboard value="北门" output_key="mission_target"/>
+      <SetBlackboard value="North Gate" output_key="mission_target"/>
       <SubTree ID="Mission"/>
     </Sequence>
   </BehaviorTree>
@@ -1077,10 +1077,14 @@ tree.tick_once()?;
 - `Mission` 内部的 `Recon`/`Assault` 再对 `{target}`/`{report}` 重映射，展开时逐层复合：`Assault` 的
   `report="{report}"` 经 `Mission` 落到 `{mission_report}`，而 `{recon_report}`、`{scout_report}` 保持各自局部键。
 - 展开结果保留每层 `SubTree` 包装边界，例如 `Sequence/Mission/Sequence/Recon/Scout` 与
-  `Sequence/Mission/Sequence/Assault/Sequence/Strike`；示例输出 `recon_report = "侦察完成：北门"`、
-  `scout_report = "侦察完成：北门"`、`mission_report = "突击完成：北门"`。
+  `Sequence/Mission/Sequence/Assault/Sequence/Strike`；示例输出 `recon_report = "Recon complete: North Gate"`、
+  `scout_report = "Recon complete: North Gate"`、`mission_report = "Assault complete: North Gate"`。
 
 ### 11.3 运行期 `SubTreeRef` 解析（分文件/动态注册）
+
+纯 Rust 代码定义三层嵌套子树、逐层端口重映射与模型默认端口的完整可运行示例：
+[`crates/playact2/examples/nested_subtree.rs`](../crates/playact2/examples/nested_subtree.rs)
+（`cargo run -p playact2 --example nested_subtree`）。
 
 ```rust
 let mut factory = Factory::new();
@@ -1799,6 +1803,7 @@ loop {
 | [`composite_nodes`](../crates/playact2/examples/composite_nodes.rs) | `playact2` · `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | [`decorator_nodes`](../crates/playact2/examples/decorator_nodes.rs) | `playact2` · `cargo run -p playact2 --example decorator_nodes` | Inverter/Force*/Repeat/Retry/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | [`simple_nodes`](../crates/playact2/examples/simple_nodes.rs) | `playact2` · `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针、`Factory` 实例化 |
+| [`nested_subtree`](../crates/playact2/examples/nested_subtree.rs) | `playact2` · `cargo run -p playact2 --example nested_subtree` | 纯代码三层嵌套子树（`SubTreeRef`）、模型默认端口与逐层复合重映射 |
 | [`closure_nodes`](../crates/playact2/examples/closure_nodes.rs) | `playact2` · `cargo run -p playact2 --example closure_nodes` | `action_fn`/`condition_fn`/`decorator_fn`、`FnNode`、闭包 Guard/Hook 与异步闭包节点 |
 | [`runtime_features`](../crates/playact2/examples/runtime_features.rs) | `playact2` · `cargo run -p playact2 --example runtime_features` | 注入时钟、观察者、Guard/Hook、快照/访问器、黑板备份恢复、可中断 sleep |
 | [`load_tree`](../crates/playact2-xml/examples/load_tree.rs) | `playact2-xml` · `cargo run -p playact2-xml --example load_tree` | XML 多树文档、`<SubTree>`、默认命名空间写出 |

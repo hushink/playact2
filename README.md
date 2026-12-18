@@ -110,7 +110,8 @@ Common examples (run from the repository root):
 | Composite nodes | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | Decorator nodes | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | Subtrees | `cargo run -p playact2-xml --example subtree_usage` | Multi-tree XML, port remapping, subtree boundaries and reports |
-| Nested subtrees | `cargo run -p playact2-xml --example nested_subtree_usage` | Three-level `<SubTree>` nesting, model default ports, layer-by-layer remapping |
+| Nested subtrees (XML) | `cargo run -p playact2-xml --example nested_subtree_usage` | Three-level `<SubTree>` nesting, model default ports, layer-by-layer remapping |
+| Nested subtrees (code) | `cargo run -p playact2 --example nested_subtree` | Pure-Rust three-level `SubTreeRef` nesting, model default ports, layer-by-layer remapping |
 
 ## Intentional differences from upstream
 

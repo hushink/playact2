@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
   <BehaviorTree ID="Main">
     <Sequence>
-      <SetBlackboard value="北门" output_key="mission_target"/>
+      <SetBlackboard value="North Gate" output_key="mission_target"/>
       <SubTree ID="Mission"/>
     </Sequence>
   </BehaviorTree>
@@ -75,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move |ctx, ports| {
             let path = ctx.full_path().to_string();
             let target: String = ports.get(ctx, "target")?;
-            let report = format!("侦察完成：{target}");
+            let report = format!("Recon complete: {target}");
             ports.set(ctx, "report", report.clone())?;
             scout_trace
                 .lock()
@@ -90,7 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move |ctx, ports| {
             let path = ctx.full_path().to_string();
             let target: String = ports.get(ctx, "target")?;
-            let report = format!("突击完成：{target}");
+            let report = format!("Assault complete: {target}");
             ports.set(ctx, "report", report.clone())?;
             strike_trace
                 .lock()
@@ -120,16 +120,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     assert_eq!(
         tree.blackboard().get(&Key::<String>::new("recon_report"))?,
-        Some("侦察完成：北门".to_string())
+        Some("Recon complete: North Gate".to_string())
     );
     assert_eq!(
         tree.blackboard().get(&Key::<String>::new("scout_report"))?,
-        Some("侦察完成：北门".to_string())
+        Some("Recon complete: North Gate".to_string())
     );
     assert_eq!(
         tree.blackboard()
             .get(&Key::<String>::new("mission_report"))?,
-        Some("突击完成：北门".to_string())
+        Some("Assault complete: North Gate".to_string())
     );
 
     // Nested wrappers remain in full paths so monitoring/tracing can tell which subtree ran.

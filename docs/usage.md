@@ -1038,7 +1038,7 @@ Full source: [`crates/playact2-xml/examples/nested_subtree_usage.rs`](../crates/
 
   <BehaviorTree ID="Main">
     <Sequence>
-      <SetBlackboard value="北门" output_key="mission_target"/>
+      <SetBlackboard value="North Gate" output_key="mission_target"/>
       <SubTree ID="Mission"/>
     </Sequence>
   </BehaviorTree>
@@ -1076,10 +1076,14 @@ tree.tick_once()?;
 - `Recon`/`Assault` inside `Mission` remap `{target}`/`{report}` again; expansion composes them layer by layer:
   `Assault`'s `report="{report}"` becomes `{mission_report}` through `Mission`, while `{recon_report}` and `{scout_report}` stay local to their branches.
 - The expanded tree keeps a `SubTree` wrapper boundary at every level, e.g. `Sequence/Mission/Sequence/Recon/Scout` and
-  `Sequence/Mission/Sequence/Assault/Sequence/Strike`; the example prints `recon_report = "侦察完成：北门"`,
-  `scout_report = "侦察完成：北门"`, `mission_report = "突击完成：北门"`.
+  `Sequence/Mission/Sequence/Assault/Sequence/Strike`; the example prints `recon_report = "Recon complete: North Gate"`,
+  `scout_report = "Recon complete: North Gate"`, `mission_report = "Assault complete: North Gate"`.
 
 ### 11.3 Runtime `SubTreeRef` Resolution (Separate Files/Dynamic Registration)
+
+A complete runnable pure-Rust example defining three-level nested subtrees, layer-by-layer port remapping, and model default ports:
+[`crates/playact2/examples/nested_subtree.rs`](../crates/playact2/examples/nested_subtree.rs)
+(`cargo run -p playact2 --example nested_subtree`).
 
 ```rust
 let mut factory = Factory::new();
@@ -1802,6 +1806,7 @@ All examples can be compiled and run independently (`cargo run -p <crate> --exam
 | [`composite_nodes`](../crates/playact2/examples/composite_nodes.rs) | `playact2` · `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | [`decorator_nodes`](../crates/playact2/examples/decorator_nodes.rs) | `playact2` · `cargo run -p playact2 --example decorator_nodes` | Inverter/Force*/Repeat/Retry/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | [`simple_nodes`](../crates/playact2/examples/simple_nodes.rs) | `playact2` · `cargo run -p playact2 --example simple_nodes` | Closure nodes, `SimplePorts`, `{key}` pointers, `Factory` instantiation |
+| [`nested_subtree`](../crates/playact2/examples/nested_subtree.rs) | `playact2` · `cargo run -p playact2 --example nested_subtree` | Pure-code three-level nested subtrees (`SubTreeRef`), model default ports, layer-by-layer remapping |
 | [`closure_nodes`](../crates/playact2/examples/closure_nodes.rs) | `playact2` · `cargo run -p playact2 --example closure_nodes` | `action_fn`/`condition_fn`/`decorator_fn`, `FnNode`, closure Guard/Hook, async closure node |
 | [`runtime_features`](../crates/playact2/examples/runtime_features.rs) | `playact2` · `cargo run -p playact2 --example runtime_features` | Injected clock, observers, Guard/Hook, snapshots/visitors, blackboard backup/restore, interruptible sleep |
 | [`load_tree`](../crates/playact2-xml/examples/load_tree.rs) | `playact2-xml` · `cargo run -p playact2-xml --example load_tree` | XML multi-tree document, `<SubTree>`, writing with default namespace |
