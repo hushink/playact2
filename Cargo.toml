@@ -24,7 +24,7 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 
 [workspace.package]
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 rust-version = "1.95"
 authors = ["weilanzhuan@gmail.com"]
