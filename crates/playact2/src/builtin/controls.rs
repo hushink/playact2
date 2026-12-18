@@ -1248,14 +1248,12 @@ impl Node for Finally {
                 if timeout_msec > 10 {
                     let deadline = Instant::now() + Duration::from_millis(timeout_msec);
                     loop {
-                        let now = Instant::now();
-                        if now >= deadline {
+                        // Check the scheduled tick time before sleeping, so a delayed wake-up still ticks once.
+                        let next_tick = Instant::now() + Duration::from_millis(10);
+                        if next_tick > deadline {
                             break;
                         }
-                        std::thread::sleep((deadline - now).min(Duration::from_millis(10)));
-                        if Instant::now() >= deadline {
-                            break;
-                        }
+                        std::thread::sleep(next_tick.saturating_duration_since(Instant::now()));
                         match ctx.tick_child(1) {
                             Ok(TickOutcome::Running) => {}
                             _ => {
