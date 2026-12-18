@@ -27,8 +27,8 @@ pub use queue::{ConsumeQueue, PopFromQueue, QueueSize};
 pub type SharedQueue<T> = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<T>>>;
 
 use crate::api::{
-    BuildError, Error, Input, Key, NodeContext, NodeError, NodeManifestInfo, PortError,
-    PortValueDef, parse_port_literal, port_value, resolve_port_pointer,
+    BuildError, Error, Input, Key, NodeManifestInfo, PortError, PortValueDef, parse_port_literal,
+    port_value, resolve_port_pointer,
 };
 use crate::runtime::{NodeBuilder, node};
 
@@ -67,22 +67,7 @@ pub(crate) fn required_key_port(ports: &[PortValueDef], port_name: &str) -> Resu
         .to_string())
 }
 
-/// Resets all children (non-running ones become Idle; running ones are halted, then reset).
-/// A failure to halt one child does not prevent the remaining children from resetting; returns the first error.
-pub(crate) fn reset_children(ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
-    let mut first_error = None;
-    for index in 0..ctx.child_count() {
-        if let Err(err) = ctx.halt_child(index)
-            && first_error.is_none()
-        {
-            first_error = Some(err);
-        }
-    }
-    match first_error {
-        Some(err) => Err(err),
-        None => Ok(()),
-    }
-}
+pub(crate) use crate::api::reset_children;
 
 pub(crate) fn children_constraint(
     node_name: &str,

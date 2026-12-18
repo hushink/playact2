@@ -1,8 +1,9 @@
 //! Type-safe tree builder: `NodeBuilder` (node fragments) and `TreeBuilder` (assembly + dependency injection).
 
 use crate::api::{
-    Blackboard, BuildError, Clock, Error, Executor, Guard, Hook, Node, NodeId, NodeState, Observer,
-    SystemClock, ThreadExecutor,
+    Blackboard, BuildError, Clock, Error, Executor, FnNode, Guard, Hook, Node, NodeContext,
+    NodeError, NodeId, NodeKind, NodeState, Observer, PortValueDef, Status, SystemClock,
+    ThreadExecutor,
 };
 use crate::runtime::engine::Slot;
 use crate::runtime::tree::Tree;
@@ -11,6 +12,8 @@ use crate::runtime::tree::Tree;
 pub struct NodeBuilder {
     pub(crate) node: Box<dyn Node>,
     pub(crate) name: String,
+    pub(crate) registration_name: Option<String>,
+    pub(crate) ports: Vec<PortValueDef>,
     pub(crate) children: Vec<NodeBuilder>,
     pub(crate) guards: Vec<Box<dyn Guard>>,
     pub(crate) hooks: Vec<Box<dyn Hook>>,
@@ -22,6 +25,8 @@ impl NodeBuilder {
         Self {
             node: Box::new(node),
             name: short_type_name::<N>().to_string(),
+            registration_name: None,
+            ports: Vec::new(),
             children: Vec::new(),
             guards: Vec::new(),
             hooks: Vec::new(),
@@ -33,6 +38,8 @@ impl NodeBuilder {
         Self {
             node,
             name,
+            registration_name: None,
+            ports: Vec::new(),
             children: Vec::new(),
             guards: Vec::new(),
             hooks: Vec::new(),
@@ -67,6 +74,40 @@ impl NodeBuilder {
 /// Concise entry point: `node(MyAction::new(...))`.
 pub fn node<N: Node>(node: N) -> NodeBuilder {
     NodeBuilder::new(node)
+}
+
+/// Builds a closure-backed Action leaf node (the closure may capture mutable per-node state).
+pub fn action_fn<N, F>(name: N, tick: F) -> NodeBuilder
+where
+    N: Into<String>,
+    F: FnMut(&mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
+{
+    node(FnNode::action(tick)).named(name)
+}
+
+/// Builds a closure-backed Condition leaf node.
+pub fn condition_fn<N, F>(name: N, tick: F) -> NodeBuilder
+where
+    N: Into<String>,
+    F: FnMut(&mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
+{
+    node(FnNode::condition(tick)).named(name)
+}
+
+/// Builds a closure-backed Decorator node; the closure receives the child's tick status.
+pub fn decorator_fn<N, F>(name: N, mut tick: F) -> NodeBuilder
+where
+    N: Into<String>,
+    F: FnMut(Status, &mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
+{
+    node(FnNode::new(
+        NodeKind::Decorator,
+        move |ctx: &mut dyn NodeContext| {
+            let child_status: Status = ctx.tick_child(0)?.into();
+            tick(child_status, ctx)
+        },
+    ))
+    .named(name)
 }
 
 fn short_type_name<T: ?Sized>() -> &'static str {
@@ -136,6 +177,7 @@ impl TreeBuilder {
             started_at,
             last_tick_duration: None,
             wake_up: crate::api::WakeUpSignal::new(),
+            tree_id: None,
         };
         let snapshot = tree.tree_snapshot();
         for observer in &mut tree.observers {
@@ -161,6 +203,8 @@ fn insert_node(
     let NodeBuilder {
         node,
         name,
+        registration_name,
+        ports,
         children,
         guards,
         hooks,
@@ -180,6 +224,8 @@ fn insert_node(
         node: Some(node),
         name,
         full_path: full_path.clone(),
+        registration_name,
+        ports,
         kind,
         children: Vec::new(),
         state: NodeState::Idle,

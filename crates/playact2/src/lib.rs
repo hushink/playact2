@@ -11,4 +11,4 @@ mod runtime;
 pub use api::*;
 pub use builtin::*;
 pub use playact2_macros::BTNode;
-pub use runtime::{NodeBuilder, Tree, TreeBuilder, node};
+pub use runtime::{NodeBuilder, Tree, TreeBuilder, action_fn, condition_fn, decorator_fn, node};

@@ -29,6 +29,7 @@ tree.clear_hooks(leaf)?;                    // Clears all hooks on the node (inc
 - `remove_guard`/`remove_hook` only remove the corresponding callback appended via `*_with_id`; duplicate removal/unknown ID returns `Ok(false)`;
   does not affect callbacks injected at build time or appended via the handle-less `add_*`; remaining callbacks keep their original relative order.
 - `clear_guards`/`clear_hooks` clear all callbacks of that type on the node (no per-entry distinction).
+- Closure adapters: `guard_fn(GuardScope, |ctx| -> Result<GuardOutcome, NodeError>)` returns `Box<dyn Guard>`; `before_tick_fn` / `after_tick_fn` / `after_tick_override_fn` / `after_halt_fn` return `Box<dyn Hook>`; `hook_fn()` composes multiple callbacks (`before_tick` / `after_tick` / `after_tick_override` / `after_halt`). Closures may capture mutable state with exactly the same execution rules. Observers also have closure adapters: `observer_fn(|event| ...)` / `observer_fn_with_meta(|event, meta| ...)` / `ObserverFn::new().on_event(...).on_event_with_meta(...).on_tree_snapshot(...).flush(...)`.
 
 ## Halting a Single Node at Runtime
 

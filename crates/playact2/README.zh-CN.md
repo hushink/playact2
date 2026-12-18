@@ -74,9 +74,9 @@ done = Some(true)
 
 ## 能力概览
 
-- **核心契约 `playact2::api`**：`Node`、`NodeContext`、`Observer`、`Guard`/`Hook`、`Clock`、`Executor`、`Blackboard`、`Factory`、`TreeLoader`；`Key<T>` 类型化黑板键与 `Input<T>` / `Output<T>` / `InOut<T>` 强类型端口；`Status` 与引擎态 `NodeState` 分离。
-- **运行时**：arena + `NodeId`；`TreeBuilder`/`Tree` 支持 `tick_once`、`tick_until_complete`、`halt`、`halt_node`、`tick_seq`；注入 `Clock`（`ManualClock`）、`Executor`（`ThreadExecutor`/`ManualExecutor`）与 `Observer`；事件元数据（时间戳、tick 耗时）、观察者运行期增删、运行期 Guard/Hook 注入、逐节点状态订阅、tick monitor、快照与访问器、黑板备份恢复、可中断 `sleep`/`WakeUpSignal`。
-- **自定义节点与注册**：`#[derive(BTNode)]`（由 `playact2-macros` 提供并经本 crate 重导出）、闭包节点 `register_simple_action`/`register_simple_condition`/`register_simple_decorator` 及带端口的 `*_with_ports` + `SimplePorts`、`register_ports`、`Factory::instantiate_tree_with`、节点替换与注销。
+- **核心契约 `playact2::api`**：`Node`、`NodeContext`、`Observer`、`Guard`/`Hook`、`Clock`、`Executor`、`Blackboard`、`Factory`、`TreeLoader`；`Key<T>` 类型化黑板键与 `Input<T>` / `Output<T>` / `InOut<T>` 强类型端口；`Status` 与引擎态 `NodeState` 分离；可选 `serde` 特性为 `Status`/`NodeState`/`TickOutcome`/`NodeKind`/`PortDirection`/`GuardOutcome`/`GuardScope` 与 ID 类型派生序列化。
+- **运行时**：arena + `NodeId`；`TreeBuilder`/`Tree` 支持 `tick_once`、`tick_until_complete`、`halt`、`halt_node`、`tick_seq`；注入 `Clock`（`ManualClock`）、`Executor`（`ThreadExecutor`/`ManualExecutor`）与 `Observer`；事件元数据（时间戳、tick 耗时）、观察者运行期增删、运行期 Guard/Hook 注入、逐节点状态订阅、tick monitor、快照与访问器、`Tree::nodes_by_path`/`nodes_by_kind`/`nodes_where`、`BlackboardSnapshot::get_as`、黑板备份恢复、可中断 `sleep`/`WakeUpSignal`；闭包观察者 `observer_fn`/`observer_fn_with_meta`/`ObserverFn`。
+- **自定义节点与注册**：`#[derive(BTNode)]`（由 `playact2-macros` 提供并经本 crate 重导出；编译期校验端口字段名）、闭包节点 `register_simple_action`/`register_simple_condition`/`register_simple_decorator` 及带端口的 `*_with_ports` + `SimplePorts`、`TreeBuilder` 闭包节点 `action_fn`/`condition_fn`/`decorator_fn` 与 `FnNode`（支持 `FnMut` 每节点状态及 `.with_halt`）、闭包 Guard/Hook 适配器 `guard_fn`/`hook_fn`/`before_tick_fn`/`after_tick_fn`/`after_tick_override_fn`/`after_halt_fn`、异步闭包 `async_action_fn`/`AsyncNodeAdapter::from_fns`、`Future` 适配 `future_action`/`AsyncNodeAdapter::from_future`/`FutureAction`、控制节点辅助 `RunningChild`/`ChildStatusCounts`/`halt_children`/`reset_children`、`register_ports`、`Factory::instantiate_tree_with`、节点替换与注销。
 - **内置节点**：
   - 组合：`Sequence`、`Fallback`、`ReactiveSequence`、`ReactiveFallback`、`Parallel`、`ParallelAll`、`IfThenElse`、`WhileDoElse`、`Switch2`..`Switch6`、`SequenceWithMemory`（别名 `SequenceStar`）、`TryCatch`、`Finally`、`ManualSelector`、`AsyncSequence`/`AsyncFallback`、`SubTree`；
   - 装饰与循环：`Inverter`、`ForceSuccess`、`ForceFailure`、`Repeat`、`RetryUntilSuccessful`、`RunOnce`、`KeepRunningUntilFailure`、`Timeout`、`Delay`、`SkipUnlessUpdated`、`WaitValueUpdate`、`LoopInt`/`LoopBool`/`LoopDouble`/`LoopString`；
@@ -90,6 +90,7 @@ done = Some(true)
 |---|---|
 | `cargo run -p playact2 --example quick_start` | 派生自定义节点、黑板输入输出、`seq()` |
 | `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针 |
+| `cargo run -p playact2 --example closure_nodes` | `action_fn`/`condition_fn`/`decorator_fn`、`FnNode`、闭包 Guard/Hook 与异步闭包节点 |
 | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | `cargo run -p playact2 --example runtime_features` | 注入时钟、观察者、运行期 Guard/Hook、快照/备份恢复、可中断 sleep |

@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::api::blackboard::BlackboardSubscription;
 use crate::api::error::{Error, PortError};
 use crate::api::key::Key;
 use crate::api::node::NodeContext;
@@ -10,6 +11,7 @@ use crate::api::value::ValueView;
 
 /// Port direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PortDirection {
     Input,
     Output,
@@ -116,7 +118,10 @@ pub struct Input<T: Clone + Send + Sync + 'static> {
     required: bool,
     default: Option<T>,
     default_error: Option<String>,
+    parser: Option<PortParser<T>>,
 }
+
+type PortParser<T> = fn(&str) -> Result<T, String>;
 
 impl<T: Clone + Send + Sync + 'static> Input<T> {
     /// Creates a required input port (no default value).
@@ -126,6 +131,40 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
             required: true,
             default: None,
             default_error: None,
+            parser: None,
+        }
+    }
+
+    /// Sets the text parser used when the bound blackboard entry holds a `String` (upstream
+    /// `convertFromString` behavior). Built-in numeric/`bool` types convert without a parser.
+    pub fn with_parser(mut self, parser: fn(&str) -> Result<T, String>) -> Self {
+        self.parser = Some(parser);
+        self
+    }
+
+    /// Sets the text parser used when the bound blackboard entry holds a `String`.
+    pub fn set_parser(&mut self, parser: fn(&str) -> Result<T, String>) {
+        self.parser = Some(parser);
+    }
+
+    fn read_blackboard(&self, ctx: &dyn NodeContext) -> Result<Option<T>, Error> {
+        match ctx.blackboard().get(&self.key) {
+            Ok(value) => Ok(value),
+            Err(err) => {
+                let Some(converted) = ctx
+                    .blackboard()
+                    .get_view(self.key.name())
+                    .and_then(|view| convert_string_view::<T>(view, self.parser))
+                else {
+                    return Err(err.into());
+                };
+                converted.map(Some).map_err(|message| {
+                    Error::from(PortError::ParseFailed {
+                        port: self.key.name().to_string(),
+                        message,
+                    })
+                })
+            }
         }
     }
 
@@ -196,9 +235,23 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
         self.default_error = None;
     }
 
+    /// Subscribes to writes/removals of the blackboard key bound to this input port.
+    ///
+    /// The callback receives the latest value (`Some`) or `None` when the key is removed or holds
+    /// another type; it runs synchronously on the writing thread. Drop the returned handle to unsubscribe.
+    pub fn subscribe<F>(&self, ctx: &dyn NodeContext, callback: F) -> BlackboardSubscription
+    where
+        F: FnMut(Option<&T>) + Send + 'static,
+    {
+        ctx.blackboard().subscribe_key(&self.key, callback)
+    }
+
     /// Reads the value: blackboard value if present, otherwise the default value, otherwise `PortError::MissingValue`.
+    ///
+    /// A blackboard entry holding a `String` is converted through the parser (built-in numeric/`bool`
+    /// types convert automatically; other types need `with_parser` / manifest `PortValue`).
     pub fn get(&self, ctx: &dyn NodeContext) -> Result<T, Error> {
-        if let Some(value) = ctx.blackboard().get(&self.key)? {
+        if let Some(value) = self.read_blackboard(ctx)? {
             return Ok(value);
         }
         if let Some(default) = &self.default {
@@ -215,7 +268,7 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
 
     /// Reads an optional value: value/default -> `Some`; absent and optional -> `None`; absent and required -> `MissingRequired`.
     pub fn get_optional(&self, ctx: &dyn NodeContext) -> Result<Option<T>, Error> {
-        if let Some(value) = ctx.blackboard().get(&self.key)? {
+        if let Some(value) = self.read_blackboard(ctx)? {
             return Ok(Some(value));
         }
         if let Some(default) = &self.default {
@@ -241,6 +294,7 @@ impl<T: Clone + Send + Sync + 'static> fmt::Debug for Input<T> {
             .field("required", &self.required)
             .field("has_default", &self.default.is_some())
             .field("has_default_error", &self.default_error.is_some())
+            .field("has_parser", &self.parser.is_some())
             .finish()
     }
 }
@@ -357,6 +411,25 @@ impl<T: Clone + Send + Sync + 'static> InOut<T> {
         self.input.set_default(value);
     }
 
+    /// Sets the text parser used when the bound blackboard entry holds a `String`.
+    pub fn with_parser(mut self, parser: fn(&str) -> Result<T, String>) -> Self {
+        self.input.set_parser(parser);
+        self
+    }
+
+    /// Sets the text parser used when the bound blackboard entry holds a `String`.
+    pub fn set_parser(&mut self, parser: fn(&str) -> Result<T, String>) {
+        self.input.set_parser(parser);
+    }
+
+    /// Subscribes to writes/removals of the blackboard key bound to this in/out port.
+    pub fn subscribe<F>(&self, ctx: &dyn NodeContext, callback: F) -> BlackboardSubscription
+    where
+        F: FnMut(Option<&T>) + Send + 'static,
+    {
+        self.input.subscribe(ctx, callback)
+    }
+
     pub fn get(&self, ctx: &dyn NodeContext) -> Result<T, Error> {
         self.input.get(ctx)
     }
@@ -369,6 +442,17 @@ impl<T: Clone + Send + Sync + 'static> InOut<T> {
     pub fn set(&self, ctx: &mut dyn NodeContext, value: T) -> Result<(), Error> {
         self.output.set(ctx, value)
     }
+
+    /// Reads the current value, applies `update` to it, then writes the result back to the
+    /// blackboard and emits an observer event.
+    pub fn modify<F>(&self, ctx: &mut dyn NodeContext, update: F) -> Result<(), Error>
+    where
+        F: FnOnce(&mut T),
+    {
+        let mut value = self.get(ctx)?;
+        update(&mut value);
+        self.set(ctx, value)
+    }
 }
 
 impl<T: Clone + Send + Sync + 'static> fmt::Debug for InOut<T> {
@@ -379,4 +463,42 @@ impl<T: Clone + Send + Sync + 'static> fmt::Debug for InOut<T> {
             .field("has_default", &self.default_value().is_some())
             .finish()
     }
+}
+
+/// Converts a `String` blackboard entry into `T` when possible (explicit parser first, then built-in
+/// numeric/`bool` conversions). Returns `None` for other stored types or unconvertible custom types.
+pub(crate) fn convert_string_view<T: Clone + Send + Sync + 'static>(
+    view: &ValueView,
+    parser: Option<PortParser<T>>,
+) -> Option<Result<T, String>> {
+    let text = view.downcast_ref::<String>()?.as_str();
+    if let Some(parse) = parser {
+        return Some(parse(text));
+    }
+    convert_builtin_string::<T>(text)
+}
+
+fn convert_builtin_string<T: 'static>(text: &str) -> Option<Result<T, String>> {
+    macro_rules! convert {
+        ($($ty:ty),* $(,)?) => {
+            $(
+                if std::any::TypeId::of::<T>() == std::any::TypeId::of::<$ty>() {
+                    return Some(match <$ty as PortValue>::from_port_str(text) {
+                        Ok(value) => {
+                            let boxed: Box<dyn std::any::Any> = Box::new(value);
+                            boxed
+                                .downcast::<T>()
+                                .map(|value| *value)
+                                .map_err(|_| "conversion produced an unexpected type".to_string())
+                        }
+                        Err(message) => Err(message),
+                    });
+                }
+            )*
+        };
+    }
+    convert!(
+        i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64, bool
+    );
+    None
 }

@@ -1,5 +1,6 @@
 //! `NodeManifest`, `FromPortValues`, and `Factory::register_builtins` for the v1 core built-in nodes.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::api::{
@@ -236,6 +237,26 @@ impl Factory {
     /// Registers all core built-in nodes (the v1 node set plus advanced nodes: Timeout/Delay/RunOnce/
     /// KeepRunningUntilFailure/TryCatch; duplicate names fail by default).
     pub fn register_builtins(&mut self) -> Result<(), RegistryError> {
+        let before: HashSet<String> = self
+            .registered_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        self.register_builtins_inner()?;
+        let registered: Vec<String> = self
+            .registered_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for name in registered {
+            if !before.contains(&name) {
+                self.builtin_names.insert(name);
+            }
+        }
+        Ok(())
+    }
+
+    fn register_builtins_inner(&mut self) -> Result<(), RegistryError> {
         self.register_ports::<Sequence>()?;
         self.register_ports::<Fallback>()?;
         // Upstream AsyncSequence/AsyncFallback: same as Sequence/Fallback, except that after a child completes synchronously,

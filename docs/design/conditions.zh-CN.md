@@ -145,7 +145,7 @@ let def = XmlLoader::new().with_script_conditions().load(xml)?;
 - **启用后**：
   - 允许已知条件属性并存入节点 `ports`（普通端口保持原顺序，条件属性按 `PreconditionKind::ALL` 后接 `PostconditionKind::ALL` 的规范顺序追加）；
   - 未知 `_` 前缀属性仍报 `not supported`；
-  - `<SubTree>` 上的条件属性保留在展开后的 `SubTree` 包装节点 `ports`（`ID` 之后），不参与子树端口重映射；子树内部节点上的条件属性照常保存，脚本文本不参与 `{port}` 重映射；
+  - `<SubTree>` 上的条件属性保留在展开后的 `SubTree` 包装节点 `ports`（`ID` 之后），不参与子树端口重映射；子树内部节点上的条件属性照常保存，其中的裸键按子树 `{port}` 指针重映射重写（字面量重映射不重写）；
   - `XmlWriter` 原样写出节点 `ports` 中的条件属性（属性值转义），并在 `<SubTree .../>` 上保留除 `ID` 外的附加属性（条件属性），往返加载可还原。
 
 ## 与上游差异

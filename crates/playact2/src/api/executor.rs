@@ -1,9 +1,13 @@
 //! Async extension points: `Executor`, `Task`, `CancelToken`, `ThreadExecutor`, `ManualExecutor`, `AsyncActionNode`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context as TaskContext, Poll, Wake, Waker};
 
+use crate::api::WakeUpSignal;
 use crate::api::error::NodeError;
 use crate::api::manifest::NodeKind;
 use crate::api::node::{Node, NodeContext};
@@ -246,6 +250,174 @@ pub trait AsyncActionNode: Send + 'static {
     fn cancel(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError>;
 }
 
+/// Closure-backed [`AsyncActionNode`] (start/poll/cancel closures).
+pub struct FnAsyncAction<S, P, C> {
+    start: S,
+    poll: P,
+    cancel: C,
+}
+
+impl<S, P, C> FnAsyncAction<S, P, C>
+where
+    S: FnMut(&mut dyn NodeContext) -> Result<(), NodeError> + Send + 'static,
+    P: FnMut(&mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
+    C: FnMut(&mut dyn NodeContext) -> Result<(), NodeError> + Send + 'static,
+{
+    pub fn new(start: S, poll: P, cancel: C) -> Self {
+        Self {
+            start,
+            poll,
+            cancel,
+        }
+    }
+}
+
+impl<S, P, C> AsyncActionNode for FnAsyncAction<S, P, C>
+where
+    S: FnMut(&mut dyn NodeContext) -> Result<(), NodeError> + Send + 'static,
+    P: FnMut(&mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
+    C: FnMut(&mut dyn NodeContext) -> Result<(), NodeError> + Send + 'static,
+{
+    fn start(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        (self.start)(ctx)
+    }
+
+    fn poll(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        (self.poll)(ctx)
+    }
+
+    fn cancel(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        (self.cancel)(ctx)
+    }
+}
+
+/// Builds a closure-backed async action node wrapped in [`AsyncNodeAdapter`].
+pub fn async_action_fn<S, P, C>(
+    start: S,
+    poll: P,
+    cancel: C,
+) -> AsyncNodeAdapter<FnAsyncAction<S, P, C>>
+where
+    S: FnMut(&mut dyn NodeContext) -> Result<(), NodeError> + Send + 'static,
+    P: FnMut(&mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
+    C: FnMut(&mut dyn NodeContext) -> Result<(), NodeError> + Send + 'static,
+{
+    AsyncNodeAdapter::from_fns(start, poll, cancel)
+}
+
+/// Closure-backed [`AsyncActionNode`] for `std::future::Future`-based actions.
+///
+/// A fresh future is created from `factory(ctx)` on every activation; the future is polled once
+/// per tick while `Pending` (returning `Running`), and a waker registered by the future wakes the
+/// tree's `WakeUpSignal` so `Tree::sleep` / `wake_up_signal` can react. Halting drops the in-flight
+/// future (cancelling it by drop semantics).
+pub struct FutureAction<F, Fut> {
+    factory: F,
+    future: Option<Pin<Box<Fut>>>,
+    waker: Option<Waker>,
+}
+
+impl<F, Fut> FutureAction<F, Fut>
+where
+    F: FnMut(&mut dyn NodeContext) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Status, NodeError>> + Send + 'static,
+{
+    pub fn new(factory: F) -> Self {
+        Self {
+            factory,
+            future: None,
+            waker: None,
+        }
+    }
+
+    fn begin(&mut self, ctx: &mut dyn NodeContext) {
+        let future = (self.factory)(ctx);
+        self.future = Some(Box::pin(future));
+        let wake_up = ctx.wake_up_signal();
+        self.waker = Some(Waker::from(Arc::new(FutureWake { wake_up })));
+    }
+
+    fn clear(&mut self) {
+        self.future = None;
+        self.waker = None;
+    }
+}
+
+struct FutureWake {
+    wake_up: Option<WakeUpSignal>,
+}
+
+impl Wake for FutureWake {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        if let Some(signal) = &self.wake_up {
+            signal.emit();
+        }
+    }
+}
+
+impl<F, Fut> AsyncActionNode for FutureAction<F, Fut>
+where
+    F: FnMut(&mut dyn NodeContext) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Status, NodeError>> + Send + 'static,
+{
+    fn start(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.begin(ctx);
+        Ok(())
+    }
+
+    fn poll(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        if self.future.is_none() {
+            // The previous future resolved with `Status::Running`; start a new activation.
+            self.begin(ctx);
+        }
+        let Some(future) = self.future.as_mut() else {
+            return Ok(Status::Running);
+        };
+        let waker = self
+            .waker
+            .as_ref()
+            .expect("waker is initialized with the future")
+            .clone();
+        let mut task_cx = TaskContext::from_waker(&waker);
+        match future.as_mut().poll(&mut task_cx) {
+            Poll::Pending => Ok(Status::Running),
+            Poll::Ready(result) => {
+                self.clear();
+                result
+            }
+        }
+    }
+
+    fn cancel(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.clear();
+        Ok(())
+    }
+}
+
+impl<F, Fut> AsyncNodeAdapter<FutureAction<F, Fut>>
+where
+    F: FnMut(&mut dyn NodeContext) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Status, NodeError>> + Send + 'static,
+{
+    /// Builds an adapter from a future factory (equivalent to [`future_action`]).
+    pub fn from_future(factory: F) -> Self {
+        Self::new(FutureAction::new(factory))
+    }
+}
+
+/// Builds an async action node from a future factory (each activation calls `factory(ctx)`).
+pub fn future_action<F, Fut>(factory: F) -> AsyncNodeAdapter<FutureAction<F, Fut>>
+where
+    F: FnMut(&mut dyn NodeContext) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Status, NodeError>> + Send + 'static,
+{
+    AsyncNodeAdapter::from_future(factory)
+}
+
 /// Public wrapper that adapts an [`AsyncActionNode`] into a regular [`Node`].
 ///
 /// - The first tick calls `start`, then `poll`;
@@ -265,6 +437,18 @@ impl<N: AsyncActionNode> AsyncNodeAdapter<N> {
             inner,
             started: false,
         }
+    }
+}
+
+impl<S, P, C> AsyncNodeAdapter<FnAsyncAction<S, P, C>>
+where
+    S: FnMut(&mut dyn NodeContext) -> Result<(), NodeError> + Send + 'static,
+    P: FnMut(&mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
+    C: FnMut(&mut dyn NodeContext) -> Result<(), NodeError> + Send + 'static,
+{
+    /// Builds an adapter from start/poll/cancel closures (equivalent to [`async_action_fn`]).
+    pub fn from_fns(start: S, poll: P, cancel: C) -> Self {
+        Self::new(FnAsyncAction::new(start, poll, cancel))
     }
 }
 

@@ -61,7 +61,7 @@ English | [简体中文](milestone-1-abstractions.zh-CN.md)
     - `get(&dyn NodeContext) -> Result<T, Error>`: blackboard has a value → value; no value but has a default → default; otherwise `PortError::MissingValue`.
     - `get_optional(&dyn NodeContext) -> Result<Option<T>, Error>`: value/default → `Some`; no value and optional → `Ok(None)`; no value and required → `PortError::MissingRequired`.
   - `Output<T>`: `new(key)` is required; `.optional()`; `set(&mut dyn NodeContext, value)` writes to the blackboard and emits `ObserverEvent::BlackboardChanged(Written { key, ValueView })`.
-  - `InOut<T>`: `new(key)` / `.optional()` / `.with_default(v)`, providing `get` / `get_optional` / `set` (same semantics as above).
+  - `InOut<T>`: `new(key)` / `.optional()` / `.with_default(v)`, providing `get` / `get_optional` / `set` / `modify(ctx, |v| ...)` (`modify` reads, mutates via closure, writes back, and emits the event).
 - `PortValue`: port text-conversion capability (implemented per type as needed), `from_port_str(&str) -> Result<Self, String>`, `to_port_str(&self) -> Result<String, String>`. The core implements it for `bool`, integers, floats, and `String` (`bool` accepts upstream-compatible `0/1`, `true/false/TRUE/FALSE/True/False`).
 - Note: direct writes via `NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` do not automatically emit Observer events; events are emitted only when a node writes through a port `set`, via `SetBlackboard`/`UnsetBlackboard`, or externally via `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`.
 
@@ -169,7 +169,7 @@ English | [简体中文](milestone-1-abstractions.zh-CN.md)
 - **Procedural macros** (`crates/playact2-macros`, `#[derive(BTNode)]`, re-exported by `playact2`):
   - `#[node(name = "...", kind = "action|condition|control|decorator", description = "...")]`
   - `#[port(input|output|inout, required = false, default = "...", description = "...", convertible)]`
-  - Generates `NodeManifest` and `Default` (port fields bind their logical key to the field name; `Input`/`InOut` support parsing the `default` string through `PortValue`; built-in primitive types and `String` automatically enable text converters, while custom types require `convertible`; non-port fields use `Default::default()`).
+  - Generates `NodeManifest` and `Default` (port fields bind their logical key to the field name; literal `Input`/`InOut` defaults parse through `PortValue`, while `default = "{key}"`/`"{=}"` are blackboard-pointer defaults (`{=}` targets the port's own key) overridden by explicit port values; built-in primitive types and `String` automatically enable text converters, while custom types require `convertible`; non-port fields use `Default::default()`).
 - **v1 core built-in nodes** (`builtin/`) and combinator helper functions:
   - Control: `Sequence` (`seq()`), `Fallback` (`fallback()`), `ReactiveSequence` (`reactive_seq()`), `ReactiveFallback` (`reactive_fallback()`), `Parallel` (`parallel(success_count, failure_count)`, default `(-1, 1)`), `IfThenElse` (`if_then_else()`), `WhileDoElse` (`while_do_else()`).
   - Decorators: `Inverter` (`inverter()`), `ForceSuccess` (`force_success()`), `ForceFailure` (`force_failure()`), `Repeat` (`repeat(num_cycles)`), `RetryUntilSuccessful` (`retry_until_successful(num_attempts)`), `SubTree` (`subtree(id)`).

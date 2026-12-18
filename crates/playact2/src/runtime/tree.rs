@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use crate::api::{
     Blackboard, BlackboardChange, BlackboardError, BlackboardSnapshot, BuildError, Clock, Error,
-    EventMeta, Executor, Guard, GuardId, Hook, HookId, Key, NodeId, NodeSnapshot, NodeState,
-    NodeStateChange, Observer, ObserverEvent, ObserverId, StatusSubscription, TickMonitorInfo,
-    TreeSnapshot, WakeUpSignal,
+    EventMeta, Executor, Guard, GuardId, Hook, HookId, Key, LoaderError, NodeDef, NodeDefKind,
+    NodeId, NodeKind, NodeSnapshot, NodeState, NodeStateChange, Observer, ObserverEvent,
+    ObserverId, PortValueDef, StatusSubscription, TickMonitorInfo, TreeDefinition, TreeSnapshot,
+    WakeUpSignal,
 };
 use crate::runtime::engine::{Runtime, Slot, emit, emit_with_meta, execute_tick, halt_node};
 
@@ -32,6 +33,7 @@ pub struct Tree {
     pub(crate) started_at: Instant,
     pub(crate) last_tick_duration: Option<Duration>,
     pub(crate) wake_up: WakeUpSignal,
+    pub(crate) tree_id: Option<String>,
 }
 
 type NodeStatusCallback = Box<dyn FnMut(&NodeStateChange, &EventMeta) + 'static>;
@@ -99,6 +101,58 @@ impl Tree {
     /// Root node id.
     pub fn root_id(&self) -> NodeId {
         self.root
+    }
+
+    /// Tree definition ID when the tree was built via `Factory::instantiate_tree`.
+    pub fn tree_id(&self) -> Option<&str> {
+        self.tree_id.as_deref()
+    }
+
+    /// Reconstructs a `TreeDefinition` from the runtime tree; requires nodes built via `Factory`
+    /// (registration names and raw port values are recorded at instantiation).
+    ///
+    /// With `add_metadata`, adds `_uid` to every node and `_fullpath` to `SubTree` boundaries.
+    pub fn to_tree_definition(&self, add_metadata: bool) -> Result<TreeDefinition, LoaderError> {
+        let root = self.slot_to_def(self.root, add_metadata)?;
+        let id = self.tree_id.clone().ok_or_else(|| {
+            LoaderError::new("tree has no stored tree ID; build it with Factory::instantiate_tree")
+        })?;
+        Ok(TreeDefinition::new(id, root))
+    }
+
+    fn slot_to_def(&self, id: NodeId, add_metadata: bool) -> Result<NodeDef, LoaderError> {
+        let slot = &self.slots[id.raw() as usize];
+        let Some(registration_name) = &slot.registration_name else {
+            return Err(LoaderError::new(format!(
+                "node '{}' was built without registration metadata; build trees via Factory::instantiate_tree",
+                slot.full_path
+            )));
+        };
+        let mut ports = slot.ports.clone();
+        if add_metadata {
+            ports.push(PortValueDef {
+                port: "_uid".to_string(),
+                value: id.raw().to_string(),
+            });
+            if registration_name == "SubTree" {
+                ports.push(PortValueDef {
+                    port: "_fullpath".to_string(),
+                    value: slot.full_path.clone(),
+                });
+            }
+        }
+        let mut children = Vec::with_capacity(slot.children.len());
+        for child in &slot.children {
+            children.push(self.slot_to_def(*child, add_metadata)?);
+        }
+        Ok(NodeDef {
+            kind: NodeDefKind::Node {
+                registration_name: registration_name.clone(),
+            },
+            instance_name: Some(slot.name.clone()),
+            ports,
+            children,
+        })
     }
 
     /// Adds an observer at runtime: starting with the next event, it receives events synchronously alongside observers injected at build time;
@@ -202,6 +256,39 @@ impl Tree {
     }
 
     /// Looks up a node id by full path.
+    /// Node ids whose full path matches `wildcard_filter` (`*` any sequence, `?` any single char), in slot order.
+    pub fn nodes_by_path(&self, wildcard_filter: &str) -> Vec<NodeId> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| crate::api::wildcard_match(wildcard_filter, &slot.full_path))
+            .map(|(index, _)| NodeId::new(index as u32))
+            .collect()
+    }
+
+    /// Node ids whose kind equals `kind`, in slot order.
+    pub fn nodes_by_kind(&self, kind: NodeKind) -> Vec<NodeId> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.kind == kind)
+            .map(|(index, _)| NodeId::new(index as u32))
+            .collect()
+    }
+
+    /// Node ids whose snapshot matches `predicate`, in slot order.
+    pub fn nodes_where<F>(&self, mut predicate: F) -> Vec<NodeId>
+    where
+        F: FnMut(&NodeSnapshot) -> bool,
+    {
+        self.tree_snapshot()
+            .nodes
+            .iter()
+            .filter(|node| predicate(node))
+            .map(|node| node.id)
+            .collect()
+    }
+
     pub fn node_id(&self, full_path: &str) -> Option<NodeId> {
         self.slots
             .iter()

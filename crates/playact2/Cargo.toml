@@ -8,5 +8,13 @@ license.workspace = true
 repository.workspace = true
 description = "Type-safe behavior tree engine for Rust, inspired by BehaviorTree.CPP"
 
+[features]
+default = []
+serde = ["dep:serde"]
+
 [dependencies]
 playact2-macros = { version = "0.0.2", path = "../playact2-macros" }
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true

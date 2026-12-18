@@ -19,9 +19,11 @@
 //! expanded `SubTree` boundaries are extracted as standalone `<BehaviorTree>` definitions (auto-renamed on ID collisions with different content,
 //! deduplicated for identical content) so they can be loaded back in a round trip.
 
+mod schema;
 mod writer;
 
-pub use writer::{XmlWriter, write_nodes_model_xml, write_xml};
+pub use schema::{verify_xml, write_tree_schematron, write_tree_xsd};
+pub use writer::{XmlWriter, write_nodes_model_xml, write_tree_xml, write_xml};
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -33,7 +35,8 @@ use std::sync::Arc;
 use playact2::{
     LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
     PortModelDirection, PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition,
-    TreeDocument, TreeLoader, is_condition_attribute,
+    TreeDocument, TreeLoader, is_condition_attribute, rewrite_script_keys,
+    validate_allowed_port_name, validate_instance_name, validate_model_name, validate_port_name,
 };
 
 /// Result of resolving `<include path="...">`.
@@ -136,6 +139,7 @@ pub struct XmlLoader {
     strict_subtree_ports: bool,
     allow_anonymous_trees: bool,
     runtime_subtrees: bool,
+    name_validation: bool,
     default_main_tree: Option<String>,
     include_resolver: Option<Arc<dyn IncludeResolver>>,
     validator: Option<Arc<dyn XmlValidator>>,
@@ -149,6 +153,7 @@ impl fmt::Debug for XmlLoader {
             .field("strict_subtree_ports", &self.strict_subtree_ports)
             .field("allow_anonymous_trees", &self.allow_anonymous_trees)
             .field("runtime_subtrees", &self.runtime_subtrees)
+            .field("name_validation", &self.name_validation)
             .field("default_main_tree", &self.default_main_tree)
             .field("include_resolver", &self.include_resolver.is_some())
             .field("validator", &self.validator.is_some())
@@ -224,6 +229,14 @@ impl XmlLoader {
         self
     }
 
+    /// Enables upstream-compatible name validation for model/node type names, tree/subtree IDs, port
+    /// names, and instance names (Unicode names are allowed; forbidden characters, reserved names and
+    /// invalid control characters are rejected). Off by default to preserve permissive legacy loading.
+    pub fn with_name_validation(mut self) -> Self {
+        self.name_validation = true;
+        self
+    }
+
     fn context(&self, base_dir: Option<PathBuf>) -> Result<ParseContext, LoaderError> {
         let include_root = match &base_dir {
             Some(dir) => Some(fs::canonicalize(dir).map_err(|err| {
@@ -239,6 +252,7 @@ impl XmlLoader {
             include_root,
             self.script_conditions,
             self.strict_subtree_ports,
+            self.name_validation,
             self.include_resolver.clone(),
             self.validator.clone(),
         );
@@ -360,6 +374,7 @@ struct ParseContext {
     include_root: Option<PathBuf>,
     script_conditions: bool,
     strict_subtree_ports: bool,
+    name_validation: bool,
     allow_anonymous_trees: bool,
     runtime_subtrees: bool,
     anonymous_counter: usize,
@@ -376,6 +391,7 @@ impl ParseContext {
         include_root: Option<PathBuf>,
         script_conditions: bool,
         strict_subtree_ports: bool,
+        name_validation: bool,
         include_resolver: Option<Arc<dyn IncludeResolver>>,
         validator: Option<Arc<dyn XmlValidator>>,
     ) -> Self {
@@ -390,6 +406,7 @@ impl ParseContext {
             include_root,
             script_conditions,
             strict_subtree_ports,
+            name_validation,
             allow_anonymous_trees: false,
             runtime_subtrees: false,
             anonymous_counter: 0,
@@ -499,6 +516,10 @@ impl ParseContext {
                     ))
                 })?;
             check_element_attributes(&model_element, tag)?;
+            if self.name_validation {
+                validate_model_name(id)
+                    .map_err(|message| LoaderError::new(format!("node model '{id}': {message}")))?;
+            }
             if !self.model_ids.insert(id.to_string()) {
                 return Err(LoaderError::new(format!("duplicate node model ID '{id}'")));
             }
@@ -569,6 +590,11 @@ impl ParseContext {
                         ))
                     })?;
                 check_element_attributes(&child, child_tag)?;
+                if self.name_validation {
+                    validate_port_name(name).map_err(|message| {
+                        LoaderError::new(format!("port '{name}' in node model '{id}': {message}"))
+                    })?;
+                }
                 if ports.iter().any(|port| port.name == name) {
                     return Err(LoaderError::new(format!(
                         "duplicate port name '{name}' in node model '{id}'"
@@ -690,6 +716,10 @@ impl ParseContext {
                 ));
             }
         };
+        if self.name_validation {
+            validate_model_name(&id)
+                .map_err(|message| LoaderError::new(format!("BehaviorTree '{id}': {message}")))?;
+        }
         let mut children = element.children().filter(|node| node.is_element());
         let Some(root_element) = children.next() else {
             return Err(LoaderError::new(format!(
@@ -701,7 +731,12 @@ impl ParseContext {
                 "BehaviorTree '{id}' must have exactly one root node"
             )));
         }
-        let root_node = parse_node(&root_element, self.script_conditions, 1)?;
+        let root_node = parse_node(
+            &root_element,
+            self.script_conditions,
+            self.name_validation,
+            1,
+        )?;
         if self.trees.contains_key(&id) {
             return Err(LoaderError::new(format!(
                 "duplicate BehaviorTree ID '{id}'"
@@ -811,21 +846,27 @@ impl ParseContext {
             )));
         }
         self.expanded_nodes.set(expanded);
-        let ports: Vec<PortValueDef> = node
-            .ports
-            .iter()
-            .map(|port| PortValueDef {
-                port: port.port.clone(),
-                value: if is_condition_attribute(&port.port) {
-                    port.value.clone()
-                } else {
-                    substitute(&port.value, remap)
-                },
-            })
-            .collect();
-
         match &node.kind {
             NodeDefKind::Node { registration_name } => {
+                let script_ports = match registration_name.as_str() {
+                    "Script" | "ScriptCondition" => &["code"][..],
+                    "Precondition" => &["if"][..],
+                    _ => &[][..],
+                };
+                let ports: Vec<PortValueDef> = node
+                    .ports
+                    .iter()
+                    .map(|port| PortValueDef {
+                        port: port.port.clone(),
+                        value: if is_condition_attribute(&port.port)
+                            || script_ports.contains(&port.port.as_str())
+                        {
+                            rewrite_script_keys(&port.value, remap)
+                        } else {
+                            substitute(&port.value, remap)
+                        },
+                    })
+                    .collect();
                 let children = node
                     .children
                     .iter()
@@ -841,6 +882,18 @@ impl ParseContext {
                 })
             }
             NodeDefKind::SubTreeRef { tree_id } => {
+                let ports: Vec<PortValueDef> = node
+                    .ports
+                    .iter()
+                    .map(|port| PortValueDef {
+                        port: port.port.clone(),
+                        value: if is_condition_attribute(&port.port) {
+                            port.value.clone()
+                        } else {
+                            substitute(&port.value, remap)
+                        },
+                    })
+                    .collect();
                 if stack.iter().any(|id| id == tree_id) {
                     return Err(LoaderError::new(format!(
                         "recursive subtree reference detected: {} -> {tree_id}",
@@ -926,6 +979,7 @@ impl ParseContext {
 fn parse_node(
     element: &roxmltree::Node<'_, '_>,
     allow_conditions: bool,
+    name_validation: bool,
     depth: usize,
 ) -> Result<NodeDef, LoaderError> {
     if depth > MAX_XML_DEPTH {
@@ -933,6 +987,39 @@ fn parse_node(
             "XML element nesting depth exceeds maximum {MAX_XML_DEPTH}"
         )));
     }
+    // Keep this recursive frame small: attribute parsing lives in a non-recursive helper.
+    let (kind, instance_name, ports) =
+        parse_node_attributes(element, allow_conditions, name_validation)?;
+    if matches!(kind, NodeDefKind::SubTreeRef { .. }) {
+        return Ok(NodeDef {
+            kind,
+            instance_name,
+            ports,
+            children: Vec::new(),
+        });
+    }
+    let mut children = Vec::new();
+    for child in element.children().filter(|node| node.is_element()) {
+        children.push(parse_node(
+            &child,
+            allow_conditions,
+            name_validation,
+            depth + 1,
+        )?);
+    }
+    Ok(NodeDef {
+        kind,
+        instance_name,
+        ports,
+        children,
+    })
+}
+
+fn parse_node_attributes(
+    element: &roxmltree::Node<'_, '_>,
+    allow_conditions: bool,
+    name_validation: bool,
+) -> Result<(NodeDefKind, Option<String>, Vec<PortValueDef>), LoaderError> {
     let tag = element.tag_name().name();
     let mut instance_name = None;
 
@@ -947,7 +1034,13 @@ fn parse_node(
             }
             check_duplicate_attr(&mut seen_attrs, &attr, tag)?;
             match attr.name() {
-                "name" => instance_name = Some(attr.value().to_string()),
+                "name" => {
+                    if name_validation {
+                        validate_instance_name(attr.value())
+                            .map_err(|message| LoaderError::new(format!("<SubTree>: {message}")))?;
+                    }
+                    instance_name = Some(attr.value().to_string());
+                }
                 "ID" => {
                     if attr.value().is_empty() {
                         return Err(LoaderError::new(
@@ -978,28 +1071,36 @@ fn parse_node(
                 name if name.starts_with('_') => {
                     return Err(unsupported_reserved_attribute(name));
                 }
-                name => ports.push(PortValueDef {
-                    port: name.to_string(),
-                    value: attr.value().to_string(),
-                }),
+                name => {
+                    if name_validation {
+                        validate_allowed_port_name(name)
+                            .map_err(|message| LoaderError::new(format!("<SubTree>: {message}")))?;
+                    }
+                    ports.push(PortValueDef {
+                        port: name.to_string(),
+                        value: attr.value().to_string(),
+                    });
+                }
             }
         }
         append_ordered_conditions(&mut ports, condition_ports);
         let tree_id = tree_id
             .ok_or_else(|| LoaderError::new("<SubTree> requires a non-empty ID attribute"))?;
+        if name_validation {
+            validate_model_name(&tree_id).map_err(|message| {
+                LoaderError::new(format!("<SubTree> ID '{tree_id}': {message}"))
+            })?;
+        }
         if element.children().any(|node| node.is_element()) {
             return Err(LoaderError::new(format!(
                 "<SubTree ID=\"{tree_id}\"> must not have child elements"
             )));
         }
-        return Ok(NodeDef {
-            kind: NodeDefKind::SubTreeRef { tree_id },
-            instance_name,
-            ports,
-            children: Vec::new(),
-        });
+        return Ok((NodeDefKind::SubTreeRef { tree_id }, instance_name, ports));
     }
 
+    let explicit_kind = matches!(tag, "Action" | "Condition" | "Control" | "Decorator");
+    let mut registration_name: Option<String> = None;
     let mut ports = Vec::new();
     let mut condition_ports = Vec::new();
     let mut seen_attrs = HashSet::new();
@@ -1009,7 +1110,21 @@ fn parse_node(
         }
         check_duplicate_attr(&mut seen_attrs, &attr, tag)?;
         match attr.name() {
-            "name" => instance_name = Some(attr.value().to_string()),
+            "ID" if explicit_kind => {
+                if attr.value().is_empty() {
+                    return Err(LoaderError::new(format!(
+                        "<{tag}> requires a non-empty ID attribute"
+                    )));
+                }
+                registration_name = Some(attr.value().to_string());
+            }
+            "name" => {
+                if name_validation {
+                    validate_instance_name(attr.value())
+                        .map_err(|message| LoaderError::new(format!("<{tag}>: {message}")))?;
+                }
+                instance_name = Some(attr.value().to_string());
+            }
             name if is_condition_attribute(name) => {
                 if !allow_conditions {
                     return Err(unsupported_reserved_attribute(name));
@@ -1025,26 +1140,40 @@ fn parse_node(
             name if name.starts_with('_') => {
                 return Err(unsupported_reserved_attribute(name));
             }
-            name => ports.push(PortValueDef {
-                port: name.to_string(),
-                value: attr.value().to_string(),
-            }),
+            name => {
+                if name_validation {
+                    validate_allowed_port_name(name)
+                        .map_err(|message| LoaderError::new(format!("<{tag}>: {message}")))?;
+                }
+                ports.push(PortValueDef {
+                    port: name.to_string(),
+                    value: attr.value().to_string(),
+                });
+            }
         }
     }
+    let registration_name = if explicit_kind {
+        let id = registration_name.ok_or_else(|| {
+            LoaderError::new(format!("<{tag}> requires a non-empty ID attribute"))
+        })?;
+        if name_validation {
+            validate_model_name(&id)
+                .map_err(|message| LoaderError::new(format!("<{tag}> ID '{id}': {message}")))?;
+        }
+        id
+    } else {
+        if name_validation {
+            validate_model_name(tag)
+                .map_err(|message| LoaderError::new(format!("<{tag}>: {message}")))?;
+        }
+        tag.to_string()
+    };
     append_ordered_conditions(&mut ports, condition_ports);
-    let children = element
-        .children()
-        .filter(|node| node.is_element())
-        .map(|child| parse_node(&child, allow_conditions, depth + 1))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(NodeDef {
-        kind: NodeDefKind::Node {
-            registration_name: tag.to_string(),
-        },
+    Ok((
+        NodeDefKind::Node { registration_name },
         instance_name,
         ports,
-        children,
-    })
+    ))
 }
 
 fn check_duplicate_attr(

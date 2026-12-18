@@ -61,7 +61,7 @@
     - `get(&dyn NodeContext) -> Result<T, Error>`：黑板有值→值；无值有默认→默认；否则 `PortError::MissingValue`。
     - `get_optional(&dyn NodeContext) -> Result<Option<T>, Error>`：有值/默认→`Some`；无值且可选→`Ok(None)`；无值且必填→`PortError::MissingRequired`。
   - `Output<T>`：`new(key)` 必填；`.optional()`；`set(&mut dyn NodeContext, value)` 写入黑板后发出 `ObserverEvent::BlackboardChanged(Written { key, ValueView })`。
-  - `InOut<T>`：`new(key)` / `.optional()` / `.with_default(v)`，提供 `get` / `get_optional` / `set`（语义同上）。
+  - `InOut<T>`：`new(key)` / `.optional()` / `.with_default(v)`，提供 `get` / `get_optional` / `set` / `modify(ctx, |v| ...)`（`modify` 读→闭包修改→写回并发事件）。
 - `PortValue`：端口文本转换能力（类型按需实现），`from_port_str(&str) -> Result<Self, String>`、`to_port_str(&self) -> Result<String, String>`。核心为 `bool`、整数、浮点、`String` 提供实现（`bool` 兼容上游 `0/1`、`true/false/TRUE/FALSE/True/False`）。
 - 注意：`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入不自动发 Observer 事件；节点内通过端口 `set`、`SetBlackboard`/`UnsetBlackboard` 或外部通过 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` 才会发事件。
 
@@ -169,7 +169,7 @@
 - **过程宏**（`crates/playact2-macros`，`#[derive(BTNode)]`，由 `playact2` re-export）：
   - `#[node(name = "...", kind = "action|condition|control|decorator", description = "...")]`
   - `#[port(input|output|inout, required = false, default = "...", description = "...", convertible)]`
-  - 生成 `NodeManifest` 与 `Default`（端口字段绑定逻辑 key 为字段名；`Input`/`InOut` 支持 `default` 字符串经 `PortValue` 解析；内建原始类型与 `String` 自动启用文本转换器，自定义类型需加 `convertible`；非端口字段用 `Default::default()`）。
+  - 生成 `NodeManifest` 与 `Default`（端口字段绑定逻辑 key 为字段名；`Input`/`InOut` 的字面量 `default` 经 `PortValue` 解析，`default = "{key}"`/`"{=}"` 作为黑板指针默认值（`{=}` 指向端口同名键），显式端口值覆盖默认指针；内建原始类型与 `String` 自动启用文本转换器，自定义类型需加 `convertible`；非端口字段用 `Default::default()`）。
 - **v1 核心内置节点**（`builtin/`）及组合器辅助函数：
   - 控制：`Sequence`（`seq()`）、`Fallback`（`fallback()`）、`ReactiveSequence`（`reactive_seq()`）、`ReactiveFallback`（`reactive_fallback()`）、`Parallel`（`parallel(success_count, failure_count)`，默认 `(-1, 1)`）、`IfThenElse`（`if_then_else()`）、`WhileDoElse`（`while_do_else()`）。
   - 装饰器：`Inverter`（`inverter()`）、`ForceSuccess`（`force_success()`）、`ForceFailure`（`force_failure()`）、`Repeat`（`repeat(num_cycles)`）、`RetryUntilSuccessful`（`retry_until_successful(num_attempts)`）、`SubTree`（`subtree(id)`）。

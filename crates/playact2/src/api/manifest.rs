@@ -7,6 +7,7 @@ use crate::api::port::{PortDirection, PortValue};
 
 /// Node category (corresponds to the node category traits).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NodeKind {
     Action,
     Condition,
