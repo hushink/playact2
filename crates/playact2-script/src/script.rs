@@ -86,6 +86,11 @@ impl Script {
             return Err(ScriptError::parse("empty script"));
         }
         check_unclosed_block_comment(source)?;
+        // Upstream scripts address the root blackboard with `@key`; playact2 has a single shared
+        // blackboard (the root), so `@key` and `key` are the same variable. Rhai reserves `@` as a
+        // symbol, so strip the prefix from identifier tokens before compiling.
+        let rewritten = rewrite_at_identifiers(source);
+        let source = rewritten.as_str();
         let ast = engine()
             .compile(source)
             .map_err(|error| ScriptError::parse(error.to_string()))?;
@@ -170,6 +175,93 @@ pub fn validate_script(source: &str) -> Result<(), ScriptError> {
 /// Parses and evaluates a script.
 pub fn eval_script(source: &str, env: &mut dyn ScriptEnv) -> Result<ScriptValue, ScriptError> {
     Script::parse(source)?.eval(env)
+}
+
+/// Strips the upstream root-blackboard prefix `@` from identifiers (`@key` -> `key`) while leaving
+/// string/char literals and comments untouched. Malformed `@` uses are left for Rhai to reject.
+fn rewrite_at_identifiers(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0usize;
+    let mut prev_is_ident = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            while i < chars.len() {
+                let c = chars[i];
+                out.push(c);
+                i += 1;
+                if c == '\n' {
+                    break;
+                }
+            }
+            prev_is_ident = false;
+            continue;
+        }
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            out.push('/');
+            out.push('*');
+            i += 2;
+            let mut depth = 1usize;
+            while i < chars.len() && depth > 0 {
+                if chars[i] == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+                    depth += 1;
+                    out.push('/');
+                    out.push('*');
+                    i += 2;
+                } else if chars[i] == '*' && i + 1 < chars.len() && chars[i + 1] == '/' {
+                    depth -= 1;
+                    out.push('*');
+                    out.push('/');
+                    i += 2;
+                } else {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+            }
+            prev_is_ident = false;
+            continue;
+        }
+        if ch == '"' || ch == '\'' || ch == '`' {
+            let quote = ch;
+            out.push(ch);
+            i += 1;
+            while i < chars.len() {
+                let c = chars[i];
+                out.push(c);
+                i += 1;
+                if c == '\\' {
+                    if i < chars.len() {
+                        out.push(chars[i]);
+                        i += 1;
+                    }
+                    continue;
+                }
+                if c == quote {
+                    break;
+                }
+            }
+            prev_is_ident = false;
+            continue;
+        }
+        if ch == '@'
+            && !prev_is_ident
+            && i + 1 < chars.len()
+            && (chars[i + 1].is_alphabetic() || chars[i + 1] == '_')
+        {
+            i += 1;
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                out.push(chars[i]);
+                i += 1;
+            }
+            prev_is_ident = true;
+            continue;
+        }
+        out.push(ch);
+        prev_is_ident = ch.is_alphanumeric() || ch == '_';
+        i += 1;
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------

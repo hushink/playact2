@@ -19,6 +19,7 @@ pub use guard::{
     after_halt_fn, after_tick_fn, after_tick_override_fn, before_tick_fn, guard_fn, hook_fn,
 };
 pub use key::Key;
+pub(crate) use key::canonical_key;
 pub use loader::{
     ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel, PortModelDirection,
     PortValueDef, PostconditionKind, PreconditionKind, TreeDefinition, TreeDocument, TreeLoader,
@@ -36,7 +37,7 @@ pub use observer::{
     TickMonitorInfo, TreeSnapshot, observer_fn, observer_fn_with_meta,
 };
 pub use pattern::wildcard_match;
-pub use port::{InOut, Input, Output, PortDirection, PortValue};
+pub use port::{InOut, Input, Output, PortDirection, PortValue, parse_port_text};
 pub use registry::{Factory, NodeRegistration, RegisterOptions, SimplePorts};
 pub use script_remap::rewrite_script_keys;
 pub use status::{NodeState, Status, TickOutcome};

@@ -228,19 +228,14 @@ impl Factory {
                         }
                     }
                 }
-                if stack.len() >= 64 {
-                    return Err(LoaderError::new(
-                        "runtime subtree expansion depth exceeds maximum 64",
-                    )
-                    .into());
-                }
                 stack.push(tree_id.clone());
+                // Upstream counts a SubTree as two nesting levels (wrapper node + recursive frame).
                 let child_builder = self.build_definition_inner(
                     &subtree.root,
                     stack,
                     &inner_remap,
                     &node_path,
-                    depth + 1,
+                    depth + 2,
                     budget,
                 );
                 stack.pop();

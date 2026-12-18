@@ -174,6 +174,11 @@ write_tree_document_file(&doc, "trees.yaml")?;
 - BehaviorTree.CPP officially supports only XML; this configuration format is a playact2 extension based on the format-agnostic IR (`TreeDefinition`/`NodeDef`) and does not aim for compatibility with any third-party JSON/YAML tree format.
 - Port values are strictly strings (no implicit YAML/TOML scalar-to-string conversion), avoiding cross-format ambiguity.
 
+## Blackboard / Tree JSON Export and Import
+
+- `BlackboardJsonCodec` plus `export_blackboard_json` / `import_blackboard_json` / `export_tree_json` / `import_tree_json`: typed-envelope format (`{"__type": "...", "value": ...}` per entry) with custom converters registered via `with_type::<T>(name)`; imports are validated atomically before writing.
+- BehaviorTree.CPP-compatible helpers (upstream plain-JSON wire format): `export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`, matching upstream `ExportBlackboardToJSON` / `ImportBlackboardFromJSON` / `ExportTreeToJSON` / `ImportTreeFromJSON`. Built-in scalars and homogeneous vectors are written as plain JSON values (no envelope); fresh imports map small integers to `i32`, out-of-range integers to `i64`/`u64`, floats to `f64`, strings/bools as-is, homogeneous arrays from their first element (`Vec<i32>`/`Vec<f64>`/`Vec<bool>`/`Vec<String>`), and `null` to `()`. Existing typed blackboard entries coerce JSON numbers/arrays back to their type when lossless. Empty arrays and custom `__type` objects/arrays are rejected (use the typed codec for custom types). Tree JSON contains a single entry keyed by the tree ID (or root node name when no tree ID is set) because playact2 has one shared blackboard instead of upstream's per-subtree blackboards.
+
 ## Tests
 
 `crates/playact2-config/tests/config.rs` (6): all four formats load the same `TreeDefinition`, port order preservation and `subtree` reference node resolution, invalid nodes/unknown fields/non-string ports/format syntax errors, four-format write round-trips, extension inference and file I/O, and loaded results instantiated and ticked through `Factory`.

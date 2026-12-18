@@ -181,6 +181,11 @@ write_tree_document_file(&doc, "trees.yaml")?;
   不追求与任何第三方 JSON/YAML 树格式兼容。
 - 端口值严格为字符串（不做 YAML/TOML 标量到字符串的隐式转换），避免跨格式歧义。
 
+## 黑板 / 树 JSON 导出导入
+
+- `BlackboardJsonCodec` 与 `export_blackboard_json` / `import_blackboard_json` / `export_tree_json` / `import_tree_json`：类型信封格式（每个条目 `{"__type": "...", "value": ...}`），可通过 `with_type::<T>(name)` 注册自定义转换器；导入先整体校验再写入。
+- BehaviorTree.CPP 兼容辅助函数（上游普通 JSON 线格式）：`export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`，对应上游 `ExportBlackboardToJSON` / `ImportBlackboardFromJSON` / `ExportTreeToJSON` / `ImportTreeFromJSON`。内置标量与同构向量输出为普通 JSON 值（无信封）；全新导入时小整数映射为 `i32`、超出范围的整数映射为 `i64`/`u64`、浮点为 `f64`、字符串/布尔原样、同构数组按首元素类型（`Vec<i32>`/`Vec<f64>`/`Vec<bool>`/`Vec<String>`）、`null` 映射为 `()`。已存在的强类型黑板条目会把 JSON 数字/数组无损归一化回原类型。空数组与自定义 `__type` 对象/数组会被拒绝（自定义类型请使用类型信封 codec）。由于 playact2 使用单一共享黑板而非上游每子树独立黑板，树 JSON 只有一个以树 ID（无树 ID 时为根节点名）为键的条目。
+
 ## 测试
 
 `crates/playact2-config/tests/config.rs`（6 个）：四种格式加载出同一 `TreeDefinition`、端口顺序保留与 `subtree` 引用节点解析、

@@ -73,7 +73,7 @@ cargo run -p playact2-logger --example jsonl_and_stats
 - **`JsonlLogger`**：JSON Lines 事件日志；`to_file`、`append_file`、`to_rotating_file`、`to_rotating_file_with_backups`、`stdout` 与任意 `Write + Send` 目标；轮转文件使用 `<path>.lock` 跨进程互斥。
 - **审计与时间**：`set_enabled`、`enable_transition_to_idle`、`set_timestamp_type`（`TimestampType::{Absolute, Relative}`）、`set_audit_metadata`/`with_audit_metadata`；审计行 `AuditLogLine` 与 `read_audit_jsonl`/`read_audit_jsonl_file`。
 - **读回与统计**：`read_jsonl`/`read_jsonl_file`、`LogReplay`/`LogReplayState`；`StatisticsObserver` 记录节点/树统计（`current_status`、`last_result`、`transitions_count`、`last_timestamp`），支持按路径/`NodeId` 查询与 `reset_statistics`。
-- **上游对齐后端**：`StdCoutLogger`、`MinitraceLogger`（Chrome Trace JSON）、`FileLogger2` + `read_btlog`/`read_btlog_file`（`.btlog` 协议 1 二进制格式）；feature `sqlite` 提供 `SqliteLogger`（SQLite 会话/节点/转换表、追加会话、`additional_callback`、`exec_sql_statement`）。
+- **上游对齐后端**：`StdCoutLogger`（API/角色对齐；行文本为 playact2 自有格式 `[  0.000043] [path] IDLE -> SUCCESS`，不带 ANSI 颜色，非逐字节一致）、`MinitraceLogger`（Chrome Trace JSON）、`FileLogger2` + `read_btlog`/`read_btlog_file`（`.btlog` 协议 1 二进制格式）；feature `sqlite` 提供 `SqliteLogger`（SQLite 会话/节点/转换表、追加会话、`additional_callback`、`exec_sql_statement`）。
 - **自定义值编码**：`LogValueCodec` / `JsonLogValueCodec<T>` 配合 `with_value_codec`/`with_json_value_codec` 记录自定义黑板类型。
 
 ## 相关文档与许可

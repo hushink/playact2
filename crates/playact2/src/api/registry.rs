@@ -162,7 +162,8 @@ impl Factory {
     ///
     /// When enabled, regular ports on a `SubTreeRef` act as remappings for `{port}` pointers inside the
     /// subtree (a `{name}` value maps to a pointer, anything else is a literal); nested subtree remappings
-    /// compose layer by layer. Script condition attributes do not participate in remapping.
+    /// compose layer by layer. Bare keys in script condition attributes and script nodes are rewritten
+    /// through the same remapping (see `rewrite_script_keys`).
     pub fn set_runtime_subtree_remapping(&mut self, enabled: bool) {
         self.runtime_subtree_remapping = enabled;
     }
@@ -805,7 +806,10 @@ impl<'a> SimplePorts<'a> {
             Ok(value) => Ok(value),
             Err(err) => {
                 let Some(converted) = ctx.blackboard().get_view(key_name).and_then(|view| {
-                    crate::api::port::convert_string_view::<T>(view, Some(T::from_port_str))
+                    crate::api::port::convert_string_view::<T>(
+                        view,
+                        Some(crate::api::port::parse_port_text::<T>),
+                    )
                 }) else {
                     return Err(err.into());
                 };

@@ -96,7 +96,8 @@ impl fmt::Debug for PortManifest {
 }
 
 fn parse_port_value<T: PortValue>(text: &str) -> Result<Box<dyn Any + Send + Sync>, String> {
-    T::from_port_str(text).map(|value| Box::new(value) as Box<dyn Any + Send + Sync>)
+    crate::api::port::parse_port_text::<T>(text)
+        .map(|value| Box::new(value) as Box<dyn Any + Send + Sync>)
 }
 
 fn format_port_value<T: PortValue>(value: &dyn Any) -> Result<String, String> {

@@ -104,8 +104,10 @@ replay.finish();
 
 ## 5. 其他内置 logger（对齐上游 v4）
 
-- **`StdCoutLogger`**（对应上游 `StdCoutLogger`）：逐条状态转换输出人类可读文本
-  `"[  0.000043] [root/leaf] IDLE -> SUCCESS"`；支持 `new()`/`with_writer(writer)`、
+- **`StdCoutLogger`**（对应上游 `StdCoutLogger`，API/角色对齐，行文本格式非逐字节一致）：
+  逐条状态转换输出人类可读文本 `"[  0.000043] [root/leaf] IDLE -> SUCCESS"`
+  （上游格式为 `"[0.000]: name<空格补齐> IDLE -> SUCCESS"` 且带 ANSI 颜色）；
+  支持 `new()`/`with_writer(writer)`、
   `set_enabled`、`enable_transition_to_idle`、`set_timestamp_type`、`flush`、`last_error`；
   节点路径来自 `on_tree_snapshot`。
 - **`MinitraceLogger`**（对应上游 `MinitraceLogger`）：输出 Chrome Trace Event JSON

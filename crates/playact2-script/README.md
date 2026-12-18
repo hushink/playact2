@@ -60,7 +60,7 @@ cargo run -p playact2-script --example script_nodes
 
 ## Capabilities Overview
 
-- **Expression engine**: native Rhai syntax (`let`/`const` declarations, `=`, compound assignments, arithmetic/bitwise/comparison/logical operators, `if` expressions, `while`/`for` loops, functions, arrays/maps, `//` and `/* ... */` comments). Strings use double quotes; Rhai `true`/`false` map to `Int(1)`/`Int(0)` at the `ScriptValue` boundary.
+- **Expression engine**: native Rhai syntax (`let`/`const` declarations, `=`, compound assignments, arithmetic/bitwise/comparison/logical operators, `if` expressions, `while`/`for` loops, functions, arrays/maps, `//` and `/* ... */` comments). Strings use double quotes; Rhai `true`/`false` map to `Int(1)`/`Int(0)` at the `ScriptValue` boundary. The upstream `@key` root-blackboard prefix is accepted and resolves to the plain `key` on the shared blackboard.
 - **Playact2 bindings**: variables referenced by a script are preloaded from `ScriptEnv` (including typed blackboard entries) and enum constants; new or changed variables are written back through `ScriptEnv::set`. Unknown functions fall back to `ScriptEnv::call_function` / `ScriptFunctions`.
 - **Functions and enums**: built-in `abs`, `min`, `max`, `int`, `double`, and `string`; `ScriptFunctions` / `ScriptEnv::call_function` support shared custom functions; `ScriptEnums` provides an enum constant table.
 - **Nodes and factory integration**: `ScriptNode`, `ScriptConditionNode`, `PreconditionNode`, `TestNode`/`TestNodeConfig`; `ScriptFactoryExt` for convenient registration and TestNode JSON replacement rules. Script writes trigger blackboard observer events.

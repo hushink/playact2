@@ -94,7 +94,7 @@ replay.finish();
 
 ## 5. Other Built-in Loggers (Aligned with Upstream v4)
 
-- **`StdCoutLogger`** (corresponds to upstream `StdCoutLogger`): outputs human-readable text per state transition `"[  0.000043] [root/leaf] IDLE -> SUCCESS"`; supports `new()`/`with_writer(writer)`, `set_enabled`, `enable_transition_to_idle`, `set_timestamp_type`, `flush`, `last_error`; node paths come from `on_tree_snapshot`.
+- **`StdCoutLogger`** (corresponds to upstream `StdCoutLogger`, API/role compatible rather than byte-identical): outputs human-readable text per state transition `"[  0.000043] [root/leaf] IDLE -> SUCCESS"` (upstream prints `"[0.000]: name<padded> IDLE -> SUCCESS"` with ANSI colors); supports `new()`/`with_writer(writer)`, `set_enabled`, `enable_transition_to_idle`, `set_timestamp_type`, `flush`, `last_error`; node paths come from `on_tree_snapshot`.
 - **`MinitraceLogger`** (corresponds to upstream `MinitraceLogger`): outputs Chrome Trace Event JSON `{"traceEvents":[...]}`; `Idle -> Success/Failure` writes a `ph:"I"` instant event, entering `Running` writes `ph:"B"`, and `Running -> Success/Failure` writes `ph:"E"`; categories are `Action`/`Condition`/`Decorator`/`Control`; `ts` is microsecond engine elapsed time; `flush()` writes out the current buffer, `finish()`/`Drop` closes the JSON; supports `with_writer`/`to_file`.
 - **`FileLogger2` / `.btlog` reading and writing** (corresponds to upstream `FileLogger2`):
   - Header: 18-byte magic `BTCPP4-FileLogger2` + 1-byte protocol version `1` + 4-byte little-endian XML length + XML text + 8-byte little-endian initial timestamp (Unix epoch microseconds);

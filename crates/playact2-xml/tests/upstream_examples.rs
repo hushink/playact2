@@ -912,3 +912,64 @@ fn upstream_t17_blackboard_backup() {
     assert_eq!(&entries[..first_pass.len()], first_pass.as_slice());
     assert_eq!(&entries[first_pass.len()..], first_pass.as_slice());
 }
+
+// ---------------------------------------------------------------------------
+// t16_global_blackboard.cpp
+// ---------------------------------------------------------------------------
+#[test]
+fn upstream_t16_global_blackboard() {
+    // `@key` is the root/global blackboard prefix; playact2 uses a single shared blackboard, so
+    // `@key` and `key` are the same entry. Script syntax is adapted to Rhai (`let`).
+    let xml = r#"
+<root BTCPP_format="4">
+  <BehaviorTree ID="MainTree">
+    <Sequence>
+      <PrintNumber name="main_print" val="{@value}" />
+      <SubTree ID="MySub" />
+    </Sequence>
+  </BehaviorTree>
+  <BehaviorTree ID="MySub">
+    <Sequence>
+      <PrintNumber name="sub_print" val="{@value}" />
+      <Script code="let value_sqr = @value * @value" />
+    </Sequence>
+  </BehaviorTree>
+</root>
+"#;
+    let seen = Arc::new(Mutex::new(Vec::<i64>::new()));
+    let mut factory = Factory::new();
+    factory.register_builtins().unwrap();
+    factory.register_script_nodes(None).unwrap();
+    const PRINT_PORTS: &[PortManifest] = &[PortManifest::convertible::<i64>(
+        "val",
+        PortDirection::Input,
+    )];
+    let manifest = NodeManifestInfo::new("PrintNumber", NodeKind::Action, PRINT_PORTS);
+    let seen_cb = Arc::clone(&seen);
+    factory
+        .register_simple_action_with_ports(manifest, move |ctx, ports| {
+            let val: i64 = ports.get(ctx, "val")?;
+            seen_cb.lock().unwrap().push(val);
+            Ok(Status::Success)
+        })
+        .unwrap();
+
+    let document = XmlLoader::new()
+        .with_main_tree("MainTree")
+        .load_document(xml)
+        .unwrap();
+    let mut tree = factory.instantiate_tree(&document.main).unwrap();
+    for i in 1..=3i64 {
+        tree.blackboard_mut()
+            .set(&Key::<i64>::new("value"), i)
+            .unwrap();
+        assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+        assert_eq!(
+            tree.blackboard()
+                .get(&Key::<i64>::new("value_sqr"))
+                .unwrap(),
+            Some(i * i)
+        );
+    }
+    assert_eq!(*seen.lock().unwrap(), vec![1, 1, 2, 2, 3, 3]);
+}

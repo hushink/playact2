@@ -23,6 +23,8 @@
 - **删除任意条目**：`Blackboard::unset(key) -> bool`，不关心类型；返回条目此前是否存在。
 - `Blackboard` 新增 `Clone`（条目值不可变，克隆后各自独立演进序号）。
 - 现有 `get`/`set`/`remove`/`snapshot` 行为不变；`snapshot` 不暴露序号。
+- **根/全局前缀 `@`**：所有以 `@` 开头的键名（`Key::new("@key")`、`set`/`get`/`unset`/`copy_entry`/`subscribe_key`、`SetBlackboard`/`UnsetBlackboard` 与端口 `{@key}` 指针）在共享黑板上等价于 `key`。
+- **订阅生命周期**：`subscribe_key`（及 `Input::subscribe`/`InOut::subscribe`）绑定到条目本身：`unset`/`remove`/`clear` 在通知 `None` 后丢弃该键订阅，同名条目重建后不再回调；`subscribe_entry`（黑板级监听）不受删除影响。
 
 ## 节点语义
 

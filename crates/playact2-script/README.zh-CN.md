@@ -60,7 +60,7 @@ cargo run -p playact2-script --example script_nodes
 
 ## 能力概览
 
-- **表达式引擎**：原生 Rhai 语法（`let`/`const` 声明、`=` 与复合赋值、算术/位运算/比较/逻辑运算符、`if` 表达式、`while`/`for` 循环、函数、数组/映射、`//` 与 `/* ... */` 注释）。字符串使用双引号；Rhai 的 `true`/`false` 在 `ScriptValue` 边界映射为 `Int(1)`/`Int(0)`。
+- **表达式引擎**：原生 Rhai 语法（`let`/`const` 声明、`=` 与复合赋值、算术/位运算/比较/逻辑运算符、`if` 表达式、`while`/`for` 循环、函数、数组/映射、`//` 与 `/* ... */` 注释）。字符串使用双引号；Rhai 的 `true`/`false` 在 `ScriptValue` 边界映射为 `Int(1)`/`Int(0)`；上游 `@key` 根黑板前缀可接受，在共享黑板上解析为普通键 `key`。
 - **playact2 绑定**：脚本中引用的变量会从 `ScriptEnv`（含强类型黑板条目）与枚举常量预加载；新增或修改的变量通过 `ScriptEnv::set` 写回。未知函数回退到 `ScriptEnv::call_function` / `ScriptFunctions`。
 - **函数与枚举**：内置 `abs`、`min`、`max`、`int`、`double`、`string`；`ScriptFunctions` / `ScriptEnv::call_function` 支持共享自定义函数；`ScriptEnums` 提供枚举常量表。
 - **节点与工厂集成**：`ScriptNode`、`ScriptConditionNode`、`PreconditionNode`、`TestNode`/`TestNodeConfig`；`ScriptFactoryExt` 便捷注册与 TestNode JSON 替换规则。脚本写入触发黑板观察者事件。

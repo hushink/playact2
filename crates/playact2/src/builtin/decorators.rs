@@ -700,7 +700,7 @@ fn parse_queue_text<T: PortValue>(text: &str) -> Result<VecDeque<T>, String> {
         return Ok(VecDeque::new());
     }
     text.split(';')
-        .map(|part| T::from_port_str(part))
+        .map(|part| crate::api::parse_port_text::<T>(part))
         .collect::<Result<VecDeque<T>, String>>()
 }
 
