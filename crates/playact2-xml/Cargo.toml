@@ -9,9 +9,9 @@ repository.workspace = true
 description = "BehaviorTree.CPP v4 compatible XML loader and writer for playact2"
 
 [dependencies]
-playact2 = { version = "0.0.1", path = "../playact2" }
+playact2 = { version = "0.0.2", path = "../playact2" }
 roxmltree.workspace = true
 
 [dev-dependencies]
-playact2-logger = { version = "0.0.1", path = "../playact2-logger" }
-playact2-script = { version = "0.0.1", path = "../playact2-script" }
+playact2-logger = { version = "0.0.2", path = "../playact2-logger" }
+playact2-script = { version = "0.0.2", path = "../playact2-script" }
