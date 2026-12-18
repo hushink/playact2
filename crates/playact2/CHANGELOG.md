@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.3](https://github.com/hushink/playact2/compare/playact2-v0.0.2...playact2-v0.0.3) - 2026-12-18
+
+### Added
+
+- align upstream v4.11.2 capabilities and add Rust ergonomic APIs
+
 ## [0.0.2](https://github.com/hushink/playact2/compare/playact2-v0.0.1...playact2-v0.0.2) - 2026-12-18
 
 ### Fixed
