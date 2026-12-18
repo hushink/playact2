@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.4](https://github.com/hushink/playact2/compare/playact2-logger-v0.0.3...playact2-logger-v0.0.4) - 2026-12-18
+
+### Added
+
+- align remaining upstream v4.11.2 parity gaps
+
 ## [0.0.1](https://github.com/hushink/playact2/releases/tag/playact2-logger-v0.0.1) - 2026-12-18
 
 ### Added
