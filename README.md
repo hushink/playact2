@@ -74,12 +74,12 @@ See the [usage guide](docs/usage.md) for the full walkthrough.
 
 ## Features
 
-- **Type-safe behavior tree modeling**: typed blackboard keys (`Key<T>`), strongly typed ports (`Input<T>` / `Output<T>` / `InOut<T>`), `#[derive(BTNode)]` for node manifests and defaults, separated `Status` / `NodeState`, and a core runtime with no third-party dependencies (aside from build-time proc-macro dependencies of `playact2-macros`).
-- **Complete runtime and node library**: built-in control, decorator, loop, queue, blackboard, async, and subtree nodes; injectable `Clock` (`ManualClock`), `Executor` (`ManualExecutor`), and `Observer`; runtime guards/hooks, per-node status subscriptions, tick monitor, snapshot/backup recovery, and interruptible sleep/wakeup.
-- **BehaviorTree.CPP v4 interop and multi-format definitions**: `playact2-xml` reads and writes BT.CPP v4 compatible XML (namespaces, `<include>`, subtree port remapping, models/metadata, pluggable validation, script conditions); `playact2-config` supports JSON, YAML, TOML, and RON; `playact2-script` provides script expressions, conditions, and action nodes.
+- **Type-safe behavior tree modeling**: typed blackboard keys (`Key<T>`), strongly typed ports (`Input<T>` / `Output<T>` / `InOut<T>`), `#[derive(BTNode)]` for node manifests and defaults, separated `Status` / `NodeState`, and a core runtime with no third-party dependencies by default (aside from build-time proc-macro dependencies of `playact2-macros`; optional `serde` feature derives serialization for status/metadata enums).
+- **Complete runtime and node library**: built-in control, decorator, loop, queue, blackboard, async, and subtree nodes; injectable `Clock` (`ManualClock`), `Executor` (`ManualExecutor`), and `Observer`; runtime guards/hooks, per-node status subscriptions, input port subscriptions (`Input::subscribe`), blackboard write timestamps (`Blackboard::get_stamped`), path/predicate queries (`Tree::nodes_by_path`/`nodes_by_kind`/`nodes_where`), `BlackboardSnapshot::get_as`, tick monitor, snapshot/backup recovery, and interruptible sleep/wakeup; typed ports convert string blackboard entries via `PortValue` (built-in numeric/bool types convert automatically); closure nodes and callback adapters (`action_fn`/`condition_fn`/`decorator_fn`, `FnNode`, `guard_fn`/`hook_fn`/`before_tick_fn`, `observer_fn`/`ObserverFn`, `async_action_fn`/`AsyncNodeAdapter::from_fns`) let `FnMut` closures capture per-instance state; `future_action`/`AsyncNodeAdapter::from_future` adapt `Future`s directly (waker wakes `WakeUpSignal`); control-node helpers `RunningChild`/`ChildStatusCounts`/`halt_children`/`reset_children`.
+- **BehaviorTree.CPP v4 interop and multi-format definitions**: `playact2-xml` reads and writes BT.CPP v4 compatible XML (namespaces, `<include>`, explicit node syntax `<Action ID="...">`, subtree port remapping and script bare-key rewriting, models/metadata, opt-in name validation, `verify_xml` plus XSD/Schematron generation, `write_tree_xml` runtime export); `playact2-config` supports JSON, YAML, TOML, and RON plus typed-envelope blackboard/tree JSON export/import (`BlackboardJsonCodec`); `playact2-script` provides script expressions, conditions, and action nodes.
 - **Decision/execution separation**: `AsyncNodeAdapter` wraps async or long-running actions as regular nodes, working with `ThreadExecutor`, cancellation tokens, and delayed tasks for cooperative cancellation and preemption.
 - **Own monitoring protocol**: WebSocket + JSON (`protocol_version = 1`, not Groot2-compatible) with a single protocol for tree/blackboard observation, pause/step/breakpoints/live editing/halt, event recording and replay, and audit recording/replay, plus heartbeat, unified handshake timeout, cross-origin `Origin` validation, connection/message/queue limits, and optional TLS / mTLS.
-- **Optional logging, statistics, and replay**: `playact2-logger` offers JSON Lines logging and offline replay, `StatisticsObserver`, `StdCoutLogger`, `MinitraceLogger`, `FileLogger2` (`.btlog`), and `SqliteLogger` behind the `sqlite` feature; file logging supports rotation and cross-process locking.
+- **Optional logging, statistics, and replay**: `playact2-logger` offers JSON Lines logging and offline replay, `StatisticsObserver`, `StdCoutLogger`, `MinitraceLogger`, `FileLogger2` (`.btlog`), and `SqliteLogger` behind the `sqlite` feature; file logging supports rotation and cross-process locking; `playact2-tracing` provides a `tracing`-based `TracingObserver` (tick span, node states, blackboard, and error events).
 
 ## Workspace layout
 
@@ -92,6 +92,7 @@ See the [usage guide](docs/usage.md) for the full walkthrough.
 | `playact2-script` | Script expression engine, script nodes, and pre/postcondition compiler | [crates/playact2-script/README.md](crates/playact2-script/README.md) |
 | `playact2-monitor` | WebSocket + JSON monitoring protocol (observation, interactive control, audit replay) | [crates/playact2-monitor/README.md](crates/playact2-monitor/README.md) |
 | `playact2-logger` | Event loggers, audit, statistics, and offline replay | [crates/playact2-logger/README.md](crates/playact2-logger/README.md) |
+| `playact2-tracing` | `tracing`-based Observer (tick span and structured events) | [crates/playact2-tracing/README.md](crates/playact2-tracing/README.md) |
 
 ## Documentation and examples
 
@@ -109,12 +110,13 @@ Common examples (run from the repository root):
 | Composite nodes | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | Decorator nodes | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | Subtrees | `cargo run -p playact2-xml --example subtree_usage` | Multi-tree XML, port remapping, subtree boundaries and reports |
+| Nested subtrees | `cargo run -p playact2-xml --example nested_subtree_usage` | Three-level `<SubTree>` nesting, model default ports, layer-by-layer remapping |
 
 ## Intentional differences from upstream
 
 - `Status { Success, Failure, Running, Skipped }` is separated from runtime `NodeState { Idle, Running, Success, Failure, Skipped }`: nodes never return `Idle`, and control nodes may propagate `Skipped`.
 - Pre/postconditions can be native Rust `Guard`/`Hook` or XML script attributes compiled by `playact2-script::ScriptConditionCompiler`; `XmlLoader` rejects script attributes by default unless `with_script_conditions()` is enabled.
-- Subtrees use a shared blackboard with load-time port remapping, and `_autoremap` is treated as identity; see the cross-validation report for differences from upstream's per-subtree blackboards.
+- Subtrees use a shared blackboard with load-time port remapping, and `_autoremap` is treated as identity; bare keys in subtree scripts (condition attributes and `Script`/`ScriptCondition`/`Precondition`) are rewritten to `{port}` pointer targets at expansion/instantiation time (literal port remappings are not rewritten); see the cross-validation report for differences from upstream's per-subtree blackboards.
 - Scripts use native Rhai syntax (`let` declares variables; blackboard variables are preloaded and written back); this replaces the upstream BehaviorTree.CPP script dialect.
 - The Groot2 wire protocol is intentionally not implemented; playact2 provides its own WebSocket + JSON monitoring protocol. Errors use unified `Error` / `NodeError` results.
 

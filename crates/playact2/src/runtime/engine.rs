@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::api::{
     Blackboard, Clock, EventMeta, Executor, Guard, GuardId, GuardOutcome, GuardScope, Hook, HookId,
     Node, NodeContext, NodeError, NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange,
-    Observer, ObserverEvent, Status, TickMonitorInfo, TickOutcome, WakeUpSignal,
+    Observer, ObserverEvent, PortValueDef, Status, TickMonitorInfo, TickOutcome, WakeUpSignal,
 };
 
 pub(crate) type TickMonitorCallback = Box<dyn FnMut(&TickMonitorInfo)>;
@@ -23,6 +23,8 @@ pub(crate) struct Slot {
     pub node: Option<Box<dyn Node>>,
     pub name: String,
     pub full_path: String,
+    pub registration_name: Option<String>,
+    pub ports: Vec<PortValueDef>,
     pub kind: NodeKind,
     pub children: Vec<NodeId>,
     pub state: NodeState,
@@ -206,6 +208,10 @@ impl NodeContext for RuntimeCtx<'_> {
 
     fn emit_wake_up_signal(&self) {
         self.wake_up.emit();
+    }
+
+    fn wake_up_signal(&self) -> Option<WakeUpSignal> {
+        Some(self.wake_up.clone())
     }
 
     fn clock(&self) -> &dyn Clock {

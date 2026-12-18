@@ -29,10 +29,17 @@ pub use playact2::TreeDocument;
 use playact2::{
     LoaderError, ModelMetadata, NodeDef, NodeDefKind, NodeModel, NodeModelKind, PortModel,
     PortModelDirection, PortValueDef, TreeDefinition, TreeLoader, is_condition_attribute,
+    validate_allowed_port_name, validate_instance_name, validate_model_name, validate_port_name,
 };
 use serde::de::{Error as DeError, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+mod blackboard_json;
+pub use blackboard_json::{
+    BlackboardJsonCodec, export_blackboard_json, export_tree_json, import_blackboard_json,
+    import_tree_json,
+};
 
 /// Supported config file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,7 +267,11 @@ fn port_values(ports: PortMap) -> Vec<PortValueDef> {
 const MAX_CONFIG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TREE_DEPTH: usize = 256;
 
-fn validate_node_ports(ports: &[PortValueDef], path: &str) -> Result<(), LoaderError> {
+fn validate_node_ports(
+    ports: &[PortValueDef],
+    path: &str,
+    strict: bool,
+) -> Result<(), LoaderError> {
     let mut seen = HashSet::new();
     for port in ports {
         let name = &port.port;
@@ -281,27 +292,45 @@ fn validate_node_ports(ports: &[PortValueDef], path: &str) -> Result<(), LoaderE
                 "node at {path}: reserved port name '{name}'"
             )));
         }
+        if strict && !is_condition_attribute(name) && name != "_autoremap" {
+            validate_allowed_port_name(name)
+                .map_err(|message| LoaderError::new(format!("node at {path}: {message}")))?;
+        }
     }
     Ok(())
 }
 
-fn node_to_def(node: NodeConfig, path: &str, depth: usize) -> Result<NodeDef, LoaderError> {
+fn node_to_def(
+    node: NodeConfig,
+    path: &str,
+    depth: usize,
+    strict: bool,
+) -> Result<NodeDef, LoaderError> {
     if depth > MAX_TREE_DEPTH {
         return Err(LoaderError::new(format!(
             "node at {path}: nesting depth exceeds maximum {MAX_TREE_DEPTH}"
         )));
     }
+    if strict {
+        validate_instance_name(&node.name)
+            .map_err(|message| LoaderError::new(format!("node at {path}: {message}")))?;
+    }
     match (node.node_type.is_empty(), node.subtree.is_empty()) {
         (false, true) => {
+            if strict {
+                validate_model_name(&node.node_type)
+                    .map_err(|message| LoaderError::new(format!("node at {path}: {message}")))?;
+            }
             let mut def = NodeDef::new(node.node_type);
             def.instance_name = (!node.name.is_empty()).then_some(node.name);
             def.ports = port_values(node.ports);
-            validate_node_ports(&def.ports, path)?;
+            validate_node_ports(&def.ports, path, strict)?;
             for (index, child) in node.children.into_iter().enumerate() {
                 def.children.push(node_to_def(
                     child,
                     &format!("{path}.children[{index}]"),
                     depth + 1,
+                    strict,
                 )?);
             }
             Ok(def)
@@ -313,10 +342,14 @@ fn node_to_def(node: NodeConfig, path: &str, depth: usize) -> Result<NodeDef, Lo
                     node.subtree
                 )));
             }
+            if strict {
+                validate_model_name(&node.subtree)
+                    .map_err(|message| LoaderError::new(format!("node at {path}: {message}")))?;
+            }
             let mut def = NodeDef::subtree_ref(node.subtree);
             def.instance_name = (!node.name.is_empty()).then_some(node.name);
             def.ports = port_values(node.ports);
-            validate_node_ports(&def.ports, path)?;
+            validate_node_ports(&def.ports, path, strict)?;
             Ok(def)
         }
         (false, false) => Err(LoaderError::new(format!(
@@ -328,13 +361,22 @@ fn node_to_def(node: NodeConfig, path: &str, depth: usize) -> Result<NodeDef, Lo
     }
 }
 
-fn def_to_node(def: &NodeDef, path: &str, depth: usize) -> Result<NodeConfig, LoaderError> {
+fn def_to_node(
+    def: &NodeDef,
+    path: &str,
+    depth: usize,
+    strict: bool,
+) -> Result<NodeConfig, LoaderError> {
     if depth > MAX_TREE_DEPTH {
         return Err(LoaderError::new(format!(
             "node at {path}: nesting depth exceeds maximum {MAX_TREE_DEPTH}"
         )));
     }
-    validate_node_ports(&def.ports, path)?;
+    if strict && let Some(name) = &def.instance_name {
+        validate_instance_name(name)
+            .map_err(|message| LoaderError::new(format!("node at {path}: {message}")))?;
+    }
+    validate_node_ports(&def.ports, path, strict)?;
     let ports = PortMap(
         def.ports
             .iter()
@@ -349,12 +391,17 @@ fn def_to_node(def: &NodeDef, path: &str, depth: usize) -> Result<NodeConfig, Lo
                     "node at {path}: node type must not be empty"
                 )));
             }
+            if strict {
+                validate_model_name(registration_name)
+                    .map_err(|message| LoaderError::new(format!("node at {path}: {message}")))?;
+            }
             let mut children = Vec::with_capacity(def.children.len());
             for (index, child) in def.children.iter().enumerate() {
                 children.push(def_to_node(
                     child,
                     &format!("{path}.children[{index}]"),
                     depth + 1,
+                    strict,
                 )?);
             }
             Ok(NodeConfig {
@@ -370,6 +417,10 @@ fn def_to_node(def: &NodeDef, path: &str, depth: usize) -> Result<NodeConfig, Lo
                 return Err(LoaderError::new(format!(
                     "node at {path}: subtree id must not be empty"
                 )));
+            }
+            if strict {
+                validate_model_name(tree_id)
+                    .map_err(|message| LoaderError::new(format!("node at {path}: {message}")))?;
             }
             if !def.children.is_empty() {
                 return Err(LoaderError::new(format!(
@@ -539,6 +590,7 @@ fn validate_yaml_strings(text: &str) -> Result<(), LoaderError> {
 fn models_to_core(
     models: Vec<ModelConfig>,
     path: &str,
+    strict: bool,
 ) -> Result<(Vec<NodeModel>, Vec<ModelMetadata>), LoaderError> {
     let mut seen_models = HashSet::new();
     let mut out = Vec::with_capacity(models.len());
@@ -557,6 +609,10 @@ fn models_to_core(
                 "{model_path}: model id must not be empty"
             )));
         }
+        if strict {
+            validate_model_name(&id)
+                .map_err(|message| LoaderError::new(format!("{model_path}: {message}")))?;
+        }
         if !seen_models.insert(id.clone()) {
             return Err(LoaderError::new(format!(
                 "{model_path}: duplicate model ID '{id}'"
@@ -570,6 +626,10 @@ fn models_to_core(
                 return Err(LoaderError::new(format!(
                     "{port_path}: port name must not be empty"
                 )));
+            }
+            if strict {
+                validate_port_name(&port.name)
+                    .map_err(|message| LoaderError::new(format!("{port_path}: {message}")))?;
             }
             if !seen_ports.insert(port.name.clone()) {
                 return Err(LoaderError::new(format!(
@@ -605,6 +665,7 @@ fn models_to_config(
     models: &[NodeModel],
     model_metadata: &[ModelMetadata],
     path: &str,
+    strict: bool,
 ) -> Result<Vec<ModelConfig>, LoaderError> {
     let mut seen_models = HashSet::new();
     let mut out = Vec::with_capacity(models.len());
@@ -614,6 +675,10 @@ fn models_to_config(
             return Err(LoaderError::new(format!(
                 "{model_path}: model id must not be empty"
             )));
+        }
+        if strict {
+            validate_model_name(&model.id)
+                .map_err(|message| LoaderError::new(format!("{model_path}: {message}")))?;
         }
         if !seen_models.insert(model.id.clone()) {
             return Err(LoaderError::new(format!(
@@ -629,6 +694,10 @@ fn models_to_config(
                 return Err(LoaderError::new(format!(
                     "{port_path}: port name must not be empty"
                 )));
+            }
+            if strict {
+                validate_port_name(&port.name)
+                    .map_err(|message| LoaderError::new(format!("{port_path}: {message}")))?;
             }
             if !seen_ports.insert(port.name.clone()) {
                 return Err(LoaderError::new(format!(
@@ -678,7 +747,11 @@ fn models_to_config(
     Ok(out)
 }
 
-fn single_tree(config: TreeConfig, path: &str) -> Result<TreeDefinition, LoaderError> {
+fn single_tree(
+    config: TreeConfig,
+    path: &str,
+    strict: bool,
+) -> Result<TreeDefinition, LoaderError> {
     let TreeConfig {
         id,
         root,
@@ -695,14 +768,18 @@ fn single_tree(config: TreeConfig, path: &str) -> Result<TreeDefinition, LoaderE
             "{path}: tree id must not be empty"
         )));
     }
-    let root = node_to_def(root, &format!("{path}.root"), 1)?;
-    let (models, model_metadata) = models_to_core(models, path)?;
+    if strict {
+        validate_model_name(&id)
+            .map_err(|message| LoaderError::new(format!("{path}: {message}")))?;
+    }
+    let root = node_to_def(root, &format!("{path}.root"), 1, strict)?;
+    let (models, model_metadata) = models_to_core(models, path, strict)?;
     Ok(TreeDefinition::new(id, root)
         .with_models(models)
         .with_model_metadata(model_metadata))
 }
 
-fn config_to_document(config: TreeConfig) -> Result<TreeDocument, LoaderError> {
+fn config_to_document(config: TreeConfig, strict: bool) -> Result<TreeDocument, LoaderError> {
     let TreeConfig {
         id: main_id,
         root,
@@ -712,8 +789,12 @@ fn config_to_document(config: TreeConfig) -> Result<TreeDocument, LoaderError> {
     if main_id.is_empty() {
         return Err(LoaderError::new("root: tree id must not be empty"));
     }
-    let root = node_to_def(root, "root", 1)?;
-    let (models, model_metadata) = models_to_core(models, "root")?;
+    if strict {
+        validate_model_name(&main_id)
+            .map_err(|message| LoaderError::new(format!("root: {message}")))?;
+    }
+    let root = node_to_def(root, "root", 1, strict)?;
+    let (models, model_metadata) = models_to_core(models, "root", strict)?;
     let main = TreeDefinition::new(main_id.clone(), root)
         .with_models(models)
         .with_model_metadata(model_metadata);
@@ -726,7 +807,11 @@ fn config_to_document(config: TreeConfig) -> Result<TreeDocument, LoaderError> {
                 subtree_config.id
             )));
         }
-        subtrees.push(single_tree(subtree_config, &format!("subtrees[{index}]"))?);
+        subtrees.push(single_tree(
+            subtree_config,
+            &format!("subtrees[{index}]"),
+            strict,
+        )?);
     }
     Ok(TreeDocument { main, subtrees })
 }
@@ -734,15 +819,20 @@ fn config_to_document(config: TreeConfig) -> Result<TreeDocument, LoaderError> {
 fn def_to_tree_config(
     def: &TreeDefinition,
     subtrees: Vec<TreeConfig>,
+    strict: bool,
 ) -> Result<TreeConfig, LoaderError> {
     if def.id.is_empty() {
         return Err(LoaderError::new("cannot serialize tree with an empty id"));
     }
+    if strict {
+        validate_model_name(&def.id)
+            .map_err(|message| LoaderError::new(format!("tree '{}': {message}", def.id)))?;
+    }
     Ok(TreeConfig {
         id: def.id.clone(),
-        root: def_to_node(&def.root, "root", 1)?,
+        root: def_to_node(&def.root, "root", 1, strict)?,
         subtrees,
-        models: models_to_config(&def.models, &def.model_metadata, "root")?,
+        models: models_to_config(&def.models, &def.model_metadata, "root", strict)?,
     })
 }
 
@@ -770,6 +860,7 @@ pub trait ConfigValidator: Send + Sync {
 pub struct ConfigLoader {
     format: ConfigFormat,
     validator: Option<Arc<dyn ConfigValidator>>,
+    name_validation: bool,
 }
 
 impl fmt::Debug for ConfigLoader {
@@ -777,6 +868,7 @@ impl fmt::Debug for ConfigLoader {
         f.debug_struct("ConfigLoader")
             .field("format", &self.format)
             .field("validator", &self.validator.is_some())
+            .field("name_validation", &self.name_validation)
             .finish()
     }
 }
@@ -786,6 +878,7 @@ impl ConfigLoader {
         Self {
             format,
             validator: None,
+            name_validation: false,
         }
     }
 
@@ -799,6 +892,13 @@ impl ConfigLoader {
         V: ConfigValidator + 'static,
     {
         self.validator = Some(Arc::new(validator));
+        self
+    }
+
+    /// Enables upstream-compatible name validation for tree/model/node type names, port names,
+    /// and instance names. Off by default to preserve permissive legacy loading.
+    pub fn with_name_validation(mut self) -> Self {
+        self.name_validation = true;
         self
     }
 
@@ -825,7 +925,7 @@ impl ConfigLoader {
             validator.validate(text)?;
         }
         let config = parse_config(self.format, text)?;
-        config_to_document(config)
+        config_to_document(config, self.name_validation)
     }
 
     /// Reads a file and parses it into a `TreeDefinition` (does not check the extension; uses the format given at construction).
@@ -859,20 +959,30 @@ impl TreeLoader for ConfigLoader {
 #[derive(Debug, Clone, Copy)]
 pub struct ConfigWriter {
     format: ConfigFormat,
+    name_validation: bool,
 }
 
 impl ConfigWriter {
     pub fn new(format: ConfigFormat) -> Self {
-        Self { format }
+        Self {
+            format,
+            name_validation: false,
+        }
     }
 
     pub fn format(&self) -> ConfigFormat {
         self.format
     }
 
+    /// Enables upstream-compatible name validation while writing. Off by default.
+    pub fn with_name_validation(mut self) -> Self {
+        self.name_validation = true;
+        self
+    }
+
     /// Serializes to text.
     pub fn write(&self, def: &TreeDefinition) -> Result<String, LoaderError> {
-        let config = def_to_tree_config(def, Vec::new())?;
+        let config = def_to_tree_config(def, Vec::new(), self.name_validation)?;
         render_config(self.format, &config)
     }
 
@@ -887,9 +997,13 @@ impl ConfigWriter {
                     subtree.id
                 )));
             }
-            subtrees.push(def_to_tree_config(subtree, Vec::new())?);
+            subtrees.push(def_to_tree_config(
+                subtree,
+                Vec::new(),
+                self.name_validation,
+            )?);
         }
-        let config = def_to_tree_config(&document.main, subtrees)?;
+        let config = def_to_tree_config(&document.main, subtrees, self.name_validation)?;
         render_config(self.format, &config)
     }
 

@@ -18,6 +18,27 @@ let mut tree = TreeBuilder::new().build(node(adapter))?;
 `start` / `poll` / `cancel` receive the `NodeContext` passed in by the engine directly, so they can dispatch background tasks via `ctx.executor()`
 and read/write blackboard state via `ctx.blackboard()`.
 
+Closure form (no struct needed):
+
+```rust
+use playact2::{AsyncNodeAdapter, async_action_fn};
+
+let node = async_action_fn(
+    |ctx| { /* start: usually spawn via ctx.executor().spawn(...) */ Ok(()) },
+    |_ctx| Ok(playact2::Status::Running), // poll
+    |_ctx| Ok(()),                       // cancel
+);
+let adapter = AsyncNodeAdapter::from_fns(
+    |_ctx| Ok(()),
+    |_ctx| Ok(playact2::Status::Success),
+    |_ctx| Ok(()),
+);
+```
+
+`FnAsyncAction<S, P, C>` is the underlying closure implementation; `AsyncNodeAdapter::from_fns` and `async_action_fn` both return `AsyncNodeAdapter<FnAsyncAction<...>>` with identical activation/reset/error/halt semantics.
+
+`Future` adapters: `future_action(factory)` / `AsyncNodeAdapter::from_future(factory)` (`factory: FnMut(&mut dyn NodeContext) -> Fut`, `Fut: Future<Output = Result<Status, NodeError>> + Send + 'static`; underlying type `FutureAction<F, Fut>`) create and poll a fresh future per activation, return `Running` while `Pending`, forward future waker wakeups to the tree `WakeUpSignal`, and drop the in-flight future on `halt` (cancellation by drop).
+
 ## Lifecycle
 
 | State | Trigger | Behavior |

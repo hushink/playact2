@@ -128,7 +128,7 @@ let def = XmlLoader::new().with_script_conditions().load(xml)?;
 - **When enabled**:
   - known condition attributes are allowed and stored in node `ports` (regular ports keep their original order; condition attributes are appended in canonical order: `PreconditionKind::ALL` followed by `PostconditionKind::ALL`);
   - unknown `_`-prefixed attributes still report `not supported`;
-  - condition attributes on `<SubTree>` remain in the expanded `SubTree` wrapper node's `ports` (after `ID`) and do not participate in subtree port remapping; condition attributes on nodes inside the subtree are stored as usual, and script text does not participate in `{port}` remapping;
+  - condition attributes on `<SubTree>` remain in the expanded `SubTree` wrapper node's `ports` (after `ID`) and do not participate in subtree port remapping; condition attributes on nodes inside the subtree are stored as usual, and their bare keys are rewritten according to subtree `{port}` pointer remapping (literal remappings are not rewritten);
   - `XmlWriter` writes condition attributes in node `ports` verbatim (escaping attribute values), and preserves additional attributes other than `ID` on `<SubTree .../>` (condition attributes), so round-trip loading restores them.
 
 ## Differences from Upstream

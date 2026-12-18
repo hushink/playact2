@@ -151,9 +151,10 @@ struct ReadBattery {
 
 - `kind` 可取 `action`、`condition`、`decorator`、`control`。
 - `Input<T>`：`get(ctx)`（必填，缺失报错）、`get_optional(ctx)`；可用 `.optional()` / `.with_default(...)` 配置。
-- `Output<T>` / `InOut<T>`：`set(ctx, value)` 写入黑板并发出 `BlackboardChanged` 观察者事件。
+- `Output<T>` / `InOut<T>`：`set(ctx, value)` 写入黑板并发出 `BlackboardChanged` 观察者事件；`InOut<T>::modify(ctx, |value| ...)` 读取（或使用默认值）→ 闭包原地修改 → 写回并发事件。
 - 标量端口（`i32`/`i64`/`u64`/`usize`/`f64`/`bool`/`String`）在 XML/配置/端口解析阶段支持字面量
   与 `{key}` 黑板指针；子树端口映射中 `=`/`{=}` 表示映射到同名端口。
+- `#[port(input|inout, default = "...")]` 的默认值也可以是黑板指针：`default = "{point}"` 在端口未显式提供时读取黑板键 `point`，`default = "{=}"` 读取端口同名键；显式端口字面量/指针覆盖默认指针。手写节点可通过清单 `PortManifest::default_value("{key}")` + `configure_input` 使用相同规则。
 - 自定义类型可派生或实现 `PortValue`（`from_port_str` / `to_port_str`）配合
   `PortManifest::convertible::<T>` 使用。
 - 通过 `Factory::register_ports::<T>()` 或 `Factory::register::<T>()` 注册，即可从 XML/配置按节点名实例化。
@@ -227,6 +228,45 @@ factory.register_simple_action_with_ports(
 ```
 
 完整源码：[`crates/playact2/examples/simple_nodes.rs`](../crates/playact2/examples/simple_nodes.rs)
+
+在 `TreeBuilder` 中也可以直接用闭包节点（`FnMut` 可捕获每节点可变状态，无需 `Arc<Mutex>`）：
+
+```rust
+let mut tree = TreeBuilder::new().build(
+    seq()
+        .named("root")
+        .child(action_fn("increment", |ctx| {
+            let count = ctx.blackboard().get(&Key::<u64>::new("count"))?.unwrap_or(0) + 1;
+            ctx.blackboard_mut().set(&Key::<u64>::new("count"), count)?;
+            Ok(Status::Success)
+        }))
+        .child(condition_fn("done", |ctx| {
+            let count = ctx.blackboard().get(&Key::<u64>::new("count"))?.unwrap_or(0);
+            Ok(if count >= 2 { Status::Success } else { Status::Failure })
+        })),
+)?;
+```
+
+- `action_fn(name, closure)` / `condition_fn(name, closure)` / `decorator_fn(name, closure)`：`decorator_fn` 的闭包接收子节点 `Status`，自动 tick 子节点，默认 halt 会 halt 子节点；
+- `FnNode::action` / `FnNode::condition` / `FnNode::new(kind, closure)` 是底层包装，可用 `.with_halt(closure)` 追加自定义 halt；
+- 需要从 `Factory`/XML 实例化且每实例独立状态时，在 `register_builder` 闭包中每次构造新的 `FnNode`：
+  ```rust
+  factory.register_builder(
+      NodeManifestInfo::new("Counter", NodeKind::Action, &[]),
+      || {
+          let mut count = 0u64;
+          Ok(Box::new(FnNode::action(move |ctx| {
+              count += 1;
+              ctx.blackboard_mut().set(&Key::<u64>::new("count"), count)?;
+              Ok(Status::Success)
+          })) as Box<dyn Node>)
+      },
+  )?;
+  ```
+- 运行期 Guard/Hook 闭包：`guard_fn(GuardScope, |ctx| ...)`、`before_tick_fn` / `after_tick_fn` / `after_tick_override_fn` / `after_halt_fn`（返回 `Box<dyn Hook>`），或用 `hook_fn().before_tick(...).after_tick(...).after_halt(...)` 组合；
+- 异步闭包节点：`async_action_fn(start, poll, cancel)` 或 `AsyncNodeAdapter::from_fns(start, poll, cancel)`，周期/取消语义与 `AsyncActionNode` 一致。
+
+完整示例：[`crates/playact2/examples/closure_nodes.rs`](../crates/playact2/examples/closure_nodes.rs)（`cargo run -p playact2 --example closure_nodes`）。
 
 ### 4.4 从定义实例化
 
@@ -983,7 +1023,64 @@ tree.tick_once()?;
 - `_autoremap` 在 playact2 共享黑板模型下视为恒等映射。
 - 共享黑板模型与上游每子树独立黑板的差异见 [xml-loader.zh-CN.md](design/xml-loader.zh-CN.md) 第 5 节。
 
-### 11.2 运行期 `SubTreeRef` 解析（分文件/动态注册）
+### 11.2 嵌套子树与逐层端口重映射
+
+完整源码：[`crates/playact2-xml/examples/nested_subtree_usage.rs`](../crates/playact2-xml/examples/nested_subtree_usage.rs)
+（`cargo run -p playact2-xml --example nested_subtree_usage`）
+
+```xml
+<root BTCPP_format="4" main_tree_to_execute="Main">
+  <TreeNodesModel>
+    <SubTree ID="Mission">
+      <input_port name="target" default="{mission_target}"/>
+      <output_port name="report" default="{mission_report}"/>
+    </SubTree>
+  </TreeNodesModel>
+
+  <BehaviorTree ID="Main">
+    <Sequence>
+      <SetBlackboard value="北门" output_key="mission_target"/>
+      <SubTree ID="Mission"/>
+    </Sequence>
+  </BehaviorTree>
+
+  <BehaviorTree ID="Mission">
+    <Sequence>
+      <SubTree ID="Recon" target="{target}" report="{recon_report}"/>
+      <SubTree ID="Assault" target="{target}" report="{report}"/>
+    </Sequence>
+  </BehaviorTree>
+
+  <BehaviorTree ID="Recon">
+    <Scout target="{target}" report="{report}"/>
+  </BehaviorTree>
+
+  <BehaviorTree ID="Assault">
+    <Sequence>
+      <Scout target="{target}" report="{scout_report}"/>
+      <Strike target="{target}" report="{report}"/>
+    </Sequence>
+  </BehaviorTree>
+</root>
+```
+
+```rust
+let document = XmlLoader::new().load_document(xml)?;
+let mut factory = Factory::new();
+factory.register_builtins()?;
+document.register_subtrees(&mut factory)?;
+let mut tree = factory.instantiate_tree(&document.main)?;
+tree.tick_once()?;
+```
+
+- `Main` 省略 `Mission` 的端口，由 `<TreeNodesModel>` 默认值把 `target`/`report` 重映射到 `{mission_target}`/`{mission_report}`。
+- `Mission` 内部的 `Recon`/`Assault` 再对 `{target}`/`{report}` 重映射，展开时逐层复合：`Assault` 的
+  `report="{report}"` 经 `Mission` 落到 `{mission_report}`，而 `{recon_report}`、`{scout_report}` 保持各自局部键。
+- 展开结果保留每层 `SubTree` 包装边界，例如 `Sequence/Mission/Sequence/Recon/Scout` 与
+  `Sequence/Mission/Sequence/Assault/Sequence/Strike`；示例输出 `recon_report = "侦察完成：北门"`、
+  `scout_report = "侦察完成：北门"`、`mission_report = "突击完成：北门"`。
+
+### 11.3 运行期 `SubTreeRef` 解析（分文件/动态注册）
 
 ```rust
 let mut factory = Factory::new();
@@ -1702,9 +1799,11 @@ loop {
 | [`composite_nodes`](../crates/playact2/examples/composite_nodes.rs) | `playact2` · `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | [`decorator_nodes`](../crates/playact2/examples/decorator_nodes.rs) | `playact2` · `cargo run -p playact2 --example decorator_nodes` | Inverter/Force*/Repeat/Retry/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | [`simple_nodes`](../crates/playact2/examples/simple_nodes.rs) | `playact2` · `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针、`Factory` 实例化 |
+| [`closure_nodes`](../crates/playact2/examples/closure_nodes.rs) | `playact2` · `cargo run -p playact2 --example closure_nodes` | `action_fn`/`condition_fn`/`decorator_fn`、`FnNode`、闭包 Guard/Hook 与异步闭包节点 |
 | [`runtime_features`](../crates/playact2/examples/runtime_features.rs) | `playact2` · `cargo run -p playact2 --example runtime_features` | 注入时钟、观察者、Guard/Hook、快照/访问器、黑板备份恢复、可中断 sleep |
 | [`load_tree`](../crates/playact2-xml/examples/load_tree.rs) | `playact2-xml` · `cargo run -p playact2-xml --example load_tree` | XML 多树文档、`<SubTree>`、默认命名空间写出 |
 | [`subtree_usage`](../crates/playact2-xml/examples/subtree_usage.rs) | `playact2-xml` · `cargo run -p playact2-xml --example subtree_usage` | XML 子树定义、端口重映射、子树边界与报告输出 |
+| [`nested_subtree_usage`](../crates/playact2-xml/examples/nested_subtree_usage.rs) | `playact2-xml` · `cargo run -p playact2-xml --example nested_subtree_usage` | 三层嵌套 `<SubTree>`、模型默认端口、逐层复合重映射与子树包装路径 |
 | [`load_config`](../crates/playact2-config/examples/load_config.rs) | `playact2-config` · `cargo run -p playact2-config --example load_config` | JSON 多树文档、Factory 实例化、YAML 写出 |
 | [`script_nodes`](../crates/playact2-script/examples/script_nodes.rs) | `playact2-script` · `cargo run -p playact2-script --example script_nodes` | `Script`/`ScriptCondition`、枚举表、黑板写入 |
 | [`monitor_server`](../crates/playact2-monitor/examples/monitor_server.rs) | `playact2-monitor` · `cargo run -p playact2-monitor --example monitor_server` | 监控观察者、录制、WebSocket 服务与优雅关闭 |
@@ -1724,19 +1823,21 @@ cargo test -p playact2-xml --test upstream_examples
 
 ## 18. 常见问题与当前边界
 
-- **为什么读取 `SetBlackboard` 写入的值报类型不匹配？** `SetBlackboard` 保存字符串值；请用
-  `Key<String>` 读取，或在脚本/自定义节点中做类型转换。
+- **为什么读取 `SetBlackboard` 写入的值报类型不匹配？** `SetBlackboard` 保存字符串值；
+  `Input<T>` 现在会自动把字符串黑板条目转换为内置数值/`bool` 类型（自定义类型通过 `PortValue` 或
+  `Input::with_parser` 转换）；若用 `Blackboard::get(&Key::<T>)` 直接读取，仍需与条目类型一致（字符串条目用 `Key<String>`），或先用 `Input<T>` 读取。
 - **为什么 XML 里的 `_failureIf` 没生效？** 需显式调用 `XmlLoader::new().with_script_conditions()`，
   并通过 `ScriptFactoryExt::set_script_condition_compiler_with_functions`（或核心
   `Factory::set_condition_compiler`）注入编译器；核心不依赖脚本引擎。
 - **脚本如何创建变量？** 脚本使用原生 Rhai 语法：`let x = ...` 声明新变量，`=`/复合赋值更新已有的黑板/环境变量；已存在的黑板条目类型不会改变。
 - **上游 XML 没有 `BehaviorTree ID` / 多棵树没有 `main_tree_to_execute` / 分文件注册子树？** 分别使用
   `with_anonymous_trees()`、`with_main_tree(id)`、`with_runtime_subtrees()` opt-in。
-- **XML 远程 `<include>` / XSD**：提供 `IncludeResolver` 与 `XmlValidator` 扩展点，但未内置网络下载或
-  XSD/Schematron 校验器。
+- **XML 远程 `<include>` / XSD**：提供 `IncludeResolver` 与 `XmlValidator` 扩展点，以及
+  `verify_xml`、`write_tree_xsd`、`write_tree_schematron` 内置校验/生成器；未内置网络下载加载器。
 - **XML 严格性**：使用 `roxmltree`，要求合法 XML（例如 `&&` 必须写作 `&amp;&amp;`）。
 - **共享黑板 vs 每子树独立黑板**：playact2 使用单一共享黑板并在加载期展开 `<SubTree>` 端口指针；
-  Script 裸键的子树级重映射未实现（上游每子树独立黑板差异见 [xml-loader.zh-CN.md](design/xml-loader.zh-CN.md)）。
+  子树内脚本（条件属性与 `Script`/`ScriptCondition`/`Precondition`）的裸键会按 `{port}` 指针重写
+  （字面量端口重映射不重写；上游每子树独立黑板差异见 [xml-loader.zh-CN.md](design/xml-loader.zh-CN.md)）。
 - **完整路径命名**：`full_path` 包含所有祖先节点（含匿名控制节点名），与上游示例的短路径约定不同。
 - **监控 TLS/mTLS**：已支持服务端 TLS 证书加载（`with_tls_pem`/`with_tls_files`）与 mTLS 客户端证书
   校验（`with_client_ca_pem`/`with_client_ca_files`）；`with_handshake_timeout` 覆盖 TLS/WebSocket/Hello

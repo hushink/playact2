@@ -3,16 +3,26 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::api::error::BlackboardError;
 use crate::api::key::Key;
 use crate::api::value::ValueView;
 
-/// Blackboard entry: immutable value view + write sequence number.
+/// Blackboard entry: immutable value view + write sequence number and write time.
 #[derive(Debug, Clone)]
 struct Entry {
     view: ValueView,
     sequence_id: u64,
+    timestamp: Instant,
+}
+
+/// Value read from the blackboard together with its last write metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stamped<T> {
+    pub value: T,
+    pub sequence_id: u64,
+    pub timestamp: Instant,
 }
 
 type ListenerCallback = Box<dyn FnMut(&str, Option<&ValueView>) + Send + 'static>;
@@ -155,29 +165,61 @@ impl Blackboard {
         }
     }
 
+    /// Reads and clones the value together with its last write sequence number and timestamp.
+    pub fn get_stamped<T>(&self, key: &Key<T>) -> Result<Option<Stamped<T>>, BlackboardError>
+    where
+        T: Clone + Send + Sync + 'static,
+    {
+        match self.entries.get(key.name()) {
+            None => Ok(None),
+            Some(entry) => entry
+                .view
+                .downcast_ref::<T>()
+                .map(|value| {
+                    Some(Stamped {
+                        value: value.clone(),
+                        sequence_id: entry.sequence_id,
+                        timestamp: entry.timestamp,
+                    })
+                })
+                .ok_or_else(|| BlackboardError::TypeMismatch {
+                    key: key.name().to_string(),
+                    expected: std::any::type_name::<T>(),
+                    actual: entry.view.type_name(),
+                }),
+        }
+    }
+
     /// Writes a value; returns `TypeMismatch` without overwriting if the key already holds a different type.
     pub fn set<T>(&mut self, key: &Key<T>, value: T) -> Result<(), BlackboardError>
     where
         T: Clone + Send + Sync + 'static,
     {
-        if let Some(existing) = self.entries.get(key.name())
-            && !existing.view.is::<T>()
+        self.set_view(key.name(), ValueView::new(value))
+    }
+
+    /// Writes a type-erased value; returns `TypeMismatch` without overwriting if the key already
+    /// holds a different type.
+    pub fn set_view(&mut self, key: &str, view: ValueView) -> Result<(), BlackboardError> {
+        if let Some(existing) = self.entries.get(key)
+            && !existing.view.is_same_type(&view)
         {
             return Err(BlackboardError::TypeMismatch {
-                key: key.name().to_string(),
-                expected: std::any::type_name::<T>(),
+                key: key.to_string(),
+                expected: view.type_name(),
                 actual: existing.view.type_name(),
             });
         }
         let sequence_id = self.next_sequence_id();
         self.entries.insert(
-            key.name().to_string(),
+            key.to_string(),
             Entry {
-                view: ValueView::new(value),
+                view,
                 sequence_id,
+                timestamp: Instant::now(),
             },
         );
-        self.notify_listeners(key.name());
+        self.notify_listeners(key);
         Ok(())
     }
 
@@ -277,6 +319,7 @@ impl Blackboard {
             Entry {
                 view: source_view,
                 sequence_id,
+                timestamp: Instant::now(),
             },
         );
         self.notify_listeners(target);
@@ -330,5 +373,10 @@ impl BlackboardSnapshot {
             .iter()
             .find(|(name, _)| name == key)
             .map(|(_, view)| view)
+    }
+
+    /// Looks up a value and downcasts it to `T`; returns `None` if missing or of another type.
+    pub fn get_as<T: 'static>(&self, key: &str) -> Option<&T> {
+        self.get(key)?.downcast_ref::<T>()
     }
 }

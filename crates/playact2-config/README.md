@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Behavior tree definition loaders and writers in JSON, YAML, TOML, and RON formats for `playact2`.
+Behavior tree definition loaders and writers in JSON, YAML, TOML, and RON formats for `playact2`, plus JSON export/import for blackboards and runtime trees.
 
 [Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [Config Format Design Document](https://github.com/hushink/playact2/blob/main/docs/design/config-loaders.md)
 
@@ -74,6 +74,8 @@ cargo run -p playact2-config --example load_config
 - Supports port order preservation, `subtree` reference nodes, and multi-tree documents via `TreeDocument` (a `subtrees` list and `register_subtrees`).
 - `models` and `metadata` (`TreeNodesModel`-equivalent information) round-trip between loading and writing.
 - `ConfigWriter` writes documents across formats; `ConfigValidator` provides a pluggable text validation entry point.
+- `ConfigLoader::with_name_validation()` / `ConfigWriter::with_name_validation()` enable upstream name validation.
+- Blackboard/tree JSON export/import: `BlackboardJsonCodec` (built-in scalar and `Vec<T>` support; register custom types and vectors with `with_type::<T>(name)`) plus `export_blackboard_json` / `import_blackboard_json` / `export_tree_json` / `import_tree_json`; entries use `{"__type": "...", "value": ...}` envelopes for exact round trips, and imports validate everything before writing and notify subscribers.
 
 ## Related Documentation and License
 

@@ -60,16 +60,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```bash
 cargo run -p playact2-xml --example load_tree
 cargo run -p playact2-xml --example subtree_usage
+cargo run -p playact2-xml --example nested_subtree_usage
 ```
 
 ## 能力概览
 
-- **`XmlLoader`**：读取 `BTCPP_format="4"` XML，支持默认与带前缀的命名空间、`<include>` 与自定义 `IncludeResolver`、可插拔文档校验 `XmlValidator`、忽略 `_description`/`_fullpath`/`_uid` 等元数据属性。
-- **子树**：`<SubTree>` 端口重映射、嵌套子树递归展开与复合重映射、循环引用检测、严格必填端口校验与子树默认端口重映射。
+- **`XmlLoader`**：读取 `BTCPP_format="4"` XML，支持默认与带前缀的命名空间、`<include>` 与自定义 `IncludeResolver`、显式节点语法（`<Action ID="...">` 等）、可插拔文档校验 `XmlValidator`、`with_name_validation()` 上游名称校验、忽略 `_description`/`_fullpath`/`_uid` 等元数据属性。
+- **子树**：`<SubTree>` 端口重映射、嵌套子树递归展开与复合重映射、循环引用检测、严格必填端口校验与子树默认端口重映射、子树内脚本裸键按 `{port}` 指针重写。
 - **模型与元数据**：解析 `<TreeNodesModel>` 的节点、端口与 `MetadataFields`；提供 `load_models`/`load_models_file`、多树文档 `load_document`/`load_document_file`。
 - **上游兼容 opt-in**：`with_anonymous_trees()`（无 ID 行为树自动命名）、`with_main_tree(id)`、`with_runtime_subtrees()`（未定义子树保留为运行期 `SubTreeRef`）。默认行为保持严格。
 - **脚本条件 opt-in**：`with_script_conditions()` 配合 `playact2-script` 的 `ScriptConditionCompiler`，把 `_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onSuccess`/`_onFailure`/`_onHalted`/`_post` 编译为 Guard/Hook。
-- **`XmlWriter`**：`write_xml`、`XmlWriter` 与 `write_nodes_model_xml`；支持子树边界提取/去重/改名、`TreeNodesModel` 与 `MetadataFields` 写出、可选默认 `xmlns` 与转义。
+- **校验与 Schema**：`verify_xml(xml, &factory)` 校验树结构/节点/端口/名称；`write_tree_xsd(&factory, generic)` 与 `write_tree_schematron(&factory)` 生成 XSD/Schematron。
+- **`XmlWriter`**：`write_xml`、`XmlWriter`、`write_nodes_model_xml` 与 `write_tree_xml(&tree, &factory, add_metadata, add_builtin_models)`；支持子树边界提取/去重/改名、`TreeNodesModel` 与 `MetadataFields` 写出、可选默认 `xmlns`、`BTCPP_version`、端口排序、名称校验与 `_uid`/`_fullpath` 元数据。
 
 ## 相关文档与许可
 

@@ -5,6 +5,7 @@
 /// `Idle` (an engine state) cannot be returned; `Skipped` is included so composite nodes can propagate
 /// the "all children were skipped" result upward like upstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Status {
     Success,
     Failure,
@@ -14,6 +15,7 @@ pub enum Status {
 
 /// Node state maintained by the engine, `Idle` by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NodeState {
     #[default]
     Idle,
@@ -51,6 +53,7 @@ impl From<Status> for NodeState {
 ///
 /// Nodes themselves can only return [`Status`]; `Skipped` is produced only by an engine guard short-circuit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TickOutcome {
     Running,
     Success,

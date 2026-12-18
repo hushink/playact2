@@ -13,5 +13,6 @@ playact2 = { version = "0.0.2", path = "../playact2" }
 roxmltree.workspace = true
 
 [dev-dependencies]
+roxmltree.workspace = true
 playact2-logger = { version = "0.0.2", path = "../playact2-logger" }
 playact2-script = { version = "0.0.2", path = "../playact2-script" }

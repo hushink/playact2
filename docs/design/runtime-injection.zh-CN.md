@@ -29,6 +29,7 @@ tree.clear_hooks(leaf)?;                    // 清除该节点全部 hooks（含
 - `remove_guard`/`remove_hook` 仅移除通过 `*_with_id` 追加的对应回调，重复移除/未知 ID 返回 `Ok(false)`；
   不会影响构建期注入或通过无句柄 `add_*` 追加的回调；剩余回调保持原有相对顺序。
 - `clear_guards`/`clear_hooks` 清除该节点的全部同类型回调（不做单条区分）。
+- 闭包适配器：`guard_fn(GuardScope, |ctx| -> Result<GuardOutcome, NodeError>)` 返回 `Box<dyn Guard>`；`before_tick_fn` / `after_tick_fn` / `after_tick_override_fn` / `after_halt_fn` 返回 `Box<dyn Hook>`；`hook_fn()` 可组合多个回调（`before_tick` / `after_tick` / `after_tick_override` / `after_halt`）。闭包可捕获可变状态，执行时机与上述 Guard/Hook 规则完全相同。观察者亦提供闭包适配：`observer_fn(|event| ...)` / `observer_fn_with_meta(|event, meta| ...)` / `ObserverFn::new().on_event(...).on_event_with_meta(...).on_tree_snapshot(...).flush(...)`。
 
 ## 运行期中止单个节点
 

@@ -7,9 +7,11 @@ use crate::api::executor::Executor;
 use crate::api::manifest::NodeKind;
 use crate::api::observer::ObserverEvent;
 use crate::api::status::{Status, TickOutcome};
+use crate::api::wakeup::WakeUpSignal;
 
 /// Index of a node in the engine arena.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NodeId(pub u32);
 
 impl NodeId {
@@ -112,6 +114,11 @@ pub trait NodeContext {
 
     /// Emits this tree's wake-up signal (wakes a host blocked in `Tree::sleep`); mock/test contexts may ignore it.
     fn emit_wake_up_signal(&self) {}
+
+    /// Returns a handle to this tree's wake-up signal when available (used by background/future adapters).
+    fn wake_up_signal(&self) -> Option<WakeUpSignal> {
+        None
+    }
 
     /// Injected clock.
     fn clock(&self) -> &dyn Clock;

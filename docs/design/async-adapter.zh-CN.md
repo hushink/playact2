@@ -18,6 +18,27 @@ let mut tree = TreeBuilder::new().build(node(adapter))?;
 `start` / `poll` / `cancel` 直接收到引擎传入的 `NodeContext`，因此可通过 `ctx.executor()` 派发后台任务、
 通过 `ctx.blackboard()` 读写黑板状态。
 
+闭包写法（无需定义结构体）：
+
+```rust
+use playact2::{AsyncNodeAdapter, async_action_fn};
+
+let node = async_action_fn(
+    |ctx| { /* start: 通常通过 ctx.executor().spawn(...) 派发任务 */ Ok(()) },
+    |_ctx| Ok(playact2::Status::Running), // poll
+    |_ctx| Ok(()),                       // cancel
+);
+let adapter = AsyncNodeAdapter::from_fns(
+    |_ctx| Ok(()),
+    |_ctx| Ok(playact2::Status::Success),
+    |_ctx| Ok(()),
+);
+```
+
+`FnAsyncAction<S, P, C>` 是底层闭包实现，`AsyncNodeAdapter::from_fns` 与 `async_action_fn` 都返回 `AsyncNodeAdapter<FnAsyncAction<...>>`，生命周期/重置/错误与 halt 语义与手写 `AsyncActionNode` 完全一致。
+
+`Future` 适配：`future_action(factory)` / `AsyncNodeAdapter::from_future(factory)`（`factory: FnMut(&mut dyn NodeContext) -> Fut`，`Fut: Future<Output = Result<Status, NodeError>> + Send + 'static`；底层类型 `FutureAction<F, Fut>`）在每次激活时创建并轮询 future，`Pending` 返回 `Running`；future 注册的 waker 被唤醒时通过 `WakeUpSignal` 唤醒树；`halt` 丢弃在途 future（按 drop 语义取消）。
+
 ## 生命周期
 
 | 状态 | 触发 | 行为 |

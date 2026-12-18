@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use crate::api::{
     Error, Factory, LoaderError, NodeDef, NodeDefKind, NodeKind, NodeModelKind, PortValueDef,
     PostconditionKind, PreconditionKind, TreeDefinition, is_condition_attribute,
+    rewrite_script_keys,
 };
 use crate::runtime::builder::{NodeBuilder, TreeBuilder};
 use crate::runtime::tree::Tree;
@@ -51,7 +52,16 @@ impl Factory {
         *budget -= 1;
         match &def.kind {
             NodeDefKind::Node { registration_name } => {
-                let (regular_ports, preconditions, postconditions) = split_ports(&def.ports, remap);
+                let (mut regular_ports, preconditions, postconditions) =
+                    split_ports(&def.ports, remap);
+                let script_ports = script_port_names(registration_name);
+                if !script_ports.is_empty() && !remap.is_empty() {
+                    for port in &mut regular_ports {
+                        if script_ports.contains(&port.port.as_str()) {
+                            port.value = rewrite_script_keys(&port.value, remap);
+                        }
+                    }
+                }
                 let name = def
                     .instance_name
                     .clone()
@@ -105,6 +115,8 @@ impl Factory {
 
                 let node_instance = self.build_with_ports(registration_name, &regular_ports)?;
                 let mut builder = NodeBuilder::from_boxed(node_instance, name);
+                builder.registration_name = Some(registration_name.clone());
+                builder.ports = def.ports.clone();
                 builder = self.apply_definition_conditions(
                     registration_name,
                     &preconditions,
@@ -314,7 +326,9 @@ impl Factory {
         F: FnOnce(TreeBuilder) -> TreeBuilder,
     {
         let root = self.build_definition(&def.root)?;
-        configure(TreeBuilder::new()).build(root)
+        let mut tree = configure(TreeBuilder::new()).build(root)?;
+        tree.tree_id = Some(def.id.clone());
+        Ok(tree)
     }
 }
 
@@ -330,9 +344,9 @@ fn split_ports(ports: &[PortValueDef], remap: &HashMap<String, String>) -> Split
     let mut postconditions = Vec::new();
     for port in ports {
         if let Some(kind) = PreconditionKind::from_attribute_name(&port.port) {
-            preconditions.push((kind, port.value.clone()));
+            preconditions.push((kind, rewrite_script_keys(&port.value, remap)));
         } else if let Some(kind) = PostconditionKind::from_attribute_name(&port.port) {
-            postconditions.push((kind, port.value.clone()));
+            postconditions.push((kind, rewrite_script_keys(&port.value, remap)));
         } else {
             let value = normalize_self_pointer(&port.port, &port.value);
             regular_ports.push(PortValueDef {
@@ -342,6 +356,14 @@ fn split_ports(ports: &[PortValueDef], remap: &HashMap<String, String>) -> Split
         }
     }
     (regular_ports, preconditions, postconditions)
+}
+
+pub(crate) fn script_port_names(registration_name: &str) -> &'static [&'static str] {
+    match registration_name {
+        "Script" | "ScriptCondition" => &["code"],
+        "Precondition" => &["if"],
+        _ => &[],
+    }
 }
 
 fn join_path(prefix: &str, name: &str) -> String {

@@ -151,9 +151,10 @@ struct ReadBattery {
 
 - `kind` can be `action`, `condition`, `decorator`, or `control`.
 - `Input<T>`: `get(ctx)` (required; errors if missing), `get_optional(ctx)`; can be configured with `.optional()` / `.with_default(...)`.
-- `Output<T>` / `InOut<T>`: `set(ctx, value)` writes to the blackboard and emits a `BlackboardChanged` observer event.
+- `Output<T>` / `InOut<T>`: `set(ctx, value)` writes to the blackboard and emits a `BlackboardChanged` observer event; `InOut<T>::modify(ctx, |value| ...)` reads (or uses the default) → mutates via closure → writes back and emits the event.
 - Scalar ports (`i32`/`i64`/`u64`/`usize`/`f64`/`bool`/`String`) support literals
   and `{key}` blackboard pointers during XML/config/port resolution; in subtree port mappings, `=`/`{=}` means mapping to a port with the same name.
+- `#[port(input|inout, default = "...")]` defaults may also be blackboard pointers: `default = "{point}"` reads blackboard key `point` when the port is omitted, and `default = "{=}"` reads the port's own key; explicit port literals/pointers override the default pointer. Hand-written nodes get the same rules via manifest `PortManifest::default_value("{key}")` + `configure_input`.
 - Custom types can derive or implement `PortValue` (`from_port_str` / `to_port_str`) and work with
   `PortManifest::convertible::<T>`.
 - Register via `Factory::register_ports::<T>()` or `Factory::register::<T>()` to instantiate from XML/config by node name.
@@ -227,6 +228,45 @@ factory.register_simple_action_with_ports(
 ```
 
 Full source: [`crates/playact2/examples/simple_nodes.rs`](../crates/playact2/examples/simple_nodes.rs)
+
+Closure nodes can also be used directly in `TreeBuilder` (`FnMut` closures can capture per-node mutable state without `Arc<Mutex>`):
+
+```rust
+let mut tree = TreeBuilder::new().build(
+    seq()
+        .named("root")
+        .child(action_fn("increment", |ctx| {
+            let count = ctx.blackboard().get(&Key::<u64>::new("count"))?.unwrap_or(0) + 1;
+            ctx.blackboard_mut().set(&Key::<u64>::new("count"), count)?;
+            Ok(Status::Success)
+        }))
+        .child(condition_fn("done", |ctx| {
+            let count = ctx.blackboard().get(&Key::<u64>::new("count"))?.unwrap_or(0);
+            Ok(if count >= 2 { Status::Success } else { Status::Failure })
+        })),
+)?;
+```
+
+- `action_fn(name, closure)` / `condition_fn(name, closure)` / `decorator_fn(name, closure)`: the `decorator_fn` closure receives the child `Status`, ticks the child automatically, and its default halt halts the child;
+- `FnNode::action` / `FnNode::condition` / `FnNode::new(kind, closure)` are the underlying wrappers; add a custom halt with `.with_halt(closure)`;
+- For Factory/XML instantiation with per-instance state, construct a fresh `FnNode` inside the `register_builder` closure:
+  ```rust
+  factory.register_builder(
+      NodeManifestInfo::new("Counter", NodeKind::Action, &[]),
+      || {
+          let mut count = 0u64;
+          Ok(Box::new(FnNode::action(move |ctx| {
+              count += 1;
+              ctx.blackboard_mut().set(&Key::<u64>::new("count"), count)?;
+              Ok(Status::Success)
+          })) as Box<dyn Node>)
+      },
+  )?;
+  ```
+- Runtime Guard/Hook closures: `guard_fn(GuardScope, |ctx| ...)`, `before_tick_fn` / `after_tick_fn` / `after_tick_override_fn` / `after_halt_fn` (returning `Box<dyn Hook>`), or compose with `hook_fn().before_tick(...).after_tick(...).after_halt(...)`;
+- Async closure nodes: `async_action_fn(start, poll, cancel)` or `AsyncNodeAdapter::from_fns(start, poll, cancel)`, with the same polling/cancellation semantics as `AsyncActionNode`.
+
+Full example: [`crates/playact2/examples/closure_nodes.rs`](../crates/playact2/examples/closure_nodes.rs) (`cargo run -p playact2 --example closure_nodes`).
 
 ### 4.4 Instantiating from Definitions
 
@@ -982,7 +1022,64 @@ tree.tick_once()?;
 - `_autoremap` is treated as identity mapping under playact2's shared blackboard model.
 - For differences between the shared blackboard model and upstream's per-subtree independent blackboards, see [xml-loader.md](design/xml-loader.md) Section 5.
 
-### 11.2 Runtime `SubTreeRef` Resolution (Separate Files/Dynamic Registration)
+### 11.2 Nested Subtrees and Layer-by-Layer Port Remapping
+
+Full source: [`crates/playact2-xml/examples/nested_subtree_usage.rs`](../crates/playact2-xml/examples/nested_subtree_usage.rs)
+(`cargo run -p playact2-xml --example nested_subtree_usage`)
+
+```xml
+<root BTCPP_format="4" main_tree_to_execute="Main">
+  <TreeNodesModel>
+    <SubTree ID="Mission">
+      <input_port name="target" default="{mission_target}"/>
+      <output_port name="report" default="{mission_report}"/>
+    </SubTree>
+  </TreeNodesModel>
+
+  <BehaviorTree ID="Main">
+    <Sequence>
+      <SetBlackboard value="北门" output_key="mission_target"/>
+      <SubTree ID="Mission"/>
+    </Sequence>
+  </BehaviorTree>
+
+  <BehaviorTree ID="Mission">
+    <Sequence>
+      <SubTree ID="Recon" target="{target}" report="{recon_report}"/>
+      <SubTree ID="Assault" target="{target}" report="{report}"/>
+    </Sequence>
+  </BehaviorTree>
+
+  <BehaviorTree ID="Recon">
+    <Scout target="{target}" report="{report}"/>
+  </BehaviorTree>
+
+  <BehaviorTree ID="Assault">
+    <Sequence>
+      <Scout target="{target}" report="{scout_report}"/>
+      <Strike target="{target}" report="{report}"/>
+    </Sequence>
+  </BehaviorTree>
+</root>
+```
+
+```rust
+let document = XmlLoader::new().load_document(xml)?;
+let mut factory = Factory::new();
+factory.register_builtins()?;
+document.register_subtrees(&mut factory)?;
+let mut tree = factory.instantiate_tree(&document.main)?;
+tree.tick_once()?;
+```
+
+- `Main` omits `Mission`'s ports, so the `<TreeNodesModel>` defaults remap `target`/`report` to `{mission_target}`/`{mission_report}`.
+- `Recon`/`Assault` inside `Mission` remap `{target}`/`{report}` again; expansion composes them layer by layer:
+  `Assault`'s `report="{report}"` becomes `{mission_report}` through `Mission`, while `{recon_report}` and `{scout_report}` stay local to their branches.
+- The expanded tree keeps a `SubTree` wrapper boundary at every level, e.g. `Sequence/Mission/Sequence/Recon/Scout` and
+  `Sequence/Mission/Sequence/Assault/Sequence/Strike`; the example prints `recon_report = "侦察完成：北门"`,
+  `scout_report = "侦察完成：北门"`, `mission_report = "突击完成：北门"`.
+
+### 11.3 Runtime `SubTreeRef` Resolution (Separate Files/Dynamic Registration)
 
 ```rust
 let mut factory = Factory::new();
@@ -1705,9 +1802,11 @@ All examples can be compiled and run independently (`cargo run -p <crate> --exam
 | [`composite_nodes`](../crates/playact2/examples/composite_nodes.rs) | `playact2` · `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | [`decorator_nodes`](../crates/playact2/examples/decorator_nodes.rs) | `playact2` · `cargo run -p playact2 --example decorator_nodes` | Inverter/Force*/Repeat/Retry/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | [`simple_nodes`](../crates/playact2/examples/simple_nodes.rs) | `playact2` · `cargo run -p playact2 --example simple_nodes` | Closure nodes, `SimplePorts`, `{key}` pointers, `Factory` instantiation |
+| [`closure_nodes`](../crates/playact2/examples/closure_nodes.rs) | `playact2` · `cargo run -p playact2 --example closure_nodes` | `action_fn`/`condition_fn`/`decorator_fn`, `FnNode`, closure Guard/Hook, async closure node |
 | [`runtime_features`](../crates/playact2/examples/runtime_features.rs) | `playact2` · `cargo run -p playact2 --example runtime_features` | Injected clock, observers, Guard/Hook, snapshots/visitors, blackboard backup/restore, interruptible sleep |
 | [`load_tree`](../crates/playact2-xml/examples/load_tree.rs) | `playact2-xml` · `cargo run -p playact2-xml --example load_tree` | XML multi-tree document, `<SubTree>`, writing with default namespace |
 | [`subtree_usage`](../crates/playact2-xml/examples/subtree_usage.rs) | `playact2-xml` · `cargo run -p playact2-xml --example subtree_usage` | XML subtree definition, port remapping, subtree boundaries, and report output |
+| [`nested_subtree_usage`](../crates/playact2-xml/examples/nested_subtree_usage.rs) | `playact2-xml` · `cargo run -p playact2-xml --example nested_subtree_usage` | Three-level nested `<SubTree>`, model default ports, layer-by-layer remapping, and subtree wrapper paths |
 | [`load_config`](../crates/playact2-config/examples/load_config.rs) | `playact2-config` · `cargo run -p playact2-config --example load_config` | JSON multi-tree document, Factory instantiation, YAML writing |
 | [`script_nodes`](../crates/playact2-script/examples/script_nodes.rs) | `playact2-script` · `cargo run -p playact2-script --example script_nodes` | `Script`/`ScriptCondition`, enum tables, blackboard writes |
 | [`monitor_server`](../crates/playact2-monitor/examples/monitor_server.rs) | `playact2-monitor` · `cargo run -p playact2-monitor --example monitor_server` | Monitor observer, recording, WebSocket server, and graceful shutdown |
@@ -1727,19 +1826,18 @@ cargo test -p playact2-xml --test upstream_examples
 
 ## 18. FAQ and Current Boundaries
 
-- **Why does reading a value written by `SetBlackboard` report a type mismatch?** `SetBlackboard` stores a string value; read it with
-  `Key<String>`, or perform type conversion in a script/custom node.
+- **Why does reading a value written by `SetBlackboard` report a type mismatch?** `SetBlackboard` stores a string value;
+  `Input<T>` now converts string blackboard entries into built-in numeric/`bool` types automatically (custom types convert via `PortValue` or `Input::with_parser`). Reading through `Blackboard::get(&Key::<T>)` directly still requires the entry type to match (use `Key<String>` for string entries), or read through `Input<T>`.
 - **Why doesn't `_failureIf` in XML take effect?** You must explicitly call `XmlLoader::new().with_script_conditions()`,
   and inject the compiler via `ScriptFactoryExt::set_script_condition_compiler_with_functions` (or the core
   `Factory::set_condition_compiler`); the core does not depend on the script engine.
 - **How do I create a script variable?** Scripts use native Rhai syntax: `let x = ...` declares a new variable, while `=`/compound assignments update existing blackboard/environment variables. Existing blackboard entry types never change.
 - **Upstream XML without `BehaviorTree ID` / multiple trees without `main_tree_to_execute` / subtree registration from separate files?** Use the opt-in
   `with_anonymous_trees()`, `with_main_tree(id)`, and `with_runtime_subtrees()` respectively.
-- **XML remote `<include>` / XSD**: `IncludeResolver` and `XmlValidator` extension points are provided, but no built-in network download or
-  XSD/Schematron validator.
+- **XML remote `<include>` / XSD**: `IncludeResolver` and `XmlValidator` extension points are provided, plus built-in `verify_xml`, `write_tree_xsd`, and `write_tree_schematron`; there is no built-in network download loader.
 - **XML strictness**: uses `roxmltree` and requires valid XML (for example, `&&` must be written as `&amp;&amp;`).
 - **Shared blackboard vs. per-subtree independent blackboards**: playact2 uses a single shared blackboard and expands `<SubTree>` port pointers at load time;
-  subtree-level remapping of bare Script keys is not implemented (for differences from upstream's per-subtree independent blackboards, see [xml-loader.md](design/xml-loader.md)).
+  bare keys in subtree scripts (condition attributes and `Script`/`ScriptCondition`/`Precondition`) are rewritten to `{port}` pointer targets (literal port remappings are not rewritten; for differences from upstream's per-subtree independent blackboards, see [xml-loader.md](design/xml-loader.md)).
 - **Full-path naming**: `full_path` includes all ancestor nodes (including anonymous control node names), unlike upstream examples' short-path convention.
 - **Monitor TLS/mTLS**: supports server-side TLS certificate loading (`with_tls_pem`/`with_tls_files`) and mTLS client certificate
   verification (`with_client_ca_pem`/`with_client_ca_files`); `with_handshake_timeout` covers the entire TLS/WebSocket/Hello

@@ -164,6 +164,7 @@ impl StdError for BlackboardError {}
 pub enum RegistryError {
     DuplicateName { name: String },
     UnknownNode { name: String },
+    InvalidName { name: String, message: String },
 }
 
 impl fmt::Display for RegistryError {
@@ -173,6 +174,9 @@ impl fmt::Display for RegistryError {
                 write!(f, "node '{name}' is already registered")
             }
             RegistryError::UnknownNode { name } => write!(f, "node '{name}' is not registered"),
+            RegistryError::InvalidName { name, message } => {
+                write!(f, "invalid name '{name}': {message}")
+            }
         }
     }
 }

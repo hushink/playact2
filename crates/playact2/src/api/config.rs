@@ -126,7 +126,15 @@ pub fn configure_input<T>(
 where
     T: PortValue + Clone + Send + Sync + 'static,
 {
+    input.set_parser(T::from_port_str);
     let Some(raw) = port_value(ports, port_name) else {
+        if let Some(port) = manifest.port(port_name)
+            && let Some(default) = port.default_value
+            && let Some(key_name) = resolve_port_pointer(default, port_name)
+        {
+            input.set_key(Key::new(key_name.to_string()));
+            input.clear_default();
+        }
         return Ok(());
     };
     let port = manifest.port(port_name).ok_or_else(|| {

@@ -1,7 +1,7 @@
 //! Node registry: static manifest + build functions (default construction and port-aware construction).
 
 use std::any::TypeId;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, RwLock};
 
@@ -13,7 +13,8 @@ use crate::api::error::{Error, LoaderError, PortError, RegistryError};
 use crate::api::guard::ConditionCompiler;
 use crate::api::key::Key;
 use crate::api::loader::{
-    NodeDef, NodeModel, NodeModelKind, PortModel, PortModelDirection, PortValueDef, TreeDefinition,
+    ModelMetadata, NodeDef, NodeModel, NodeModelKind, PortModel, PortModelDirection, PortValueDef,
+    TreeDefinition,
 };
 use crate::api::manifest::{NodeKind, NodeManifest, NodeManifestInfo};
 use crate::api::node::{Node, NodeContext};
@@ -80,12 +81,14 @@ impl fmt::Debug for NodeRegistration {
 #[derive(Default)]
 pub struct Factory {
     entries: HashMap<String, NodeRegistration>,
+    pub(crate) builtin_names: HashSet<String>,
     pub(crate) condition_compiler: Option<Arc<dyn ConditionCompiler>>,
     pub(crate) enum_table: Arc<RwLock<Option<Arc<dyn EnumTable>>>>,
     pub(crate) tree_definitions: HashMap<String, TreeDefinition>,
     pub(crate) runtime_subtree_remapping: bool,
     pub(crate) strict_subtree_ports: bool,
     substitutions: Vec<NodeSubstitution>,
+    model_metadata: BTreeMap<String, Vec<(String, String)>>,
 }
 
 impl fmt::Debug for Factory {
@@ -217,7 +220,7 @@ impl Factory {
             substitution.filter == registration_name
                 || instance_name.is_some_and(|name| substitution.filter == name)
                 || substitution.filter == path
-                || Self::wildcard_match(&substitution.filter, path)
+                || crate::api::wildcard_match(&substitution.filter, path)
         })
     }
 
@@ -525,32 +528,6 @@ impl Factory {
         })
     }
 
-    fn wildcard_match(pattern: &str, text: &str) -> bool {
-        let pattern: Vec<char> = pattern.chars().collect();
-        let text: Vec<char> = text.chars().collect();
-        let (mut pi, mut ti) = (0usize, 0usize);
-        let mut star: Option<(usize, usize)> = None;
-        while ti < text.len() {
-            if pi < pattern.len() && (pattern[pi] == '?' || pattern[pi] == text[ti]) {
-                pi += 1;
-                ti += 1;
-            } else if pi < pattern.len() && pattern[pi] == '*' {
-                star = Some((pi, ti));
-                pi += 1;
-            } else if let Some((star_pi, star_ti)) = star {
-                pi = star_pi + 1;
-                ti = star_ti + 1;
-                star = Some((star_pi, star_ti + 1));
-            } else {
-                return false;
-            }
-        }
-        while pi < pattern.len() && pattern[pi] == '*' {
-            pi += 1;
-        }
-        pi == pattern.len()
-    }
-
     fn insert(
         &mut self,
         manifest: NodeManifestInfo,
@@ -559,6 +536,24 @@ impl Factory {
         options: RegisterOptions,
     ) -> Result<(), RegistryError> {
         let name = manifest.name;
+        if let Err(message) = crate::api::validation::validate_model_name(name) {
+            return Err(RegistryError::InvalidName {
+                name: name.to_string(),
+                message,
+            });
+        }
+        for port in manifest.ports {
+            // `SubTree` uses an internal `ID` port for its wrapper node definition.
+            if name == "SubTree" && port.name == "ID" {
+                continue;
+            }
+            if let Err(message) = crate::api::validation::validate_allowed_port_name(port.name) {
+                return Err(RegistryError::InvalidName {
+                    name: port.name.to_string(),
+                    message,
+                });
+            }
+        }
         if !options.allow_replace && self.entries.contains_key(name) {
             return Err(RegistryError::DuplicateName {
                 name: name.to_string(),
@@ -578,6 +573,28 @@ impl Factory {
     /// Looks up a node manifest.
     pub fn manifest(&self, name: &str) -> Option<NodeManifestInfo> {
         self.entries.get(name).map(|entry| entry.manifest)
+    }
+
+    /// Attaches (or replaces) custom metadata fields for a registered node model; they are emitted
+    /// as `<MetadataFields>` in `TreeNodesModel` output.
+    pub fn add_metadata_to_manifest(
+        &mut self,
+        node_id: impl Into<String>,
+        metadata: Vec<(String, String)>,
+    ) {
+        self.model_metadata.insert(node_id.into(), metadata);
+    }
+
+    /// Returns metadata attached to currently registered node models, sorted by model ID.
+    pub fn model_metadata(&self) -> Vec<ModelMetadata> {
+        self.model_metadata
+            .iter()
+            .filter(|(id, fields)| self.entries.contains_key(*id) && !fields.is_empty())
+            .map(|(id, fields)| ModelMetadata {
+                model_id: id.clone(),
+                fields: fields.clone(),
+            })
+            .collect()
     }
 
     /// Generates `TreeNodesModel` node models from the static manifests of all registered nodes (sorted by registration name).
@@ -628,6 +645,18 @@ impl Factory {
     /// Returns all registered node names sorted by name.
     pub fn registered_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self.entries.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// Returns names registered by [`Factory::register_builtins`] that are still registered, sorted.
+    pub fn builtin_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .builtin_names
+            .iter()
+            .filter(|name| self.entries.contains_key(*name))
+            .map(String::as_str)
+            .collect();
         names.sort_unstable();
         names
     }
@@ -767,13 +796,36 @@ impl<'a> SimplePorts<'a> {
         Ok((key_name, default))
     }
 
+    fn read_blackboard<T>(&self, ctx: &dyn NodeContext, key_name: &str) -> Result<Option<T>, Error>
+    where
+        T: PortValue + Clone,
+    {
+        let key = Key::<T>::new(key_name.to_string());
+        match ctx.blackboard().get(&key) {
+            Ok(value) => Ok(value),
+            Err(err) => {
+                let Some(converted) = ctx.blackboard().get_view(key_name).and_then(|view| {
+                    crate::api::port::convert_string_view::<T>(view, Some(T::from_port_str))
+                }) else {
+                    return Err(err.into());
+                };
+                converted.map(Some).map_err(|message| {
+                    Error::from(PortError::ParseFailed {
+                        port: key_name.to_string(),
+                        message,
+                    })
+                })
+            }
+        }
+    }
+
     /// Reads an input port (same rules as macro-generated `Input<T>::get`: pointer -> blackboard, literal/default -> default value).
     pub fn get<T>(&self, ctx: &dyn NodeContext, name: &str) -> Result<T, Error>
     where
         T: PortValue + Clone,
     {
         let (key_name, default) = self.input_parts::<T>(name)?;
-        if let Some(value) = ctx.blackboard().get(&Key::<T>::new(key_name.clone()))? {
+        if let Some(value) = self.read_blackboard::<T>(ctx, &key_name)? {
             return Ok(value);
         }
         default.ok_or_else(|| Error::from(PortError::MissingValue { port: key_name }))
@@ -790,7 +842,7 @@ impl<'a> SimplePorts<'a> {
             })
         })?;
         let (key_name, default) = self.input_parts::<T>(name)?;
-        if let Some(value) = ctx.blackboard().get(&Key::<T>::new(key_name))? {
+        if let Some(value) = self.read_blackboard::<T>(ctx, &key_name)? {
             return Ok(Some(value));
         }
         if let Some(default) = default {

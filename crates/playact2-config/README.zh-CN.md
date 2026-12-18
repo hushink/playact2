@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为 `playact2` 提供 JSON、YAML、TOML 与 RON 格式的行为树定义加载器和写出器。
+为 `playact2` 提供 JSON、YAML、TOML 与 RON 格式的行为树定义加载器和写出器，以及黑板/运行期树的 JSON 导出导入。
 
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [配置格式设计文档](https://github.com/hushink/playact2/blob/main/docs/design/config-loaders.zh-CN.md)
 
@@ -74,6 +74,8 @@ cargo run -p playact2-config --example load_config
 - 支持端口顺序保留、`subtree` 引用节点、多树文档 `TreeDocument`（`subtrees` 列表与 `register_subtrees`）。
 - `models` 与 `metadata`（`TreeNodesModel` 等价信息）可在加载与写出之间往返。
 - `ConfigWriter` 支持跨格式写出文档；`ConfigValidator` 提供可插拔的文本校验入口。
+- `ConfigLoader::with_name_validation()` / `ConfigWriter::with_name_validation()` 启用上游名称校验。
+- 黑板/树 JSON 导出导入：`BlackboardJsonCodec`（内置标量与 `Vec<T>`，可通过 `with_type::<T>(name)` 注册自定义类型及向量）与便捷函数 `export_blackboard_json` / `import_blackboard_json` / `export_tree_json` / `import_tree_json`；条目使用 `{"__type": "...", "value": ...}` 类型信封以精确往返，导入先整体校验再写入并通知订阅者。
 
 ## 相关文档与许可
 

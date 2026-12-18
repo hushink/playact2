@@ -45,12 +45,13 @@ cargo test -p playact2-xml --test upstream_examples
    不提供与上游脚本方言的兼容。
 2. **子树黑板模型与 Script 直接键**：上游每个子树独立黑板 + 端口映射覆盖子树内 Script 裸键写入；playact2
    采用单一共享黑板，XML 加载期展开 `<SubTree>` 并替换端口值中的 `{port}` 指针。`t06` 中把子树内
-   Script 写 `result` 改为带 `Output<String>` 端口的 `SetResult` 节点，验证端口重映射链路；Script 裸键
-   的子树重映射未实现（设计文档已注明共享黑板差异）。
+   Script 写 `result` 改为带 `Output<String>` 端口的 `SetResult` 节点，验证端口重映射链路；后续已补齐
+   子树脚本裸键重写（条件属性与 `Script`/`ScriptCondition`/`Precondition` 中的裸键按 `{port}` 指针重映射
+   改写，字面量重映射不重写；共享黑板架构保持不变）。
 3. **泛型端口字符串转换**：上游 `getInput<CustomType>` 可在节点读取时把黑板字符串通过
-   `convertFromString<CustomType>` 转换；playact2 `Input<T>` 是强类型端口，要求黑板条目本身为 `T`。
-   `t03` 中使用 `PrintTarget` 适配器模拟字符串转换，同时验证 `Output<Position2D>` → `{GoalPosition}` →
-   `Input` 指针的强类型链路。
+   `convertFromString<CustomType>` 转换；playact2 `Input<T>` 已支持从字符串黑板条目转换（内置数值/`bool`
+   自动转换，自定义类型通过 `PortValue` 或 `Input::with_parser`）。`t03` 仍使用 `PrintTarget` 适配器，
+   同时验证 `Output<Position2D>` → `{GoalPosition}` → `Input` 指针的强类型链路。
 4. **完整路径命名**：playact2 的 `fullPath()` 包含所有祖先节点（含匿名控制节点注册名），例如
    `Sequence/mysub/Sequence/action_subA`；上游 `t15` 示例规则 `mysub/action_*` 与 `t10` 的
    `getStatistics("last_action")` 依赖更短的路径表示。交叉验证中 `t10` 通过树快照按节点名取完整路径后查询
@@ -58,7 +59,8 @@ cargo test -p playact2-xml --test upstream_examples
 5. **XML 严格性**：上游 `t09` 源码中 `if="A>-B && color != BLUE"` 含未转义 `&`；playact2 使用严格的
    `roxmltree` 解析器，交叉验证 XML 按规范写作 `&amp;&amp;`。
 6. **未纳入本次交叉验证的上游 API**：`ExportTreeToJSON`/`ImportTreeFromJSON`（`t17` 只验证备份/恢复与
-   共享黑板行为）、动态插件加载、Groot2/ZeroMQ 示例（按既定架构由自有 WebSocket 协议替代）、自定义
+   共享黑板行为；后续 `playact2-config` 已提供 `BlackboardJsonCodec` 及黑板/树 JSON 导出导入函数）、
+   动态插件加载、Groot2/ZeroMQ 示例（按既定架构由自有 WebSocket 协议替代）、自定义
    `LoopPose` 模板注册（`t18`，核心 Loop/Queue 已由既有测试覆盖）。
 
 ## 4. 结论

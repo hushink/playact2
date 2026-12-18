@@ -58,13 +58,17 @@ impl IncludeResolver for MyResolver {
 ## 2. 支持的 XML 特性
 
 - XML 命名空间：支持默认命名空间与带前缀的元素/属性（按 local name 匹配 `BTCPP_format`、`ID`、端口等）；
-  `xmlns`/`xmlns:*` 声明不会泄漏为端口或元数据。内置 XSD/Schematron 校验未实现，可通过 `XmlValidator` 接入。
+  `xmlns`/`xmlns:*` 声明不会泄漏为端口或元数据。提供 `verify_xml` 结构/名称/端口校验与 `write_tree_xsd` / `write_tree_schematron` 生成器，也可通过 `XmlValidator` 接入外部校验。
 - `<root BTCPP_format="4" main_tree_to_execute="...">`：
   - `BTCPP_format` 必须为 `"4"`，否则报错；
   - `main_tree_to_execute` 缺省时，若只定义了一个 `<BehaviorTree>` 则取它，否则报错；
   - main 树 ID 不存在时报错。
 - `<BehaviorTree ID="...">`：必须含 ID 与恰好一个根节点元素；重复 ID 报错（被循环/重复 include 跳过的文件不会触发重复）。
 - 普通节点：元素标签名 → `NodeDefKind::Node.registration_name`；属性 → 端口（`name` 属性作为实例名，不进入 ports）；子元素 → `children`。
+- 显式节点语法：`<Action ID="...">`、`<Condition ID="...">`、`<Control ID="...">`、`<Decorator ID="...">` 以 `ID` 属性作为注册名（必须非空，且不作为端口），与上游显式写法兼容；`<SubTree ID="...">` 保持原有语义。
+- 可选名称校验：`XmlLoader::with_name_validation()` 启用上游名称规则（模型/树/子树 ID、端口名、实例名；允许 Unicode，拒绝禁止字符、`Root`/`root`、保留端口属性与非法控制字符），默认保持宽松以兼容旧行为。
+- 子树脚本裸键重写：展开 `<SubTree>` 时，节点脚本端口（`Script`/`ScriptCondition` 的 `code`、`Precondition` 的 `if`）与条件属性中的裸标识符按 `{port}` 指针重映射改写（字面量重映射不重写，字符串/注释/成员访问/函数调用/关键字不改写）。
+- 内置校验与 Schema 生成：`verify_xml(xml, &factory)` 检查根/行为树结构、节点注册、节点类型子节点数（含 `TryCatch`/`Finally`/`ReactiveSequence` 异步子节点限制）、端口存在性、模型段与名称；`write_tree_xsd(&factory, generic)`、`write_tree_schematron(&factory)` 输出 XSD/Schematron 文本。
 - 上游元数据属性 `_description`、`_fullpath`、`_uid` 在节点与 `<SubTree>` 上被接受并忽略（不进入 `ports`、不保存/写出）；`<BehaviorTree _description="...">` 同样忽略。
 - 条件属性（`_failureIf` 等）默认仍报错，需 `with_script_conditions()` 启用；其它未知 `_` 属性（如 `_bogus`）仍报错。
 - `<TreeNodesModel>`：解析为 `TreeDefinition.models: Vec<NodeModel>`（Groot2 元数据），支持
@@ -101,7 +105,7 @@ impl IncludeResolver for MyResolver {
 
 ## 3. 写出规则（`XmlWriter`）
 
-- 生成 `<root BTCPP_format="4" main_tree_to_execute="<def.id>">`，包含主树 `<BehaviorTree ID="<def.id>">`；`XmlWriter::with_default_namespace(uri)` 可在 `<root>` 上写出 `xmlns="<uri>"`（元素自身仍按 local name 输出，`write_node_models` 同样适用）。
+- 生成 `<root BTCPP_format="4" main_tree_to_execute="<def.id>">`，包含主树 `<BehaviorTree ID="<def.id>">`；`XmlWriter::with_default_namespace(uri)` 可在 `<root>` 上写出 `xmlns="<uri>"`（元素自身仍按 local name 输出，`write_node_models` 同样适用）；`with_btcpp_version(version)` 写出 `BTCPP_version`，`with_sorted_ports()` 按名称排序 `TreeNodesModel` 端口，`with_name_validation()` 启用上游名称校验；`Factory::add_metadata_to_manifest` 附加的模型元数据由 `write_nodes_model_xml` 输出为 `<MetadataFields>`；`write_tree_xml(&tree, &factory, add_metadata, add_builtin_models)` 将运行期树（需由 `Factory::instantiate_tree` 构建）写出为 XML，`add_metadata` 增加 `_uid`/`_fullpath`，`add_builtin_models` 控制是否在模型中包含内置节点。
 - 普通节点写为 `<RegistrationName name="实例名" port="value" ...>`（`name` 仅在 `instance_name` 存在时写出；无子节点用自闭合标签）。
 - 展开后的 `SubTree` 边界节点（`registration_name == "SubTree"`，端口 `ID`，恰一个子节点）会被**提取**为独立
   `<BehaviorTree ID="...">` 定义，原位置写为 `<SubTree ID="..." name="..." />`：
@@ -133,7 +137,7 @@ impl IncludeResolver for MyResolver {
 - 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）：默认加载返回 `LoaderError`（向后兼容）；
   调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.zh-CN.md)。
   已知元数据属性 `_description` / `_fullpath` / `_uid` 始终被接受但忽略（不保留）。
-- 内置远程加载器（可自行实现 `IncludeResolver` 接入）、内置 XSD/Schematron 校验：未实现；可通过 `XmlLoader::with_validator` 注入 `XmlValidator`（`validate(&self, xml: &str) -> Result<(), LoaderError>`），在解析前对根文档与每个被包含文档调用，返回错误时中止加载（对 `load` / `load_file` / `load_models` / `load_models_file` 均生效）。
+- 内置远程加载器（可自行实现 `IncludeResolver` 接入）未实现；内置结构校验与 XSD/Schematron 生成已提供（`verify_xml` / `write_tree_xsd` / `write_tree_schematron`），也可通过 `XmlLoader::with_validator` 注入 `XmlValidator`（`validate(&self, xml: &str) -> Result<(), LoaderError>`），在解析前对根文档与每个被包含文档调用，返回错误时中止加载（对 `load` / `load_file` / `load_models` / `load_models_file` 均生效）。
 - `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用。
 - 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models` 与 `model_metadata`（模型条目上的 `metadata` 映射，字段名与枚举大小写见 `config-loaders.md`）；重复 metadata key 无法在配置 map 中表达（写出报错）。
 - 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。

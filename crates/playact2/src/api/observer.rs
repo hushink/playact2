@@ -118,6 +118,107 @@ pub trait Observer {
     }
 }
 
+type EventCallback = Box<dyn FnMut(&ObserverEvent)>;
+type EventMetaCallback = Box<dyn FnMut(&ObserverEvent, &EventMeta)>;
+type SnapshotCallback = Box<dyn FnMut(&TreeSnapshot)>;
+type FlushCallback = Box<dyn FnMut()>;
+
+/// Composable closure-based observer builder; use [`ObserverFn::new`] or the [`observer_fn`] helpers.
+#[derive(Default)]
+pub struct ObserverFn {
+    on_event: Option<EventCallback>,
+    on_event_with_meta: Option<EventMetaCallback>,
+    on_tree_snapshot: Option<SnapshotCallback>,
+    flush: Option<FlushCallback>,
+}
+
+impl ObserverFn {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Installs the event callback (runs for every event, before/without meta callback).
+    pub fn on_event<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(&ObserverEvent) + 'static,
+    {
+        self.on_event = Some(Box::new(callback));
+        self
+    }
+
+    /// Installs the metadata-aware event callback (engine-delivered events use this path).
+    pub fn on_event_with_meta<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(&ObserverEvent, &EventMeta) + 'static,
+    {
+        self.on_event_with_meta = Some(Box::new(callback));
+        self
+    }
+
+    /// Installs the tree snapshot callback (called when the tree is built or an observer is added).
+    pub fn on_tree_snapshot<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(&TreeSnapshot) + 'static,
+    {
+        self.on_tree_snapshot = Some(Box::new(callback));
+        self
+    }
+
+    /// Installs the flush callback (called at the end of each tick and by `Tree::flush_observers`).
+    pub fn flush<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut() + 'static,
+    {
+        self.flush = Some(Box::new(callback));
+        self
+    }
+}
+
+impl Observer for ObserverFn {
+    fn on_event(&mut self, event: &ObserverEvent) {
+        if let Some(callback) = &mut self.on_event {
+            callback(event);
+        }
+    }
+
+    fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
+        if let Some(callback) = &mut self.on_event {
+            callback(event);
+        }
+        if let Some(callback) = &mut self.on_event_with_meta {
+            callback(event, meta);
+        }
+    }
+
+    fn on_tree_snapshot(&mut self, snapshot: &TreeSnapshot) {
+        if let Some(callback) = &mut self.on_tree_snapshot {
+            callback(snapshot);
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Some(callback) = &mut self.flush {
+            callback();
+        }
+    }
+}
+
+/// Creates a boxed observer from an event closure.
+pub fn observer_fn<F>(on_event: F) -> Box<dyn Observer>
+where
+    F: FnMut(&ObserverEvent) + 'static,
+{
+    Box::new(ObserverFn::new().on_event(on_event))
+}
+
+/// Creates a boxed observer from a metadata-aware event closure.
+pub fn observer_fn_with_meta<F>(on_event: F) -> Box<dyn Observer>
+where
+    F: FnMut(&ObserverEvent, &EventMeta) + 'static,
+{
+    Box::new(ObserverFn::new().on_event_with_meta(on_event))
+}
+
 type ClearCallback = Rc<dyn Fn()>;
 
 /// Per-node state subscription handle; no callbacks are received after `cancel()` or `Drop`.
@@ -162,6 +263,7 @@ impl Drop for StatusSubscription {
 
 /// Handle identifier for an observer added at runtime (returned by `Tree::add_observer`, used by `Tree::remove_observer`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ObserverId(pub u64);
 
 impl ObserverId {

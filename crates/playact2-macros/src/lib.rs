@@ -8,6 +8,18 @@ use syn::{
     Type, parse_macro_input,
 };
 
+fn port_name_error(name: &str) -> Option<String> {
+    if matches!(name, "ID" | "name") {
+        return Some(format!(
+            "port field '{name}' is a reserved port attribute name"
+        ));
+    }
+    if !name.chars().next().is_some_and(char::is_alphabetic) {
+        return Some(format!("port field '{name}' must begin with a letter"));
+    }
+    None
+}
+
 /// Derives `NodeManifest` and `Default` for a node struct.
 ///
 /// Container attribute: `#[node(name = "...", kind = "action|condition|control|decorator", description = "...")]`
@@ -169,6 +181,17 @@ fn extract_inner_type(ty: &Type, direction: Direction) -> syn::Result<Type> {
     }
 }
 
+fn default_pointer_key(text: &str, port_name: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed == "=" || trimmed == "{=}" {
+        return Some(port_name.to_string());
+    }
+    if trimmed.len() >= 3 && trimmed.starts_with('{') && trimmed.ends_with('}') {
+        return Some(trimmed[1..trimmed.len() - 1].to_string());
+    }
+    None
+}
+
 fn validate_builtin_default(ty: &Type, lit: &LitStr) -> syn::Result<()> {
     let Type::Path(type_path) = ty else {
         return Ok(());
@@ -328,11 +351,20 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 }
                 let inner_ty = extract_inner_type(&field.ty, meta.direction)?;
                 let port_ident = field_ident.unraw();
-                let port_name = LitStr::new(&port_ident.to_string(), field_ident.span());
+                let port_name_str = port_ident.to_string();
+                if let Some(message) = port_name_error(&port_name_str) {
+                    return Err(syn::Error::new(field_ident.span(), message));
+                }
+                let port_name = LitStr::new(&port_name_str, field_ident.span());
+                let default_key = meta
+                    .default
+                    .as_ref()
+                    .and_then(|default| default_pointer_key(&default.value(), &port_name_str));
                 let dir_ident = meta.direction.ident();
                 let required = meta.required;
-                let auto_convertible =
-                    meta.convertible || meta.default.is_some() || is_builtin_convertible(&inner_ty);
+                let auto_convertible = meta.convertible
+                    || (meta.default.is_some() && default_key.is_none())
+                    || is_builtin_convertible(&inner_ty);
                 let ctor = if auto_convertible {
                     quote!(::playact2::PortManifest::convertible::<#inner_ty>(
                         #port_name,
@@ -354,7 +386,13 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 let manifest_expr = quote!(#ctor.required(#required)#manifest_extra);
                 manifest_ports.push(manifest_expr);
 
-                let key = quote!(::playact2::Key::new(#port_name));
+                let key = match &default_key {
+                    Some(key_name) => {
+                        let key_lit = LitStr::new(key_name, field_ident.span());
+                        quote!(::playact2::Key::new(#key_lit))
+                    }
+                    None => quote!(::playact2::Key::new(#port_name)),
+                };
                 let base = match meta.direction {
                     Direction::Input => quote!(::playact2::Input::new(#key)),
                     Direction::Output => quote!(::playact2::Output::new(#key)),
@@ -364,13 +402,24 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 if !required {
                     init_extra = quote!(#init_extra.optional());
                 }
-                let init = if let Some(default) = &meta.default {
-                    validate_builtin_default(&inner_ty, default)?;
-                    quote!(#base #init_extra.with_default_result(
-                        <#inner_ty as ::playact2::PortValue>::from_port_str(#default)
-                    ))
+                let parser_extra = if auto_convertible
+                    && matches!(meta.direction, Direction::Input | Direction::InOut)
+                {
+                    quote!(.with_parser(<#inner_ty as ::playact2::PortValue>::from_port_str))
                 } else {
-                    quote!(#base #init_extra)
+                    quote!()
+                };
+                let init = if let Some(default) = &meta.default {
+                    if default_key.is_some() {
+                        quote!(#base #init_extra #parser_extra)
+                    } else {
+                        validate_builtin_default(&inner_ty, default)?;
+                        quote!(#base #init_extra #parser_extra.with_default_result(
+                            <#inner_ty as ::playact2::PortValue>::from_port_str(#default)
+                        ))
+                    }
+                } else {
+                    quote!(#base #init_extra #parser_extra)
                 };
                 field_inits.push(quote!(#field_ident: #init));
 
@@ -388,21 +437,31 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                             }
                         }
                     },
-                    Direction::Input | Direction::InOut => quote! {
-                        if let Some(raw) = ::playact2::port_value(ports, #port_name) {
-                            if let Some(key_name) = ::playact2::resolve_port_pointer(raw, #port_name) {
-                                node.#field_ident.set_key(::playact2::Key::new(key_name.to_string()));
-                            } else {
-                                let parsed: #inner_ty = ::playact2::parse_port_literal::<#inner_ty>(
-                                    manifest
-                                        .port(#port_name)
-                                        .expect("manifest must declare port"),
-                                    raw,
-                                )?;
-                                node.#field_ident.set_default(parsed);
+                    Direction::Input | Direction::InOut => {
+                        let reset_pointer_key = if default_key.is_some() {
+                            quote! {
+                                node.#field_ident.set_key(::playact2::Key::new(#port_name));
+                            }
+                        } else {
+                            quote!()
+                        };
+                        quote! {
+                            if let Some(raw) = ::playact2::port_value(ports, #port_name) {
+                                if let Some(key_name) = ::playact2::resolve_port_pointer(raw, #port_name) {
+                                    node.#field_ident.set_key(::playact2::Key::new(key_name.to_string()));
+                                } else {
+                                    let parsed: #inner_ty = ::playact2::parse_port_literal::<#inner_ty>(
+                                        manifest
+                                            .port(#port_name)
+                                            .expect("manifest must declare port"),
+                                        raw,
+                                    )?;
+                                    #reset_pointer_key
+                                    node.#field_ident.set_default(parsed);
+                                }
                             }
                         }
-                    },
+                    }
                 };
                 port_applies.push(apply);
             }
@@ -469,4 +528,34 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{default_pointer_key, port_name_error};
+
+    #[test]
+    fn port_name_error_matches_runtime_rules_for_field_names() {
+        for valid in ["target", "speed", "value_1", "Speed", "检查"] {
+            assert_eq!(port_name_error(valid), None, "{valid}");
+        }
+        for invalid in ["_private", "name", "ID"] {
+            assert!(port_name_error(invalid).is_some(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn default_pointer_key_matches_port_pointer_syntax() {
+        assert_eq!(
+            default_pointer_key("{point}", "pointB").as_deref(),
+            Some("point")
+        );
+        assert_eq!(
+            default_pointer_key(" {=} ", "pointD").as_deref(),
+            Some("pointD")
+        );
+        assert_eq!(default_pointer_key("=", "x").as_deref(), Some("x"));
+        assert_eq!(default_pointer_key("5", "x"), None);
+        assert_eq!(default_pointer_key("{}", "x"), None);
+    }
 }
