@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2](https://github.com/hushink/playact2/compare/playact2-script-v0.0.1...playact2-script-v0.0.2) - 2026-12-18
+
+### Fixed
+
+- *(builtin)* align nodes library behavior with BehaviorTree.CPP 4.11
+
+### Other
+
+- *(script)* migrate playact2-script to Rhai engine
+
 ## [0.0.1](https://github.com/hushink/playact2/releases/tag/playact2-script-v0.0.1) - 2026-12-18
 
 ### Added

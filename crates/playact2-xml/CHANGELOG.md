@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2](https://github.com/hushink/playact2/compare/playact2-xml-v0.0.1...playact2-xml-v0.0.2) - 2026-12-18
+
+### Other
+
+- *(script)* migrate playact2-script to Rhai engine
+
 ## [0.0.1](https://github.com/hushink/playact2/releases/tag/playact2-xml-v0.0.1) - 2026-12-18
 
 ### Added

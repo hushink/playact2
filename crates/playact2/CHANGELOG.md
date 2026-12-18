@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2](https://github.com/hushink/playact2/compare/playact2-v0.0.1...playact2-v0.0.2) - 2026-12-18
+
+### Fixed
+
+- *(builtin)* tick Finally cleanup even after a delayed halt wake-up
+- *(builtin)* align nodes library behavior with BehaviorTree.CPP 4.11
+
 ## [0.0.1](https://github.com/hushink/playact2/releases/tag/playact2-v0.0.1) - 2026-12-18
 
 ### Added
