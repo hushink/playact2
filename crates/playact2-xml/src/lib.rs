@@ -85,12 +85,16 @@ fn resolve_filesystem_include(
             joined.display()
         ))
     })?;
-    let root = root_dir
-        .map(Path::to_path_buf)
-        .or_else(|| fs::canonicalize(base).ok());
-    if let Some(root) = root
-        && !canonical.starts_with(&root)
-    {
+    let root = match root_dir {
+        Some(root) => root.to_path_buf(),
+        None => fs::canonicalize(base).map_err(|err| {
+            LoaderError::new(format!(
+                "failed to resolve include base directory '{}': {err}",
+                base.display()
+            ))
+        })?,
+    };
+    if !canonical.starts_with(&root) {
         return Err(LoaderError::new(format!(
             "<include path=\"{path}\"> escapes the configured base directory"
         )));
@@ -101,6 +105,11 @@ fn resolve_filesystem_include(
             canonical.display()
         ))
     })?;
+    if !metadata.is_file() {
+        return Err(LoaderError::new(format!(
+            "<include path=\"{path}\"> must reference a regular file"
+        )));
+    }
     if metadata.len() > MAX_INCLUDE_BYTES {
         return Err(LoaderError::new(format!(
             "<include path=\"{path}\"> exceeds the maximum include size of {MAX_INCLUDE_BYTES} bytes"
@@ -215,9 +224,19 @@ impl XmlLoader {
         self
     }
 
-    fn context(&self, base_dir: Option<PathBuf>) -> ParseContext {
+    fn context(&self, base_dir: Option<PathBuf>) -> Result<ParseContext, LoaderError> {
+        let include_root = match &base_dir {
+            Some(dir) => Some(fs::canonicalize(dir).map_err(|err| {
+                LoaderError::new(format!(
+                    "failed to resolve base directory '{}': {err}",
+                    dir.display()
+                ))
+            })?),
+            None => None,
+        };
         let mut ctx = ParseContext::new(
             base_dir,
+            include_root,
             self.script_conditions,
             self.strict_subtree_ports,
             self.include_resolver.clone(),
@@ -225,7 +244,7 @@ impl XmlLoader {
         );
         ctx.allow_anonymous_trees = self.allow_anonymous_trees;
         ctx.runtime_subtrees = self.runtime_subtrees;
-        ctx
+        Ok(ctx)
     }
 
     fn choose_main(&self, main: Option<String>) -> Option<String> {
@@ -236,7 +255,7 @@ impl XmlLoader {
     pub fn load_file(&self, path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
         let (canonical, text) = read_source_file(path.as_ref())?;
         let base_dir = canonical.parent().map(Path::to_path_buf);
-        let mut ctx = self.context(base_dir);
+        let mut ctx = self.context(base_dir)?;
         ctx.visited.insert(canonical.to_string_lossy().into_owned());
         let main = ctx.parse_document(&text, true)?;
         let main = self.choose_main(main);
@@ -245,7 +264,7 @@ impl XmlLoader {
 
     /// 从文本加载多树文档：主树 + 文档中其余 `<BehaviorTree>` 定义（子树均已展开）。
     pub fn load_document(&self, xml: &str) -> Result<TreeDocument, LoaderError> {
-        let mut ctx = self.context(self.base_dir.clone());
+        let mut ctx = self.context(self.base_dir.clone())?;
         let main = ctx.parse_document(xml, true)?;
         let main = self.choose_main(main);
         ctx.finish_document(main)
@@ -255,7 +274,7 @@ impl XmlLoader {
     pub fn load_document_file(&self, path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
         let (canonical, text) = read_source_file(path.as_ref())?;
         let base_dir = canonical.parent().map(Path::to_path_buf);
-        let mut ctx = self.context(base_dir);
+        let mut ctx = self.context(base_dir)?;
         ctx.visited.insert(canonical.to_string_lossy().into_owned());
         let main = ctx.parse_document(&text, true)?;
         let main = self.choose_main(main);
@@ -264,7 +283,7 @@ impl XmlLoader {
 
     fn load_text(&self, xml: &str) -> Result<TreeDefinition, LoaderError> {
         let base_dir = self.base_dir.clone();
-        let mut ctx = self.context(base_dir);
+        let mut ctx = self.context(base_dir)?;
         let main = ctx.parse_document(xml, true)?;
         let main = self.choose_main(main);
         ctx.finish(main)
@@ -272,7 +291,7 @@ impl XmlLoader {
 
     /// 仅提取文档（或仅模型文档）中的所有 `TreeNodesModel` 模型，不要求定义行为树。
     pub fn load_models(&self, xml: &str) -> Result<Vec<NodeModel>, LoaderError> {
-        let mut ctx = self.context(self.base_dir.clone());
+        let mut ctx = self.context(self.base_dir.clone())?;
         ctx.parse_document(xml, true)?;
         Ok(ctx.models)
     }
@@ -281,7 +300,7 @@ impl XmlLoader {
     pub fn load_models_file(&self, path: impl AsRef<Path>) -> Result<Vec<NodeModel>, LoaderError> {
         let (canonical, text) = read_source_file(path.as_ref())?;
         let base_dir = canonical.parent().map(Path::to_path_buf);
-        let mut ctx = self.context(base_dir);
+        let mut ctx = self.context(base_dir)?;
         ctx.visited.insert(canonical.to_string_lossy().into_owned());
         ctx.parse_document(&text, true)?;
         Ok(ctx.models)
@@ -292,9 +311,33 @@ fn read_source_file(path: &Path) -> Result<(PathBuf, String), LoaderError> {
     let canonical = fs::canonicalize(path).map_err(|err| {
         LoaderError::new(format!("failed to resolve '{}': {err}", path.display()))
     })?;
+    let metadata = fs::metadata(&canonical).map_err(|err| {
+        LoaderError::new(format!(
+            "failed to inspect '{}': {err}",
+            canonical.display()
+        ))
+    })?;
+    if !metadata.is_file() {
+        return Err(LoaderError::new(format!(
+            "XML source '{}' must be a regular file",
+            canonical.display()
+        )));
+    }
+    if metadata.len() > MAX_INCLUDE_BYTES {
+        return Err(LoaderError::new(format!(
+            "XML source '{}' exceeds the maximum size of {MAX_INCLUDE_BYTES} bytes",
+            canonical.display()
+        )));
+    }
     let text = fs::read_to_string(&canonical).map_err(|err| {
         LoaderError::new(format!("failed to read '{}': {err}", canonical.display()))
     })?;
+    if text.len() > MAX_INCLUDE_BYTES as usize {
+        return Err(LoaderError::new(format!(
+            "XML source '{}' exceeds the maximum size of {MAX_INCLUDE_BYTES} bytes",
+            canonical.display()
+        )));
+    }
     Ok((canonical, text))
 }
 
@@ -312,6 +355,7 @@ struct ParseContext {
     model_metadata: Vec<ModelMetadata>,
     model_ids: HashSet<String>,
     visited: HashSet<String>,
+    reserved_tree_ids: HashSet<String>,
     base_dir: Option<PathBuf>,
     include_root: Option<PathBuf>,
     script_conditions: bool,
@@ -329,18 +373,19 @@ struct ParseContext {
 impl ParseContext {
     fn new(
         base_dir: Option<PathBuf>,
+        include_root: Option<PathBuf>,
         script_conditions: bool,
         strict_subtree_ports: bool,
         include_resolver: Option<Arc<dyn IncludeResolver>>,
         validator: Option<Arc<dyn XmlValidator>>,
     ) -> Self {
-        let include_root = base_dir.as_ref().and_then(|dir| fs::canonicalize(dir).ok());
         Self {
             trees: HashMap::new(),
             models: Vec::new(),
             model_metadata: Vec::new(),
             model_ids: HashSet::new(),
             visited: HashSet::new(),
+            reserved_tree_ids: HashSet::new(),
             base_dir,
             include_root,
             script_conditions,
@@ -357,6 +402,11 @@ impl ParseContext {
     }
 
     fn parse_document(&mut self, xml: &str, is_top: bool) -> Result<Option<String>, LoaderError> {
+        if xml.len() > MAX_INCLUDE_BYTES as usize {
+            return Err(LoaderError::new(format!(
+                "XML document exceeds the maximum size of {MAX_INCLUDE_BYTES} bytes"
+            )));
+        }
         if let Some(validator) = &self.validator {
             validator.validate(xml)?;
         }
@@ -371,6 +421,7 @@ impl ParseContext {
         .map_err(|err| LoaderError::new(format!("XML parse error: {err}")))?;
         let root = doc.root_element();
         let root_tag = root.tag_name().name();
+        check_element_attributes(&root, root_tag)?;
         if root_tag != "root" {
             return Err(LoaderError::new(format!(
                 "expected root element <root>, found <{root_tag}>"
@@ -397,12 +448,21 @@ impl ParseContext {
             None
         };
 
+        for child in root.children().filter(|node| node.is_element()) {
+            if child.tag_name().name() == "BehaviorTree"
+                && let Some(id) = child.attribute("ID").filter(|id| !id.is_empty())
+            {
+                self.reserved_tree_ids.insert(id.to_string());
+            }
+        }
+
         let mut model_sections = 0usize;
         for child in root.children().filter(|node| node.is_element()) {
             match child.tag_name().name() {
                 "include" => self.parse_include(&child)?,
                 "BehaviorTree" => self.parse_behavior_tree(&child)?,
                 "TreeNodesModel" => {
+                    check_element_attributes(&child, "TreeNodesModel")?;
                     model_sections += 1;
                     if model_sections > 1 {
                         return Err(LoaderError::new(
@@ -438,11 +498,13 @@ impl ParseContext {
                         "<{tag}> in <TreeNodesModel> requires a non-empty ID attribute"
                     ))
                 })?;
+            check_element_attributes(&model_element, tag)?;
             if !self.model_ids.insert(id.to_string()) {
                 return Err(LoaderError::new(format!("duplicate node model ID '{id}'")));
             }
             let attr_description = model_element
                 .attribute("description")
+                .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(ToString::to_string);
             let mut child_description: Option<String> = None;
@@ -463,7 +525,11 @@ impl ParseContext {
                                 "<Metadata> in node model '{id}' must not have child elements"
                             )));
                         }
+                        check_element_attributes(&metadata_element, "Metadata")?;
                         for attr in metadata_element.attributes() {
+                            if attr.namespace() == Some(XML_NAMESPACE) {
+                                continue;
+                            }
                             metadata_fields
                                 .push((attr.name().to_string(), attr.value().to_string()));
                         }
@@ -502,6 +568,7 @@ impl ParseContext {
                             "<{child_tag}> in node model '{id}' requires a non-empty 'name' attribute"
                         ))
                     })?;
+                check_element_attributes(&child, child_tag)?;
                 if ports.iter().any(|port| port.name == name) {
                     return Err(LoaderError::new(format!(
                         "duplicate port name '{name}' in node model '{id}'"
@@ -560,6 +627,7 @@ impl ParseContext {
         let path_attr = element
             .attribute("path")
             .ok_or_else(|| LoaderError::new("<include> requires a non-empty 'path' attribute"))?;
+        check_element_attributes(element, "include")?;
         if path_attr.is_empty() {
             return Err(LoaderError::new(
                 "<include> requires a non-empty 'path' attribute",
@@ -606,12 +674,13 @@ impl ParseContext {
         &mut self,
         element: &roxmltree::Node<'_, '_>,
     ) -> Result<(), LoaderError> {
+        check_element_attributes(element, "BehaviorTree")?;
         let id = match element.attribute("ID").filter(|id| !id.is_empty()) {
             Some(id) => id.to_string(),
             None if self.allow_anonymous_trees => loop {
                 let id = format!("BehaviorTree_{}", self.anonymous_counter);
                 self.anonymous_counter += 1;
-                if !self.trees.contains_key(&id) {
+                if !self.trees.contains_key(&id) && !self.reserved_tree_ids.contains(&id) {
                     break id;
                 }
             },
@@ -684,8 +753,11 @@ impl ParseContext {
         let main_def = TreeDefinition::new(main_id.clone(), expanded_main)
             .with_models(models)
             .with_model_metadata(metadata);
-        let models_by_id: HashMap<&str, &NodeModel> =
-            self.models.iter().map(|model| (model.id.as_str(), model)).collect();
+        let models_by_id: HashMap<&str, &NodeModel> = self
+            .models
+            .iter()
+            .map(|model| (model.id.as_str(), model))
+            .collect();
         let metadata_by_id: HashMap<&str, &ModelMetadata> = self
             .model_metadata
             .iter()
@@ -824,8 +896,7 @@ impl ParseContext {
                     }
                 }
                 stack.push(tree_id.clone());
-                let expanded_child =
-                    self.expand_node(tree_root, &inner_remap, stack, depth + 1);
+                let expanded_child = self.expand_node(tree_root, &inner_remap, stack, depth + 1);
                 stack.pop();
                 let expanded_child = expanded_child?;
 
@@ -988,6 +1059,20 @@ fn check_duplicate_attr(
         )));
     }
     Ok(())
+}
+
+fn check_element_attributes(
+    element: &roxmltree::Node<'_, '_>,
+    tag: &str,
+) -> Result<HashSet<String>, LoaderError> {
+    let mut seen = HashSet::new();
+    for attr in element.attributes() {
+        if attr.namespace() == Some(XML_NAMESPACE) {
+            continue;
+        }
+        check_duplicate_attr(&mut seen, &attr, tag)?;
+    }
+    Ok(seen)
 }
 
 fn append_ordered_conditions(ports: &mut Vec<PortValueDef>, mut conditions: Vec<PortValueDef>) {

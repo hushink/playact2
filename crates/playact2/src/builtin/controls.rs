@@ -36,7 +36,17 @@ impl Node for Sequence {
         let children_count = ctx.child_count();
         while self.current_child_idx < children_count {
             let prev_running = self.child_running;
-            match ctx.tick_child(self.current_child_idx)? {
+            let outcome = match ctx.tick_child(self.current_child_idx) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.current_child_idx = 0;
+                    self.skipped_count = 0;
+                    self.child_running = false;
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
+            match outcome {
                 TickOutcome::Running => {
                     self.child_running = true;
                     return Ok(Status::Running);
@@ -115,7 +125,17 @@ impl Node for Fallback {
         let children_count = ctx.child_count();
         while self.current_child_idx < children_count {
             let prev_running = self.child_running;
-            match ctx.tick_child(self.current_child_idx)? {
+            let outcome = match ctx.tick_child(self.current_child_idx) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.current_child_idx = 0;
+                    self.skipped_count = 0;
+                    self.child_running = false;
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
+            match outcome {
                 TickOutcome::Running => {
                     self.child_running = true;
                     return Ok(Status::Running);
@@ -182,14 +202,27 @@ impl Node for ReactiveSequence {
         let children_count = ctx.child_count();
         let mut all_skipped = true;
         for index in 0..children_count {
-            let outcome = ctx.tick_child(index)?;
+            let outcome = match ctx.tick_child(index) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
             all_skipped &= outcome == TickOutcome::Skipped;
             match outcome {
                 TickOutcome::Running => {
+                    let mut first_error = None;
                     for other in 0..children_count {
-                        if other != index {
-                            ctx.halt_child(other)?;
+                        if other != index
+                            && let Err(err) = ctx.halt_child(other)
+                        {
+                            first_error.get_or_insert(err);
                         }
+                    }
+                    if let Some(err) = first_error {
+                        let _ = reset_children(ctx);
+                        return Err(err);
                     }
                     return Ok(Status::Running);
                 }
@@ -232,14 +265,27 @@ impl Node for ReactiveFallback {
         let children_count = ctx.child_count();
         let mut all_skipped = true;
         for index in 0..children_count {
-            let outcome = ctx.tick_child(index)?;
+            let outcome = match ctx.tick_child(index) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
             all_skipped &= outcome == TickOutcome::Skipped;
             match outcome {
                 TickOutcome::Running => {
+                    let mut first_error = None;
                     for other in 0..children_count {
-                        if other != index {
-                            ctx.halt_child(other)?;
+                        if other != index
+                            && let Err(err) = ctx.halt_child(other)
+                        {
+                            first_error.get_or_insert(err);
                         }
+                    }
+                    if let Some(err) = first_error {
+                        let _ = reset_children(ctx);
+                        return Err(err);
                     }
                     return Ok(Status::Running);
                 }
@@ -273,7 +319,6 @@ pub struct Parallel {
     pub(crate) success_threshold: Input<i32>,
     pub(crate) failure_threshold: Input<i32>,
     completed: HashSet<usize>,
-    skipped: HashSet<usize>,
     success_count: usize,
     failure_count: usize,
 }
@@ -291,7 +336,6 @@ impl Parallel {
             success_threshold: Input::new(Key::new("success_count")).with_default(success_count),
             failure_threshold: Input::new(Key::new("failure_count")).with_default(failure_count),
             completed: HashSet::new(),
-            skipped: HashSet::new(),
             success_count: 0,
             failure_count: 0,
         }
@@ -307,7 +351,6 @@ impl Parallel {
 
     fn clear(&mut self) {
         self.completed.clear();
-        self.skipped.clear();
         self.success_count = 0;
         self.failure_count = 0;
     }
@@ -331,12 +374,19 @@ impl Node for Parallel {
             ));
         }
 
+        let mut skipped_count = 0usize;
         for index in 0..children_count {
-            if !self.completed.contains(&index) && !self.skipped.contains(&index) {
-                match ctx.tick_child(index)? {
-                    TickOutcome::Skipped => {
-                        self.skipped.insert(index);
+            if !self.completed.contains(&index) {
+                let outcome = match ctx.tick_child(index) {
+                    Ok(outcome) => outcome,
+                    Err(err) => {
+                        self.clear();
+                        let _ = reset_children(ctx);
+                        return Err(err);
                     }
+                };
+                match outcome {
+                    TickOutcome::Skipped => skipped_count += 1,
                     TickOutcome::Success => {
                         self.completed.insert(index);
                         self.success_count += 1;
@@ -349,7 +399,6 @@ impl Node for Parallel {
                 }
             }
 
-            let skipped_count = self.skipped.len();
             if self.success_count >= required_success
                 || (success_threshold < 0 && self.success_count + skipped_count >= required_success)
             {
@@ -367,8 +416,8 @@ impl Node for Parallel {
             }
         }
 
-        if self.completed.len() + self.skipped.len() >= children_count {
-            let status = if self.skipped.len() == children_count {
+        if self.completed.len() + skipped_count >= children_count {
+            let status = if skipped_count == children_count {
                 Status::Skipped
             } else {
                 Status::Failure
@@ -406,7 +455,14 @@ impl Node for IfThenElse {
         let children_count = ctx.child_count();
 
         if self.child_idx == 0 {
-            match ctx.tick_child(0)? {
+            let outcome = match ctx.tick_child(0) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
+            match outcome {
                 TickOutcome::Running => return Ok(Status::Running),
                 TickOutcome::Skipped => {
                     reset_children(ctx)?;
@@ -425,7 +481,14 @@ impl Node for IfThenElse {
         }
 
         if self.child_idx > 0 {
-            let outcome = ctx.tick_child(self.child_idx)?;
+            let outcome = match ctx.tick_child(self.child_idx) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.child_idx = 0;
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
             if outcome == TickOutcome::Running {
                 return Ok(Status::Running);
             }
@@ -465,7 +528,13 @@ impl WhileDoElse {
 impl Node for WhileDoElse {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let children_count = ctx.child_count();
-        let condition = ctx.tick_child(0)?;
+        let condition = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = reset_children(ctx);
+                return Err(err);
+            }
+        };
         match condition {
             TickOutcome::Running => return Ok(Status::Running),
             TickOutcome::Skipped => {
@@ -477,15 +546,33 @@ impl Node for WhileDoElse {
 
         let status = match condition {
             TickOutcome::Success => {
-                if children_count == 3 {
-                    ctx.halt_child(2)?;
+                if children_count == 3
+                    && let Err(err) = ctx.halt_child(2)
+                {
+                    let _ = reset_children(ctx);
+                    return Err(err);
                 }
-                ctx.tick_child(1)?
+                match ctx.tick_child(1) {
+                    Ok(outcome) => outcome,
+                    Err(err) => {
+                        let _ = reset_children(ctx);
+                        return Err(err);
+                    }
+                }
             }
             TickOutcome::Failure => {
                 if children_count == 3 {
-                    ctx.halt_child(1)?;
-                    ctx.tick_child(2)?
+                    if let Err(err) = ctx.halt_child(1) {
+                        let _ = reset_children(ctx);
+                        return Err(err);
+                    }
+                    match ctx.tick_child(2) {
+                        Ok(outcome) => outcome,
+                        Err(err) => {
+                            let _ = reset_children(ctx);
+                            return Err(err);
+                        }
+                    }
                 } else {
                     TickOutcome::Failure
                 }
@@ -546,7 +633,16 @@ impl Node for TryCatch {
         let try_count = children_count - 1;
 
         if self.in_catch {
-            let catch_child = ctx.tick_child(children_count - 1)?;
+            let catch_child = match ctx.tick_child(children_count - 1) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.current_child_idx = 0;
+                    self.skipped_count = 0;
+                    self.in_catch = false;
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
             if catch_child == TickOutcome::Running {
                 return Ok(Status::Running);
             }
@@ -559,7 +655,17 @@ impl Node for TryCatch {
         }
 
         while self.current_child_idx < try_count {
-            match ctx.tick_child(self.current_child_idx)? {
+            let outcome = match ctx.tick_child(self.current_child_idx) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.current_child_idx = 0;
+                    self.skipped_count = 0;
+                    self.in_catch = false;
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
+            match outcome {
                 TickOutcome::Running => return Ok(Status::Running),
                 TickOutcome::Failure => {
                     let reset = reset_children(ctx);
@@ -567,7 +673,16 @@ impl Node for TryCatch {
                     self.skipped_count = 0;
                     self.in_catch = true;
                     reset?;
-                    let catch_child = ctx.tick_child(children_count - 1)?;
+                    let catch_child = match ctx.tick_child(children_count - 1) {
+                        Ok(outcome) => outcome,
+                        Err(err) => {
+                            self.current_child_idx = 0;
+                            self.skipped_count = 0;
+                            self.in_catch = false;
+                            let _ = reset_children(ctx);
+                            return Err(err);
+                        }
+                    };
                     if catch_child == TickOutcome::Running {
                         return Ok(Status::Running);
                     }
@@ -716,7 +831,15 @@ impl Node for ParallelAll {
             if self.completed.contains(&index) {
                 continue;
             }
-            match ctx.tick_child(index)? {
+            let outcome = match ctx.tick_child(index) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.clear();
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
+            match outcome {
                 TickOutcome::Success => {
                     self.completed.insert(index);
                 }
@@ -779,7 +902,17 @@ impl Node for SequenceWithMemory {
         }
 
         while self.current_child_idx < children_count {
-            match ctx.tick_child(self.current_child_idx)? {
+            let outcome = match ctx.tick_child(self.current_child_idx) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.current_child_idx = 0;
+                    self.skipped_count = 0;
+                    self.active = false;
+                    let _ = reset_children(ctx);
+                    return Err(err);
+                }
+            };
+            match outcome {
                 TickOutcome::Running => {
                     self.active = true;
                     return Ok(Status::Running);
@@ -889,19 +1022,27 @@ impl<const N: usize> SwitchBase<N> {
 
         if let Some(running) = self.running_child
             && running != match_index
+            && let Err(err) = ctx.halt_child(running)
         {
-            ctx.halt_child(running)?;
+            self.running_child = None;
+            let _ = reset_children(ctx);
+            return Err(err);
         }
 
-        match ctx.tick_child(match_index)? {
-            TickOutcome::Running => {
+        match ctx.tick_child(match_index) {
+            Ok(TickOutcome::Running) => {
                 self.running_child = Some(match_index);
                 Ok(Status::Running)
             }
-            outcome => {
+            Ok(outcome) => {
                 self.running_child = None;
                 reset_children(ctx)?;
                 Ok(Status::from(outcome))
+            }
+            Err(err) => {
+                self.running_child = None;
+                let _ = reset_children(ctx);
+                Err(err)
             }
         }
     }
@@ -1060,16 +1201,24 @@ impl Node for Finally {
     }
 
     fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        let mut first_error = None;
         if ctx.child_count() == 2 {
-            if !self.in_cleanup {
-                ctx.halt_child(0)?;
+            if !self.in_cleanup
+                && let Err(err) = ctx.halt_child(0)
+            {
+                first_error = Some(err);
             }
             if let Ok(TickOutcome::Running) = ctx.tick_child(1) {
-                ctx.halt_child(1)?;
+                let _ = ctx.halt_child(1);
             }
+            let _ = ctx.halt_child(0);
+            let _ = ctx.halt_child(1);
         }
         self.reset_state();
-        reset_children(ctx)
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     fn kind(&self) -> NodeKind {

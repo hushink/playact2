@@ -9,6 +9,9 @@ use crate::api::{
 use crate::runtime::builder::{NodeBuilder, TreeBuilder};
 use crate::runtime::tree::Tree;
 
+const MAX_RUNTIME_DEFINITION_DEPTH: usize = 256;
+const MAX_RUNTIME_EXPANDED_NODES: usize = 100_000;
+
 impl Factory {
     /// 递归把格式无关的节点定义实例化为 `NodeBuilder`。
     ///
@@ -20,7 +23,8 @@ impl Factory {
     /// - 匹配到 [`Factory::add_node_substitution`] / [`Factory::add_node_type_substitution`] 规则的节点
     ///   会被替换（见对应方法文档）。
     pub fn build_definition(&self, def: &NodeDef) -> Result<NodeBuilder, Error> {
-        self.build_definition_inner(def, &mut Vec::new(), &HashMap::new(), "")
+        let mut budget = MAX_RUNTIME_EXPANDED_NODES;
+        self.build_definition_inner(def, &mut Vec::new(), &HashMap::new(), "", 0, &mut budget)
     }
 
     fn build_definition_inner(
@@ -29,7 +33,22 @@ impl Factory {
         stack: &mut Vec<String>,
         remap: &HashMap<String, String>,
         path_prefix: &str,
+        depth: usize,
+        budget: &mut usize,
     ) -> Result<NodeBuilder, Error> {
+        if depth > MAX_RUNTIME_DEFINITION_DEPTH {
+            return Err(LoaderError::new(format!(
+                "runtime definition depth exceeds maximum {MAX_RUNTIME_DEFINITION_DEPTH}"
+            ))
+            .into());
+        }
+        if *budget == 0 {
+            return Err(LoaderError::new(format!(
+                "runtime subtree expansion node limit exceeded (maximum {MAX_RUNTIME_EXPANDED_NODES})"
+            ))
+            .into());
+        }
+        *budget -= 1;
         match &def.kind {
             NodeDefKind::Node { registration_name } => {
                 let (regular_ports, preconditions, postconditions) = split_ports(&def.ports, remap);
@@ -66,9 +85,14 @@ impl Factory {
                     let mut builder = NodeBuilder::from_boxed(replacement, name);
                     if !matches!(replacement_kind, NodeKind::Action | NodeKind::Condition) {
                         for child in &def.children {
-                            builder = builder.child(
-                                self.build_definition_inner(child, stack, remap, &node_path)?,
-                            );
+                            builder = builder.child(self.build_definition_inner(
+                                child,
+                                stack,
+                                remap,
+                                &node_path,
+                                depth + 1,
+                                budget,
+                            )?);
                         }
                     }
                     return self.apply_definition_conditions(
@@ -88,8 +112,14 @@ impl Factory {
                     builder,
                 )?;
                 for child in &def.children {
-                    builder = builder
-                        .child(self.build_definition_inner(child, stack, remap, &node_path)?);
+                    builder = builder.child(self.build_definition_inner(
+                        child,
+                        stack,
+                        remap,
+                        &node_path,
+                        depth + 1,
+                        budget,
+                    )?);
                 }
                 Ok(builder)
             }
@@ -130,7 +160,10 @@ impl Factory {
                     ))
                     .into());
                 }
-                if def.ports.iter().any(|port| !is_condition_attribute(&port.port))
+                if def
+                    .ports
+                    .iter()
+                    .any(|port| !is_condition_attribute(&port.port))
                     && !self.runtime_subtree_remapping
                 {
                     return Err(LoaderError::new(format!(
@@ -151,7 +184,10 @@ impl Factory {
                     .ports
                     .iter()
                     .filter(|port| !is_condition_attribute(&port.port))
-                    .map(|port| (port.port.clone(), substitute_port(&port.value, remap)))
+                    .map(|port| {
+                        let value = normalize_self_pointer(&port.port, &port.value);
+                        (port.port.clone(), substitute_port(&value, remap))
+                    })
                     .collect();
                 if (self.runtime_subtree_remapping || self.strict_subtree_ports)
                     && let Some(model) = subtree
@@ -165,9 +201,10 @@ impl Factory {
                         }
                         if let Some(default) = &model_port.default_value {
                             if self.runtime_subtree_remapping {
+                                let value = normalize_self_pointer(&model_port.name, default);
                                 inner_remap.insert(
                                     model_port.name.clone(),
-                                    substitute_port(default, remap),
+                                    substitute_port(&value, remap),
                                 );
                             }
                         } else if self.strict_subtree_ports {
@@ -180,14 +217,20 @@ impl Factory {
                     }
                 }
                 if stack.len() >= 64 {
-                    return Err(
-                        LoaderError::new("runtime subtree expansion depth exceeds maximum 64")
-                            .into(),
-                    );
+                    return Err(LoaderError::new(
+                        "runtime subtree expansion depth exceeds maximum 64",
+                    )
+                    .into());
                 }
                 stack.push(tree_id.clone());
-                let child_builder =
-                    self.build_definition_inner(&subtree.root, stack, &inner_remap, &node_path);
+                let child_builder = self.build_definition_inner(
+                    &subtree.root,
+                    stack,
+                    &inner_remap,
+                    &node_path,
+                    depth + 1,
+                    budget,
+                );
                 stack.pop();
                 let child_builder = child_builder?;
 
@@ -209,8 +252,14 @@ impl Factory {
                     ports: wrapper_ports,
                     children: Vec::new(),
                 };
-                let wrapper_builder =
-                    self.build_definition_inner(&wrapper_def, stack, &HashMap::new(), path_prefix)?;
+                let wrapper_builder = self.build_definition_inner(
+                    &wrapper_def,
+                    stack,
+                    &HashMap::new(),
+                    path_prefix,
+                    depth + 1,
+                    budget,
+                )?;
                 Ok(wrapper_builder.child(child_builder))
             }
         }
@@ -285,9 +334,10 @@ fn split_ports(ports: &[PortValueDef], remap: &HashMap<String, String>) -> Split
         } else if let Some(kind) = PostconditionKind::from_attribute_name(&port.port) {
             postconditions.push((kind, port.value.clone()));
         } else {
+            let value = normalize_self_pointer(&port.port, &port.value);
             regular_ports.push(PortValueDef {
                 port: port.port.clone(),
-                value: substitute_port(&port.value, remap),
+                value: substitute_port(&value, remap),
             });
         }
     }
@@ -299,6 +349,15 @@ fn join_path(prefix: &str, name: &str) -> String {
         name.to_string()
     } else {
         format!("{prefix}/{name}")
+    }
+}
+
+fn normalize_self_pointer(port_name: &str, value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed == "=" || trimmed == "{=}" {
+        format!("{{{port_name}}}")
+    } else {
+        value.to_string()
     }
 }
 

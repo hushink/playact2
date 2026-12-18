@@ -22,7 +22,14 @@ impl Inverter {
 
 impl Node for Inverter {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Success => {
                 ctx.halt_child(0)?;
                 Ok(Status::Failure)
@@ -56,7 +63,14 @@ impl ForceSuccess {
 
 impl Node for ForceSuccess {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Success | TickOutcome::Failure => {
                 ctx.halt_child(0)?;
                 Ok(Status::Success)
@@ -86,7 +100,14 @@ impl ForceFailure {
 
 impl Node for ForceFailure {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Success | TickOutcome::Failure => {
                 ctx.halt_child(0)?;
                 Ok(Status::Failure)
@@ -133,6 +154,7 @@ impl Node for Repeat {
                 Ok(outcome) => outcome,
                 Err(err) => {
                     self.repeat_count = 0;
+                    let _ = ctx.halt_child(0);
                     return Err(err);
                 }
             };
@@ -186,7 +208,7 @@ impl RetryUntilSuccessful {
 
 impl Node for RetryUntilSuccessful {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        let max_attempts = self.max_attempts.get(ctx)?;
+        let mut max_attempts = self.max_attempts.get(ctx)?;
         loop {
             let do_loop = self.try_count < max_attempts || max_attempts == -1;
             if !do_loop {
@@ -196,6 +218,7 @@ impl Node for RetryUntilSuccessful {
                 Ok(outcome) => outcome,
                 Err(err) => {
                     self.try_count = 0;
+                    let _ = ctx.halt_child(0);
                     return Err(err);
                 }
             };
@@ -208,6 +231,7 @@ impl Node for RetryUntilSuccessful {
                 TickOutcome::Failure => {
                     self.try_count += 1;
                     ctx.halt_child(0)?;
+                    max_attempts = self.max_attempts.get(ctx)?;
                 }
                 TickOutcome::Running => return Ok(Status::Running),
                 TickOutcome::Skipped => {
@@ -250,7 +274,14 @@ impl SubTree {
 
 impl Node for SubTree {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Success => {
                 ctx.halt_child(0)?;
                 Ok(Status::Success)
@@ -307,7 +338,14 @@ impl Node for RunOnce {
                 self.returned_status.unwrap_or(Status::Skipped)
             });
         }
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Running => Ok(Status::Running),
             TickOutcome::Success => {
                 self.already_ticked = true;
@@ -346,7 +384,14 @@ impl KeepRunningUntilFailure {
 
 impl Node for KeepRunningUntilFailure {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Failure => {
                 ctx.halt_child(0)?;
                 Ok(Status::Failure)
@@ -390,7 +435,11 @@ impl Node for Timeout {
         let msec = self.msec.get(ctx)?;
         let now = ctx.clock().now();
         let start = if msec > 0 {
-            Some(*self.started_at.get_or_insert(now))
+            let start = self.started_at.get_or_insert(now);
+            if now < *start {
+                *start = now;
+            }
+            Some(*start)
         } else {
             self.started_at = None;
             None
@@ -402,18 +451,29 @@ impl Node for Timeout {
             ctx.halt_child(0)?;
             return Ok(Status::Failure);
         }
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.started_at = None;
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Running => {
                 let now = ctx.clock().now();
-                if let Some(start) = start
-                    && now.duration_since(start) >= Duration::from_millis(msec)
-                {
-                    self.started_at = None;
-                    ctx.halt_child(0)?;
-                    Ok(Status::Failure)
-                } else {
-                    Ok(Status::Running)
+                if let Some(start) = start {
+                    if now < start {
+                        self.started_at = Some(now);
+                        return Ok(Status::Running);
+                    }
+                    if now.duration_since(start) >= Duration::from_millis(msec) {
+                        self.started_at = None;
+                        ctx.halt_child(0)?;
+                        return Ok(Status::Failure);
+                    }
                 }
+                Ok(Status::Running)
             }
             TickOutcome::Success => {
                 self.started_at = None;
@@ -465,12 +525,23 @@ impl Node for Delay {
         if msec == 0 {
             self.started_at = None;
         } else {
-            let start = *self.started_at.get_or_insert(now);
-            if now.duration_since(start) < Duration::from_millis(msec) {
+            let start = self.started_at.get_or_insert(now);
+            if now < *start {
+                *start = now;
+            }
+            if now.duration_since(*start) < Duration::from_millis(msec) {
                 return Ok(Status::Running);
             }
         }
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.started_at = None;
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Running => Ok(Status::Running),
             TickOutcome::Success => {
                 self.started_at = None;
@@ -519,7 +590,14 @@ impl EntryUpdatedDecorator {
 
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         if self.still_executing_child {
-            let outcome = ctx.tick_child(0)?;
+            let outcome = match ctx.tick_child(0) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.still_executing_child = false;
+                    let _ = ctx.halt_child(0);
+                    return Err(err);
+                }
+            };
             self.still_executing_child = outcome == TickOutcome::Running;
             return Ok(Status::from(outcome));
         }
@@ -533,7 +611,14 @@ impl EntryUpdatedDecorator {
             return Ok(self.if_not_updated);
         }
 
-        let outcome = ctx.tick_child(0)?;
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.still_executing_child = false;
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
         self.still_executing_child = outcome == TickOutcome::Running;
         Ok(Status::from(outcome))
     }
@@ -788,7 +873,14 @@ where
             }
         }
 
-        let outcome = ctx.tick_child(0)?;
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.reset_activation();
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
         self.child_running = outcome == TickOutcome::Running;
         match outcome {
             TickOutcome::Running => Ok(Status::Running),

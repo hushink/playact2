@@ -2,7 +2,7 @@
 
 `playact2` 自有监控协议实现：WebSocket + JSON，单一协议（`protocol_version = 1`，不兼容 Groot2）同时提供树/黑板观测、交互控制、事件录制与审计回放。
 
-[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [监控协议设计文档](../../docs/design/monitoring-protocol.md)
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [监控协议设计文档](https://github.com/hushink/playact2/blob/main/docs/design/monitoring-protocol.md)
 
 ## 安装与快速开始
 
@@ -75,6 +75,6 @@ cargo run -p playact2-monitor --example monitor_server
 
 ## 相关文档与许可
 
-协议消息、Schema 与控制语义见[监控协议设计文档](../../docs/design/monitoring-protocol.md)，宿主接入步骤见[使用指南](../../docs/usage.md)第 13 节。
+协议消息、Schema 与控制语义见[监控协议设计文档](https://github.com/hushink/playact2/blob/main/docs/design/monitoring-protocol.md)，宿主接入步骤见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)第 13 节。
 
-Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

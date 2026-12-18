@@ -84,6 +84,10 @@ impl Node for Sleep {
                 Ok(Status::Running)
             }
             Some(start) => {
+                if now < start {
+                    self.started_at = Some(now);
+                    return Ok(Status::Running);
+                }
                 if now.duration_since(start) >= Duration::from_millis(msec) {
                     self.started_at = None;
                     Ok(Status::Success)
@@ -183,10 +187,14 @@ enum LiteralTarget {
     I16,
     I32,
     I64,
+    I128,
+    Isize,
     U8,
     U16,
     U32,
     U64,
+    U128,
+    Usize,
     F32,
     F64,
     String,
@@ -204,6 +212,10 @@ fn literal_target(view: &ValueView) -> LiteralTarget {
         LiteralTarget::I32
     } else if view.is::<i64>() {
         LiteralTarget::I64
+    } else if view.is::<i128>() {
+        LiteralTarget::I128
+    } else if view.is::<isize>() {
+        LiteralTarget::Isize
     } else if view.is::<u8>() {
         LiteralTarget::U8
     } else if view.is::<u16>() {
@@ -212,6 +224,10 @@ fn literal_target(view: &ValueView) -> LiteralTarget {
         LiteralTarget::U32
     } else if view.is::<u64>() {
         LiteralTarget::U64
+    } else if view.is::<u128>() {
+        LiteralTarget::U128
+    } else if view.is::<usize>() {
+        LiteralTarget::Usize
     } else if view.is::<f32>() {
         LiteralTarget::F32
     } else if view.is::<f64>() {
@@ -256,10 +272,14 @@ fn set_literal(ctx: &mut dyn NodeContext, target: &str, text: &str) -> Result<()
         Some(LiteralTarget::I16) => set_typed_literal::<i16>(ctx, target, text)?,
         Some(LiteralTarget::I32) => set_typed_literal::<i32>(ctx, target, text)?,
         Some(LiteralTarget::I64) => set_typed_literal::<i64>(ctx, target, text)?,
+        Some(LiteralTarget::I128) => set_typed_literal::<i128>(ctx, target, text)?,
+        Some(LiteralTarget::Isize) => set_typed_literal::<isize>(ctx, target, text)?,
         Some(LiteralTarget::U8) => set_typed_literal::<u8>(ctx, target, text)?,
         Some(LiteralTarget::U16) => set_typed_literal::<u16>(ctx, target, text)?,
         Some(LiteralTarget::U32) => set_typed_literal::<u32>(ctx, target, text)?,
         Some(LiteralTarget::U64) => set_typed_literal::<u64>(ctx, target, text)?,
+        Some(LiteralTarget::U128) => set_typed_literal::<u128>(ctx, target, text)?,
+        Some(LiteralTarget::Usize) => set_typed_literal::<usize>(ctx, target, text)?,
         Some(LiteralTarget::F32) => set_typed_literal::<f32>(ctx, target, text)?,
         Some(LiteralTarget::F64) => set_typed_literal::<f64>(ctx, target, text)?,
         Some(LiteralTarget::Custom(type_name)) => {

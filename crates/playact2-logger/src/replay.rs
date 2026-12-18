@@ -37,7 +37,7 @@ impl std::error::Error for LogReadError {
     }
 }
 
-const MAX_LOG_LINE_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_LOG_LINE_BYTES: usize = 4 * 1024 * 1024;
 
 pub(crate) fn read_bounded_lines<R: BufRead>(mut reader: R) -> Result<Vec<String>, LogReadError> {
     let mut lines = Vec::new();

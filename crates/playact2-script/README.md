@@ -2,7 +2,7 @@
 
 `playact2` 的脚本表达式引擎与节点 crate，提供类 BehaviorTree.CPP 脚本语法、黑板适配、脚本动作/条件节点、XML 前后置条件编译与可配置 `TestNode`。
 
-[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [脚本设计文档](../../docs/design/scripting.md) · [前后置条件](../../docs/design/conditions.md) · [TestNode](../../docs/design/test-node.md)
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [脚本设计文档](https://github.com/hushink/playact2/blob/main/docs/design/scripting.md) · [前后置条件](https://github.com/hushink/playact2/blob/main/docs/design/conditions.md) · [TestNode](https://github.com/hushink/playact2/blob/main/docs/design/test-node.md)
 
 ## 安装与快速开始
 
@@ -66,6 +66,6 @@ cargo run -p playact2-script --example script_nodes
 
 ## 相关文档与许可
 
-完整语法与案例见[使用指南](../../docs/usage.md)第 12 节；XML 集成见[XML 加载器文档](../../docs/design/xml-loader.md)。
+完整语法与案例见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)第 12 节；XML 集成见[XML 加载器文档](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.md)。
 
-Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

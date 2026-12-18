@@ -207,6 +207,12 @@ fn validate_builtin_default(ty: &Type, lit: &LitStr) -> syn::Result<()> {
         "i64" => {
             text.parse::<i64>().map_err(|_| invalid("i64"))?;
         }
+        "i128" => {
+            text.parse::<i128>().map_err(|_| invalid("i128"))?;
+        }
+        "isize" => {
+            text.parse::<isize>().map_err(|_| invalid("isize"))?;
+        }
         "u8" => {
             text.parse::<u8>().map_err(|_| invalid("u8"))?;
         }
@@ -218,6 +224,12 @@ fn validate_builtin_default(ty: &Type, lit: &LitStr) -> syn::Result<()> {
         }
         "u64" => {
             text.parse::<u64>().map_err(|_| invalid("u64"))?;
+        }
+        "u128" => {
+            text.parse::<u128>().map_err(|_| invalid("u128"))?;
+        }
+        "usize" => {
+            text.parse::<usize>().map_err(|_| invalid("usize"))?;
         }
         "f32" => {
             text.parse::<f32>().map_err(|_| invalid("f32"))?;
@@ -248,10 +260,14 @@ fn is_builtin_convertible(ty: &Type) -> bool {
             | "i16"
             | "i32"
             | "i64"
+            | "i128"
+            | "isize"
             | "u8"
             | "u16"
             | "u32"
             | "u64"
+            | "u128"
+            | "usize"
             | "f32"
             | "f64"
             | "String"
@@ -315,9 +331,8 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 let port_name = LitStr::new(&port_ident.to_string(), field_ident.span());
                 let dir_ident = meta.direction.ident();
                 let required = meta.required;
-                let auto_convertible = meta.convertible
-                    || meta.default.is_some()
-                    || is_builtin_convertible(&inner_ty);
+                let auto_convertible =
+                    meta.convertible || meta.default.is_some() || is_builtin_convertible(&inner_ty);
                 let ctor = if auto_convertible {
                     quote!(::playact2::PortManifest::convertible::<#inner_ty>(
                         #port_name,

@@ -36,7 +36,7 @@ Workspace 中各 crate 的职责：
 
 | crate | 何时使用 |
 |---|---|
-| `playact2` | 核心引擎、内置节点、`#[derive(BTNode)]`、运行时与黑板；零第三方依赖 |
+| `playact2` | 核心引擎、内置节点、`#[derive(BTNode)]`、运行时与黑板；核心运行时无第三方依赖（proc-macro 依赖除外） |
 | `playact2-xml` | 读写 BT.CPP v4 兼容 XML |
 | `playact2-config` | 读写 JSON / YAML / TOML / RON 树定义 |
 | `playact2-script` | 脚本表达式、脚本节点、脚本前后置条件、`TestNode` |
@@ -150,8 +150,8 @@ struct ReadBattery {
 - `kind` 可取 `action`、`condition`、`decorator`、`control`。
 - `Input<T>`：`get(ctx)`（必填，缺失报错）、`get_optional(ctx)`；可用 `.optional()` / `.with_default(...)` 配置。
 - `Output<T>` / `InOut<T>`：`set(ctx, value)` 写入黑板并发出 `BlackboardChanged` 观察者事件。
-- 标量端口（`i32`/`i64`/`u64`/`usize`/`f64`/`bool`/`String`）在 XML/配置/端口解析阶段支持字面量、
-  `{key}` 与 `=key` 黑板指针。
+- 标量端口（`i32`/`i64`/`u64`/`usize`/`f64`/`bool`/`String`）在 XML/配置/端口解析阶段支持字面量
+  与 `{key}` 黑板指针；子树端口映射中 `=`/`{=}` 表示映射到同名端口。
 - 自定义类型可派生或实现 `PortValue`（`from_port_str` / `to_port_str`）配合
   `PortManifest::convertible::<T>` 使用。
 - 通过 `Factory::register_ports::<T>()` 或 `Factory::register::<T>()` 注册，即可从 XML/配置按节点名实例化。
@@ -644,7 +644,8 @@ let def = TreeDefinition::new(
         .with_child(NodeDef::new("OnValue")),
 );
 let mut tree = factory.instantiate_tree(&def)?;
-assert_eq!(tree.tick_once()?, NodeState::Success);
+assert_eq!(tree.tick_once()?, NodeState::Running); // 第一次 tick 输出首个元素
+assert_eq!(tree.tick_until_complete()?, NodeState::Success);
 ```
 
 - `LoopInt` / `LoopDouble` / `LoopString` / `LoopBool` 的 `queue` 可以是静态分号队列、
@@ -655,7 +656,7 @@ assert_eq!(tree.tick_once()?, NodeState::Success);
 
 内置节点的标量参数（如 `Sleep.msec`、`Delay.delay_msec`、`Repeat.num_cycles`、
 `Timeout.msec`、`Parallel.success_count`/`failure_count`、`RunOnce.then_skip`、
-`Finally.halt_timeout_msec` 等）均支持 `{key}` / `=key`：
+`Finally.halt_timeout_msec` 等）均支持 `{key}` 黑板指针：
 
 ```rust
 let mut bb = Blackboard::new();

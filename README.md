@@ -74,7 +74,7 @@ fn main() -> Result<(), Error> {
 
 ## 特性
 
-- **类型安全的行为树建模**：`Key<T>` 类型化黑板键、`Input<T>` / `Output<T>` / `InOut<T>` 强类型端口、`#[derive(BTNode)]` 自动生成节点清单与默认值，`Status` 与引擎态 `NodeState` 分离，核心零第三方依赖。
+- **类型安全的行为树建模**：`Key<T>` 类型化黑板键、`Input<T>` / `Output<T>` / `InOut<T>` 强类型端口、`#[derive(BTNode)]` 自动生成节点清单与默认值，`Status` 与引擎态 `NodeState` 分离，核心运行时无第三方依赖（`playact2-macros` 的构建期 proc-macro 依赖除外）。
 - **完整的运行时与节点库**：内置组合、装饰、循环、队列、黑板、异步与子树节点；支持注入 `Clock`（含 `ManualClock`）、`Executor`（含 `ManualExecutor`）与 `Observer`，运行期 Guard/Hook、逐节点状态订阅、tick monitor、快照与备份恢复、可中断 sleep/wakeup。
 - **BT.CPP v4 互操作与多格式定义**：`playact2-xml` 读写 BT.CPP v4 兼容 XML（命名空间、`<include>`、子树端口重映射、模型/元数据、可插拔校验与脚本条件）；`playact2-config` 支持 JSON、YAML、TOML、RON；`playact2-script` 提供脚本表达式、条件与动作节点。
 - **决策与执行分离**：`AsyncNodeAdapter` 把异步/长时动作包装为普通节点，配合 `ThreadExecutor`、取消令牌与延迟任务实现协作式取消和抢占。
@@ -150,6 +150,10 @@ CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-file
 - 首次发布同样通过 GitHub Actions 完成：设置仓库 Variable `RELEASE_PLZ_FIRST_PUBLISH=true` 与 Secret `CARGO_REGISTRY_TOKEN`，release 任务在 release PR 合并后使用 registry token 发布所有新 crate（crates.io Trusted Publishing 不能创建全新 crate）。
 - 首次发布完成后，将 `RELEASE_PLZ_FIRST_PUBLISH` 设为 `false` 或删除，并移除 `CARGO_REGISTRY_TOKEN`；后续发布使用 crates.io Trusted Publishing（OIDC，job 已声明 `id-token: write`）。需在 crates.io 为每个 crate 配置 Trusted Publishing，指向仓库 `hushink/playact2` 与工作流 `release-plz.yml`。
 - 本地预览版本与 changelog 改动：`release-plz update --allow-dirty`（已发布版本需要安装 `cargo-semver-checks`）。
+
+## 安全
+
+请勿在公开 issue 中报告安全漏洞；请通过 [SECURITY.md](SECURITY.md) 中的 GitHub 私下漏洞报告渠道提交。
 
 ## 许可与归属
 

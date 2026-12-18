@@ -18,6 +18,7 @@ pub struct StdCoutLogger {
     first_elapsed: Option<Duration>,
     paths: BTreeMap<u32, String>,
     last_error: Option<String>,
+    write_failed: bool,
 }
 
 impl StdCoutLogger {
@@ -35,6 +36,7 @@ impl StdCoutLogger {
             first_elapsed: None,
             paths: BTreeMap::new(),
             last_error: None,
+            write_failed: false,
         }
     }
 
@@ -109,7 +111,7 @@ impl Observer for StdCoutLogger {
     }
 
     fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
-        if !self.enabled {
+        if !self.enabled || self.write_failed {
             return;
         }
         let ObserverEvent::NodeStateChanged(change) = event else {
@@ -137,6 +139,7 @@ impl Observer for StdCoutLogger {
             .and_then(|_| self.writer.flush())
         {
             self.last_error = Some(err.to_string());
+            self.write_failed = true;
         }
     }
 

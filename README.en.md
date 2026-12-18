@@ -74,7 +74,7 @@ See the [usage guide (Chinese)](docs/usage.md) for the full walkthrough.
 
 ## Features
 
-- **Type-safe behavior tree modeling**: typed blackboard keys (`Key<T>`), strongly typed ports (`Input<T>` / `Output<T>` / `InOut<T>`), `#[derive(BTNode)]` for node manifests and defaults, separated `Status` / `NodeState`, and a core with zero third-party dependencies.
+- **Type-safe behavior tree modeling**: typed blackboard keys (`Key<T>`), strongly typed ports (`Input<T>` / `Output<T>` / `InOut<T>`), `#[derive(BTNode)]` for node manifests and defaults, separated `Status` / `NodeState`, and a core runtime with no third-party dependencies (aside from build-time proc-macro dependencies of `playact2-macros`).
 - **Complete runtime and node library**: built-in control, decorator, loop, queue, blackboard, async, and subtree nodes; injectable `Clock` (`ManualClock`), `Executor` (`ManualExecutor`), and `Observer`; runtime guards/hooks, per-node status subscriptions, tick monitor, snapshot/backup recovery, and interruptible sleep/wakeup.
 - **BehaviorTree.CPP v4 interop and multi-format definitions**: `playact2-xml` reads and writes BT.CPP v4 compatible XML (namespaces, `<include>`, subtree port remapping, models/metadata, pluggable validation, script conditions); `playact2-config` supports JSON, YAML, TOML, and RON; `playact2-script` provides script expressions, conditions, and action nodes.
 - **Decision/execution separation**: `AsyncNodeAdapter` wraps async or long-running actions as regular nodes, working with `ThreadExecutor`, cancellation tokens, and delayed tasks for cooperative cancellation and preemption.
@@ -150,6 +150,11 @@ Releases are driven by `.github/workflows/release-plz.yml` (release-plz 0.4.3) a
 - The first release also runs through GitHub Actions: set repository Variable `RELEASE_PLZ_FIRST_PUBLISH=true` and Secret `CARGO_REGISTRY_TOKEN`; after the release PR is merged, the release job publishes all new crates with the registry token (crates.io trusted publishing cannot create brand-new crates).
 - After the first release, set `RELEASE_PLZ_FIRST_PUBLISH=false` or delete it and remove `CARGO_REGISTRY_TOKEN`; subsequent releases use crates.io Trusted Publishing (OIDC via `id-token: write`). Configure trusted publishing in crates.io for every crate, pointing at repository `hushink/playact2` and workflow `release-plz.yml`.
 - Preview local version and changelog edits with `release-plz update --allow-dirty` (`cargo-semver-checks` is required once a version has been published).
+
+## Security
+
+Do not report security vulnerabilities in public issues. Use the private GitHub Security
+Advisories channel described in [SECURITY.md](SECURITY.md).
 
 ## License and attribution
 

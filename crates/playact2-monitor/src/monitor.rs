@@ -30,6 +30,8 @@ const MAX_PENDING_COMMANDS: usize = 1024;
 const MAX_COMMAND_KEY_BYTES: usize = 1024;
 const MAX_COMMAND_VALUE_BYTES: usize = 64 * 1024;
 const DEFAULT_RECORDING_LIMIT: usize = 100_000;
+const DEFAULT_RECORDING_COMMAND_LIMIT: usize = 100_000;
+const DEFAULT_RECORDING_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 
 type CodecMap = BTreeMap<String, Arc<dyn MonitorValueCodec>>;
 
@@ -41,25 +43,55 @@ struct MonitorState {
 
 struct RecordingState {
     active: bool,
-    events: Vec<MonitorEvent>,
     records: Vec<RecordedMonitorEvent>,
     commands: Vec<ControlAuditRecord>,
     initial_tree: Option<MonitorTreeSnapshot>,
     initial_blackboard: Option<MonitorBlackboardSnapshot>,
     limit: Option<usize>,
+    command_limit: Option<usize>,
+    byte_limit: Option<usize>,
+    bytes_used: usize,
 }
 
 impl Default for RecordingState {
     fn default() -> Self {
         Self {
             active: false,
-            events: Vec::new(),
             records: Vec::new(),
             commands: Vec::new(),
             initial_tree: None,
             initial_blackboard: None,
             limit: Some(DEFAULT_RECORDING_LIMIT),
+            command_limit: Some(DEFAULT_RECORDING_COMMAND_LIMIT),
+            byte_limit: Some(DEFAULT_RECORDING_BYTE_LIMIT),
+            bytes_used: 0,
         }
+    }
+}
+
+impl RecordingState {
+    fn push_command(&mut self, elapsed_us: u64, action: ControlAuditAction) {
+        if !self.active {
+            return;
+        }
+        if self
+            .command_limit
+            .is_some_and(|limit| self.commands.len() >= limit)
+        {
+            return;
+        }
+        let action_bytes = serde_json::to_string(&action)
+            .map(|encoded| encoded.len())
+            .unwrap_or(usize::MAX);
+        if self
+            .byte_limit
+            .is_some_and(|limit| self.bytes_used.saturating_add(action_bytes) > limit)
+        {
+            return;
+        }
+        self.bytes_used = self.bytes_used.saturating_add(action_bytes);
+        self.commands
+            .push(ControlAuditRecord { elapsed_us, action });
     }
 }
 
@@ -131,6 +163,15 @@ fn payload_within_limits(
     true
 }
 
+fn condition_within_limits(condition: &BreakpointCondition) -> bool {
+    match condition {
+        BreakpointCondition::BlackboardChanged { key: Some(key) } => {
+            key.len() <= MAX_COMMAND_KEY_BYTES
+        }
+        _ => true,
+    }
+}
+
 #[derive(Default)]
 struct ControlState {
     paused: bool,
@@ -164,11 +205,7 @@ impl MonitorInner {
     fn audit(&self, action: ControlAuditAction) {
         let elapsed_us = self.elapsed_us_now();
         let mut recording = self.recording.lock().unwrap();
-        if recording.active {
-            recording
-                .commands
-                .push(ControlAuditRecord { elapsed_us, action });
-        }
+        recording.push_command(elapsed_us, action);
     }
 
     fn elapsed_us_now(&self) -> u64 {
@@ -226,18 +263,30 @@ impl MonitorInner {
             let record = RecordedMonitorEvent {
                 elapsed_us: micros(meta.elapsed),
                 tick_duration_us: meta.tick_duration.map(micros),
-                event: converted.clone(),
+                event: converted,
             };
-            let mut recording = self.recording.lock().unwrap();
-            if recording.active
-                && recording
-                    .limit
-                    .is_none_or(|limit| recording.events.len() < limit)
             {
-                recording.events.push(converted);
-                recording.records.push(record.clone());
+                let mut recording = self.recording.lock().unwrap();
+                if recording.active
+                    && recording
+                        .limit
+                        .is_none_or(|limit| recording.records.len() < limit)
+                {
+                    let record_len = if recording.byte_limit.is_some() {
+                        serde_json::to_string(&record)
+                            .map(|encoded| encoded.len())
+                            .unwrap_or(usize::MAX)
+                    } else {
+                        0
+                    };
+                    if recording.byte_limit.is_none_or(|limit| {
+                        recording.bytes_used.saturating_add(record_len) <= limit
+                    }) {
+                        recording.bytes_used = recording.bytes_used.saturating_add(record_len);
+                        recording.records.push(record.clone());
+                    }
+                }
             }
-            drop(recording);
             let _ = self.event_records.send(record);
         }
 
@@ -597,7 +646,7 @@ impl Monitor {
     /// 添加或更新断点（同 id 覆盖条件）；达到上限时拒绝并返回 `false`。
     pub fn add_breakpoint(&self, id: impl Into<String>, condition: BreakpointCondition) -> bool {
         let id = id.into();
-        if id.len() > MAX_COMMAND_KEY_BYTES {
+        if id.len() > MAX_COMMAND_KEY_BYTES || !condition_within_limits(&condition) {
             return false;
         }
         let audit_id = id.clone();
@@ -654,11 +703,11 @@ impl Monitor {
         value_type: Option<String>,
     ) -> bool {
         let key = key.into();
-        if !payload_within_limits(
-            Some(&key),
-            request_id.as_deref(),
-            Some(&value),
-        ) {
+        if !payload_within_limits(Some(&key), request_id.as_deref(), Some(&value))
+            || value_type
+                .as_deref()
+                .is_some_and(|value_type| value_type.len() > MAX_COMMAND_KEY_BYTES)
+        {
             return false;
         }
         let mut control = self.inner.control.lock().unwrap();
@@ -680,7 +729,11 @@ impl Monitor {
 
     /// 排队一次在线黑板删除（由宿主下一次 `before_tick`/`apply_pending_commands` 或节点 hook 等待循环应用）；
     /// 队列已满或 key 超过限制时拒绝并返回 `false`。
-    pub fn queue_blackboard_unset(&self, request_id: Option<String>, key: impl Into<String>) -> bool {
+    pub fn queue_blackboard_unset(
+        &self,
+        request_id: Option<String>,
+        key: impl Into<String>,
+    ) -> bool {
         let key = key.into();
         if !payload_within_limits(Some(&key), request_id.as_deref(), None) {
             return false;
@@ -736,6 +789,9 @@ impl Monitor {
     /// 返回 `false` 表示已请求关闭（`request_shutdown`），宿主应退出循环。
     pub fn before_tick(&self, tree: &mut Tree) -> bool {
         loop {
+            if self.inner.control.lock().unwrap().shutdown {
+                return false;
+            }
             self.apply_pending_commands(tree);
             let mut stepped = false;
             let permit = {
@@ -795,7 +851,7 @@ impl Monitor {
                     .map(|node| (node.id.raw(), node.state))
                     .collect();
                 let (request_id, key, result) = execute_halt_on_tree(tree, &command);
-                if result.is_ok() && self.inner.event_counter.load(Ordering::Relaxed) == before {
+                if self.inner.event_counter.load(Ordering::Relaxed) == before {
                     self.inner.sync_tree_states(tree);
                     let after = tree.tree_snapshot();
                     let tick_seq = tree.tick_seq();
@@ -863,9 +919,18 @@ impl Monitor {
         self.inner.recording.lock().unwrap().limit = limit;
     }
 
+    /// 设置录制命令审计条数上限（`None` 表示不限制）。
+    pub fn set_recording_command_limit(&self, limit: Option<usize>) {
+        self.inner.recording.lock().unwrap().command_limit = limit;
+    }
+
+    /// 设置录制事件与命令审计的总字节预算（`None` 表示不限制；默认 64 MiB）。
+    pub fn set_recording_byte_limit(&self, limit: Option<usize>) {
+        self.inner.recording.lock().unwrap().byte_limit = limit;
+    }
+
     /// 开始录制（清空旧缓冲区并捕获当前树/黑板快照），记录后续观察者事件与控制命令审计。
     pub fn start_recording(&self) {
-        let mut recording = self.inner.recording.lock().unwrap();
         let (initial_tree, entries) = {
             let state = self.inner.state.lock().unwrap();
             let entries: Vec<(String, ValueView)> = state
@@ -884,9 +949,10 @@ impl Monitor {
                 })
                 .collect(),
         });
-        recording.events.clear();
+        let mut recording = self.inner.recording.lock().unwrap();
         recording.records.clear();
         recording.commands.clear();
+        recording.bytes_used = 0;
         recording.initial_tree = initial_tree;
         recording.initial_blackboard = initial_blackboard;
         recording.active = true;
@@ -900,10 +966,7 @@ impl Monitor {
         {
             let mut recording = self.inner.recording.lock().unwrap();
             if recording.active {
-                recording.commands.push(ControlAuditRecord {
-                    elapsed_us,
-                    action: ControlAuditAction::StopRecording,
-                });
+                recording.push_command(elapsed_us, ControlAuditAction::StopRecording);
                 recording.active = false;
             }
         }
@@ -912,7 +975,14 @@ impl Monitor {
 
     /// 当前已录制的事件（协议线格式）。
     pub fn recorded_events(&self) -> Vec<MonitorEvent> {
-        self.inner.recording.lock().unwrap().events.clone()
+        self.inner
+            .recording
+            .lock()
+            .unwrap()
+            .records
+            .iter()
+            .map(|record| record.event.clone())
+            .collect()
     }
 
     /// 带时间戳与 tick 耗时的录制事件记录。
@@ -1099,6 +1169,9 @@ impl MonitorInner {
         {
             let mut control = self.control.lock().unwrap();
             loop {
+                if control.shutdown {
+                    return;
+                }
                 // Halt 必须等 tick 完成后的宿主边界再应用，不能在节点 hook 内中止当前 tick；
                 // 其余命令可在 Halt 之前排队，仍应立即应用。
                 if let Some(index) = control
@@ -1114,9 +1187,6 @@ impl MonitorInner {
                     self.apply_command_in_context(ctx, command);
                     control = self.control.lock().unwrap();
                     continue;
-                }
-                if control.shutdown {
-                    return;
                 }
                 if !control.paused {
                     break;

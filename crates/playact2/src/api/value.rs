@@ -1,6 +1,6 @@
 //! 只读类型擦除值视图。
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::fmt;
 use std::sync::Arc;
 
@@ -8,6 +8,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct ValueView {
     value: Arc<dyn Any + Send + Sync>,
+    type_id: TypeId,
     type_name: &'static str,
 }
 
@@ -16,6 +17,7 @@ impl ValueView {
     pub fn new<T: Send + Sync + 'static>(value: T) -> Self {
         Self {
             value: Arc::new(value),
+            type_id: TypeId::of::<T>(),
             type_name: std::any::type_name::<T>(),
         }
     }
@@ -27,7 +29,12 @@ impl ValueView {
 
     /// 是否持有类型 `T`。
     pub fn is<T: 'static>(&self) -> bool {
-        self.value.is::<T>()
+        self.type_id == TypeId::of::<T>()
+    }
+
+    /// 两个视图是否持有完全相同的 Rust 类型（按 `TypeId` 判断）。
+    pub fn is_same_type(&self, other: &Self) -> bool {
+        self.type_id == other.type_id
     }
 
     /// 值的具体 Rust 类型名。

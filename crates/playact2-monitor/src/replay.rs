@@ -1,9 +1,11 @@
 //! 录制事件的离线回放与状态重建。
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,6 +15,67 @@ use crate::protocol::{
     BreakpointCondition, MonitorBlackboardChange, MonitorBlackboardSnapshot, MonitorEvent,
     MonitorNodeState, MonitorTreeSnapshot, MonitorValue,
 };
+
+const MAX_REPLAY_JSON_BYTES: usize = 64 * 1024 * 1024;
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn read_json_file_bounded(path: &Path) -> io::Result<String> {
+    let meta = fs::metadata(path)?;
+    if meta.len() > MAX_REPLAY_JSON_BYTES as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("recording file exceeds maximum size {MAX_REPLAY_JSON_BYTES} bytes"),
+        ));
+    }
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_REPLAY_JSON_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_REPLAY_JSON_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("recording file exceeds maximum size {MAX_REPLAY_JSON_BYTES} bytes"),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|err| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("recording file is not valid UTF-8: {err}"),
+        )
+    })
+}
+
+fn write_json_file_atomic(path: &Path, contents: &str) -> io::Result<()> {
+    let file_name = path.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "recording path has no file name",
+        )
+    })?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let counter = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut temp_name = OsString::from(".");
+    temp_name.push(file_name);
+    temp_name.push(format!(".tmp.{}.{}", std::process::id(), counter));
+    let temp_path = parent.join(temp_name);
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp_path, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
 
 /// 回放中累计的节点错误。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,11 +232,12 @@ impl AuditRecording {
     }
 
     pub fn to_json_file(&self, path: impl AsRef<Path>) -> Result<(), io::Error> {
-        fs::write(path, self.to_json()?)
+        let path = path.as_ref();
+        write_json_file_atomic(path, &self.to_json()?)
     }
 
     pub fn from_json_file(path: impl AsRef<Path>) -> Result<Self, io::Error> {
-        let text = fs::read_to_string(path)?;
+        let text = read_json_file_bounded(path.as_ref())?;
         Self::from_json(&text)
     }
 }
@@ -223,6 +287,11 @@ impl AuditReplayState {
         match &record.event {
             MonitorEvent::NodeStateChanged { node, new, .. } => {
                 self.nodes.insert(*node, *new);
+                if let Some(tree) = &mut self.tree
+                    && let Some(entry) = tree.nodes.iter_mut().find(|entry| entry.id == *node)
+                {
+                    entry.state = *new;
+                }
             }
             MonitorEvent::TreeTickStarted { sequence } => {
                 self.tick_sequence = *sequence;
@@ -399,13 +468,14 @@ impl Replay {
 
     /// 从 JSON 文件读取录制事件创建回放会话。
     pub fn from_json_file(path: impl AsRef<Path>) -> Result<Self, io::Error> {
-        let text = fs::read_to_string(path)?;
+        let text = read_json_file_bounded(path.as_ref())?;
         Self::from_json(&text)
     }
 
-    /// 将当前事件列表写入 JSON 文件（覆盖写入）。
+    /// 将当前事件列表写入 JSON 文件（通过同目录临时文件原子替换）。
     pub fn to_json_file(&self, path: impl AsRef<Path>) -> Result<(), io::Error> {
-        fs::write(path, self.to_json()?)
+        let path = path.as_ref();
+        write_json_file_atomic(path, &self.to_json()?)
     }
 
     /// 事件总数。

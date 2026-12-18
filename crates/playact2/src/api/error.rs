@@ -3,6 +3,8 @@
 use std::error::Error as StdError;
 use std::fmt;
 
+use crate::api::port::PortDirection;
+
 /// 节点执行错误：可包裹任意用户错误，并可附带出错节点的完整路径。
 #[derive(Debug)]
 pub struct NodeError {
@@ -91,6 +93,11 @@ pub enum PortError {
         port: String,
         expected: &'static str,
     },
+    /// 端口方向不允许该操作（例如执行 `get` 读取纯输出端口）。
+    WrongDirection {
+        port: String,
+        expected: PortDirection,
+    },
 }
 
 impl fmt::Display for PortError {
@@ -116,6 +123,9 @@ impl fmt::Display for PortError {
                 f,
                 "port '{port}': converter returned a value not of type '{expected}'"
             ),
+            PortError::WrongDirection { port, expected } => {
+                write!(f, "port '{port}': operation requires a {} port", expected)
+            }
         }
     }
 }

@@ -1,0 +1,180 @@
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use playact2::{
+    Blackboard, Clock, Key, Node, NodeContext, NodeError, NodeKind, Status, TreeBuilder, node,
+};
+use playact2_script::{
+    PreconditionNode, ScriptFactoryExt, ScriptValue, TestNode, TestNodeConfig, eval_script,
+    validate_script,
+};
+
+#[test]
+fn infinity_equals_itself() {
+    let mut bb = Blackboard::new();
+    let mut env = playact2_script::BlackboardEnv::new(&mut bb);
+    let value = eval_script("(1.0 / 0.0) == (1.0 / 0.0)", &mut env).unwrap();
+    assert_eq!(value, ScriptValue::Int(1));
+}
+
+#[test]
+fn ternary_else_branch_accepts_assignment() {
+    let mut bb = Blackboard::new();
+    let mut env = playact2_script::BlackboardEnv::new(&mut bb);
+    let value = eval_script("0 ? 1 : x := 7", &mut env).unwrap();
+    assert_eq!(value, ScriptValue::Int(7));
+}
+
+#[test]
+fn hex_literal_before_concat_operator_parses() {
+    validate_script("'ab' .. 0x1..2").expect("hex literal followed by '..' must parse");
+}
+
+#[test]
+fn script_complexity_limits_cover_source_tokens_statements_args_and_literals() {
+    let huge_source = format!("1 + 1 // {}", "x".repeat(300 * 1024));
+    assert!(validate_script(&huge_source).is_err(), "source cap");
+
+    let many_tokens = format!("{}1", "!".repeat(5000));
+    assert!(validate_script(&many_tokens).is_err(), "token cap");
+
+    let many_statements = "1;".repeat(400);
+    assert!(validate_script(&many_statements).is_err(), "statement cap");
+
+    let args = (0..100)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let call = format!("max({args})");
+    assert!(validate_script(&call).is_err(), "argument cap");
+
+    let literal = format!("'{}'", "a".repeat(100_000));
+    assert!(validate_script(&literal).is_err(), "string literal cap");
+}
+
+struct RecordingChild {
+    calls: usize,
+    fail_on: usize,
+    halts: Arc<Mutex<usize>>,
+}
+
+impl Node for RecordingChild {
+    fn tick(&mut self, _ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        self.calls += 1;
+        if self.calls == self.fail_on {
+            return Err(NodeError::new("boom"));
+        }
+        if self.calls < self.fail_on {
+            return Ok(Status::Running);
+        }
+        Ok(Status::Success)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        *self.halts.lock().unwrap() += 1;
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+
+fn precondition_with(fail_on: usize) -> (playact2::Tree, Arc<Mutex<usize>>) {
+    let mut bb = Blackboard::new();
+    bb.set(&Key::<i64>::new("allow"), 1).unwrap();
+    let halts = Arc::new(Mutex::new(0));
+    let tree = TreeBuilder::new()
+        .with_blackboard(bb)
+        .build(
+            node(PreconditionNode::new("allow").unwrap()).child(node(RecordingChild {
+                calls: 0,
+                fail_on,
+                halts: halts.clone(),
+            })),
+        )
+        .unwrap();
+    (tree, halts)
+}
+
+#[test]
+fn precondition_halts_child_when_tick_errors() {
+    let (mut tree, halts) = precondition_with(1);
+    assert!(tree.tick_once().is_err());
+    assert_eq!(*halts.lock().unwrap(), 0, "idle child needs no halt");
+
+    let (mut tree, halts) = precondition_with(2);
+    assert_eq!(tree.tick_once().unwrap(), playact2::NodeState::Running);
+    assert!(tree.tick_once().is_err());
+    assert_eq!(
+        *halts.lock().unwrap(),
+        1,
+        "running tick error must halt child"
+    );
+}
+
+#[derive(Clone)]
+struct ManualClock {
+    base: Instant,
+    elapsed: Arc<Mutex<Duration>>,
+}
+
+impl ManualClock {
+    fn new() -> Self {
+        Self {
+            base: Instant::now(),
+            elapsed: Arc::new(Mutex::new(Duration::ZERO)),
+        }
+    }
+
+    fn advance(&self, duration: Duration) {
+        *self.elapsed.lock().unwrap() += duration;
+    }
+}
+
+impl Clock for ManualClock {
+    fn now(&self) -> Instant {
+        self.base + *self.elapsed.lock().unwrap()
+    }
+}
+
+#[test]
+fn substitution_rules_reject_empty_filters() {
+    let json = r#"{ "SubstitutionRules": { "": "TestNode" } }"#;
+    assert!(
+        playact2::Factory::new()
+            .load_test_node_substitutions(json)
+            .is_err()
+    );
+}
+
+#[test]
+fn test_node_completion_error_resets_async_delay() {
+    let clock = ManualClock::new();
+    let mut bb = Blackboard::new();
+    // 99 is not a valid status, so completion errors after the delay.
+    bb.set(&Key::<i64>::new("mode"), 99).unwrap();
+    let config = TestNodeConfig::new(Status::Success)
+        .with_async_delay_msec(10)
+        .with_return_status_script("mode");
+    let mut tree = TreeBuilder::new()
+        .with_blackboard(bb)
+        .with_clock(Box::new(clock.clone()))
+        .build(node(TestNode::new(config).unwrap()))
+        .unwrap();
+
+    assert_eq!(tree.tick_once().unwrap(), playact2::NodeState::Running);
+    clock.advance(Duration::from_millis(10));
+    assert!(tree.tick_once().is_err());
+
+    tree.blackboard_mut()
+        .set(&Key::<i64>::new("mode"), 2)
+        .unwrap();
+    assert_eq!(
+        tree.tick_once().unwrap(),
+        playact2::NodeState::Running,
+        "delay must restart after a failed completion"
+    );
+    clock.advance(Duration::from_millis(10));
+    assert_eq!(tree.tick_once().unwrap(), playact2::NodeState::Success);
+}

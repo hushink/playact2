@@ -118,27 +118,28 @@ fn eval_expr(expr: &Expr, env: &mut dyn ScriptEnv) -> Result<ScriptValue, Script
                 | AssignOp::BitOr
                 | AssignOp::BitXor => {
                     let current = require_existing(env, name)?;
-                    let new_value = match op {
-                        AssignOp::Add => add_values(&current, &value)?,
-                        AssignOp::Sub => sub_values(&current, &value)?,
-                        AssignOp::Mul => mul_values(&current, &value)?,
-                        AssignOp::Div => match (&current, &value) {
-                            (ScriptValue::Int(left), ScriptValue::Int(right)) => {
-                                if *right == 0 {
-                                    return Err(ScriptError::eval("division by zero"));
+                    let new_value =
+                        match op {
+                            AssignOp::Add => add_values(&current, &value)?,
+                            AssignOp::Sub => sub_values(&current, &value)?,
+                            AssignOp::Mul => mul_values(&current, &value)?,
+                            AssignOp::Div => match (&current, &value) {
+                                (ScriptValue::Int(left), ScriptValue::Int(right)) => {
+                                    if *right == 0 {
+                                        return Err(ScriptError::eval("division by zero"));
+                                    }
+                                    left.checked_div(*right).map(ScriptValue::Int).ok_or_else(
+                                        || ScriptError::eval("integer overflow in division"),
+                                    )?
                                 }
-                                left.checked_div(*right)
-                                    .map(ScriptValue::Int)
-                                    .ok_or_else(|| ScriptError::eval("integer overflow in division"))?
-                            }
-                            _ => div_values(&current, &value)?,
-                        },
-                        AssignOp::Rem => rem_values(&current, &value)?,
-                        AssignOp::BitAnd => eval_binary(BinaryOp::BitAnd, &current, &value)?,
-                        AssignOp::BitOr => eval_binary(BinaryOp::BitOr, &current, &value)?,
-                        AssignOp::BitXor => eval_binary(BinaryOp::BitXor, &current, &value)?,
-                        _ => unreachable!(),
-                    };
+                                _ => div_values(&current, &value)?,
+                            },
+                            AssignOp::Rem => rem_values(&current, &value)?,
+                            AssignOp::BitAnd => eval_binary(BinaryOp::BitAnd, &current, &value)?,
+                            AssignOp::BitOr => eval_binary(BinaryOp::BitOr, &current, &value)?,
+                            AssignOp::BitXor => eval_binary(BinaryOp::BitXor, &current, &value)?,
+                            _ => unreachable!(),
+                        };
                     env.set(name, &new_value)?;
                     Ok(new_value)
                 }
@@ -383,7 +384,10 @@ fn values_equal(left: &ScriptValue, right: &ScriptValue) -> bool {
     if let Some((a, b)) = numeric_pair(left, right) {
         return match (a, b) {
             (Num::Int(x), Num::Int(y)) => x == y,
-            _ => (a.as_f64() - b.as_f64()).abs() <= f64::from(f32::EPSILON),
+            _ => {
+                let (x, y) = (a.as_f64(), b.as_f64());
+                x == y || (x - y).abs() <= f64::from(f32::EPSILON)
+            }
         };
     }
     match (left, right) {

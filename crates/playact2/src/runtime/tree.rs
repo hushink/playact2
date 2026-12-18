@@ -53,9 +53,18 @@ impl Observer for NodeStatusObserver {
         }
         if let ObserverEvent::NodeStateChanged(change) = event
             && change.node == self.node
-            && let Some(callback) = self.callback.borrow_mut().as_mut()
         {
+            // 先取出回调并释放 RefCell 借用，允许回调内部 cancel/drop 自身订阅而不重入借用 panic。
+            let Some(mut callback) = self.callback.borrow_mut().take() else {
+                return;
+            };
             callback(change, meta);
+            if self.active.load(Ordering::SeqCst) {
+                let mut slot = self.callback.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(callback);
+                }
+            }
         }
     }
 
@@ -95,6 +104,7 @@ impl Tree {
     /// 运行期追加观察者：从下一次事件起与构建期注入的观察者一同同步接收事件；
     /// 返回的 [`ObserverId`] 可用于 [`Tree::remove_observer`]。
     pub fn add_observer(&mut self, mut observer: Box<dyn Observer>) -> ObserverId {
+        self.prune_inactive_observers();
         let snapshot = self.tree_snapshot();
         observer.on_tree_snapshot(&snapshot);
         let id = ObserverId::new(self.next_observer_id);
@@ -508,6 +518,7 @@ impl Tree {
 
     /// 立即调用所有观察者的 `flush()`（每轮 `tick_once` 结束也会自动调用）。
     pub fn flush_observers(&mut self) {
+        self.prune_inactive_observers();
         for observer in &mut self.observers {
             observer.flush();
         }

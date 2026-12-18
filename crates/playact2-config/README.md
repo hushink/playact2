@@ -2,7 +2,7 @@
 
 为 `playact2` 提供 JSON、YAML、TOML 与 RON 格式的行为树定义加载器和写出器。
 
-[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [配置格式设计文档](../../docs/design/config-loaders.md)
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [配置格式设计文档](https://github.com/hushink/playact2/blob/main/docs/design/config-loaders.md)
 
 ## 安装与快速开始
 
@@ -75,6 +75,6 @@ cargo run -p playact2-config --example load_config
 
 ## 相关文档与许可
 
-使用方式见[使用指南](../../docs/usage.md)第 10 节，在战斗/子树等综合案例中的组合使用见第 11、15、16 节。
+使用方式见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)第 10 节，在战斗/子树等综合案例中的组合使用见第 11、15、16 节。
 
-Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

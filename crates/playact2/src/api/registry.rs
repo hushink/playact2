@@ -1,5 +1,6 @@
 //! 节点注册表：静态 manifest + 构建函数（默认构造与端口感知构造）。
 
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -721,6 +722,18 @@ impl<'a> SimplePorts<'a> {
                 port: name.to_string(),
             })
         })?;
+        if !matches!(port.direction, PortDirection::Input | PortDirection::InOut) {
+            return Err(Error::from(PortError::WrongDirection {
+                port: name.to_string(),
+                expected: PortDirection::Input,
+            }));
+        }
+        if port.type_id != TypeId::of::<T>() {
+            return Err(Error::from(PortError::TypeMismatch {
+                port: name.to_string(),
+                expected: port.type_name(),
+            }));
+        }
         let mut key_name = name.to_string();
         let mut default = match port.default_value {
             Some(raw) => Some(parse_port_literal::<T>(port, raw)?),
@@ -778,9 +791,21 @@ impl<'a> SimplePorts<'a> {
     where
         T: PortValue + Clone,
     {
-        if self.manifest.port(name).is_none() {
-            return Err(Error::from(PortError::UnknownPort {
+        let port = self.manifest.port(name).ok_or_else(|| {
+            Error::from(PortError::UnknownPort {
                 port: name.to_string(),
+            })
+        })?;
+        if !matches!(port.direction, PortDirection::Output | PortDirection::InOut) {
+            return Err(Error::from(PortError::WrongDirection {
+                port: name.to_string(),
+                expected: PortDirection::Output,
+            }));
+        }
+        if port.type_id != TypeId::of::<T>() {
+            return Err(Error::from(PortError::TypeMismatch {
+                port: name.to_string(),
+                expected: port.type_name(),
             }));
         }
         let raw = self.raw(name).ok_or_else(|| {

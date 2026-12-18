@@ -76,7 +76,9 @@ macro_rules! impl_port_value_via_parse {
     };
 }
 
-impl_port_value_via_parse!(i8, i16, i32, i64, u8, u16, u32, u64, f32, f64);
+impl_port_value_via_parse!(
+    i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64
+);
 
 /// 强类型输入端口。
 ///
@@ -168,15 +170,13 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
     }
 
     fn default_error(&self) -> Option<Error> {
-        self.default_error
-            .as_ref()
-            .map(|message| {
-                PortError::ParseFailed {
-                    port: self.key.name().to_string(),
-                    message: message.clone(),
-                }
-                .into()
-            })
+        self.default_error.as_ref().map(|message| {
+            PortError::ParseFailed {
+                port: self.key.name().to_string(),
+                message: message.clone(),
+            }
+            .into()
+        })
     }
 
     /// 重新绑定黑板 key（保留 required/default 配置）。
@@ -187,6 +187,12 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
     /// 设置默认值。
     pub fn set_default(&mut self, value: T) {
         self.default = Some(value);
+        self.default_error = None;
+    }
+
+    /// 清除默认值（用于必填端口重映射到黑板指针时避免静默回退）。
+    pub(crate) fn clear_default(&mut self) {
+        self.default = None;
         self.default_error = None;
     }
 
@@ -234,10 +240,7 @@ impl<T: Clone + Send + Sync + 'static> fmt::Debug for Input<T> {
             .field("key", &self.key)
             .field("required", &self.required)
             .field("has_default", &self.default.is_some())
-            .field(
-                "has_default_error",
-                &self.default_error.is_some(),
-            )
+            .field("has_default_error", &self.default_error.is_some())
             .finish()
     }
 }

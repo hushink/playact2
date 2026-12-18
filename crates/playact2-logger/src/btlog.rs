@@ -197,8 +197,11 @@ impl FileLogger2 {
             .unwrap_or(0);
         let mut last_error = None;
         let mut write_failed = false;
-        if xml.len() > i32::MAX as usize {
-            last_error = Some(format!("xml tree exceeds i32::MAX length: {}", xml.len()));
+        if xml.len() > MAX_BTLOG_XML_BYTES {
+            last_error = Some(format!(
+                "xml tree exceeds maximum length {MAX_BTLOG_XML_BYTES}: {}",
+                xml.len()
+            ));
             write_failed = true;
         } else {
             let mut header = Vec::with_capacity(30 + xml.len());
@@ -235,8 +238,15 @@ impl FileLogger2 {
                 "FileLogger2: the file extension must be [.btlog]",
             ));
         }
+        let xml = xml_tree.into();
+        if xml.len() > MAX_BTLOG_XML_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("FileLogger2: xml tree exceeds maximum length {MAX_BTLOG_XML_BYTES}"),
+            ));
+        }
         let file = File::create(path)?;
-        let mut logger = Self::new(file, xml_tree);
+        let mut logger = Self::new(file, xml);
         logger.flush()?;
         if let Some(err) = logger.last_error() {
             return Err(io::Error::other(err.to_string()));

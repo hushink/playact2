@@ -299,14 +299,15 @@ fn build_tls_acceptor(credentials: TlsCredentials) -> Result<TlsAcceptor, Monito
             "no certificates found in TLS certificate PEM".into(),
         ));
     }
-    let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(&credentials.key_pem).map_err(
-        |err| match err {
-            rustls::pki_types::pem::Error::NoItemsFound => {
-                MonitorError::Tls("no private key found in TLS private key PEM".into())
+    let key =
+        rustls::pki_types::PrivateKeyDer::from_pem_slice(&credentials.key_pem).map_err(|err| {
+            match err {
+                rustls::pki_types::pem::Error::NoItemsFound => {
+                    MonitorError::Tls("no private key found in TLS private key PEM".into())
+                }
+                err => MonitorError::Tls(format!("failed to parse TLS private key: {err}")),
             }
-            err => MonitorError::Tls(format!("failed to parse TLS private key: {err}")),
-        },
-    )?;
+        })?;
     let provider = crypto_provider();
     let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
@@ -326,12 +327,12 @@ fn build_tls_acceptor(credentials: TlsCredentials) -> Result<TlsAcceptor, Monito
                 .add(cert)
                 .map_err(|err| MonitorError::Tls(format!("invalid TLS client CA: {err}")))?;
         }
-        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
-            Arc::new(roots),
-            provider,
-        )
-        .build()
-        .map_err(|err| MonitorError::Tls(format!("failed to configure mTLS verifier: {err}")))?;
+        let verifier =
+            rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+                .build()
+                .map_err(|err| {
+                    MonitorError::Tls(format!("failed to configure mTLS verifier: {err}"))
+                })?;
         builder.with_client_cert_verifier(verifier)
     } else {
         builder.with_no_client_auth()
@@ -634,12 +635,13 @@ async fn handle_connection(
                                         continue;
                                     }
                                     let enabled = *enabled;
-                                    timestamped = enabled;
-                                    if enabled {
-                                        record_events = monitor.subscribe_records();
-                                    } else {
-                                        events = monitor.subscribe();
-                                    }
+                                    set_timestamped_mode(
+                                        enabled,
+                                        &mut timestamped,
+                                        &mut events,
+                                        &mut record_events,
+                                        &monitor,
+                                    );
                                     let ack = ServerEnvelope {
                                         protocol_version: PROTOCOL_VERSION,
                                         message: ServerMessage::EventTimestamps { enabled },
@@ -959,4 +961,64 @@ async fn send_error(writer: &mut Writer, code: &str, message: String) -> Result<
         },
     )
     .await
+}
+
+/// 切换实时事件流模式；同模式切换保持现有订阅与排队事件不变。
+fn set_timestamped_mode(
+    enabled: bool,
+    timestamped: &mut bool,
+    events: &mut tokio::sync::broadcast::Receiver<playact2::ObserverEvent>,
+    record_events: &mut tokio::sync::broadcast::Receiver<crate::replay::RecordedMonitorEvent>,
+    monitor: &Monitor,
+) {
+    if enabled == *timestamped {
+        return;
+    }
+    if enabled {
+        *record_events = monitor.subscribe_records();
+        *timestamped = true;
+    } else {
+        *events = monitor.subscribe();
+        *timestamped = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::set_timestamped_mode;
+    use crate::Monitor;
+    use playact2::{NodeId, NodeState, NodeStateChange, Observer, ObserverEvent};
+
+    #[test]
+    fn same_mode_timestamp_toggle_preserves_queued_events() {
+        let monitor = Monitor::new();
+        let mut timestamped = false;
+        let mut events = monitor.subscribe();
+        let mut record_events = monitor.subscribe_records();
+        set_timestamped_mode(
+            true,
+            &mut timestamped,
+            &mut events,
+            &mut record_events,
+            &monitor,
+        );
+        let mut observer = monitor.observer();
+        observer.on_event(&ObserverEvent::NodeStateChanged(NodeStateChange {
+            node: NodeId::new(0),
+            old: NodeState::Idle,
+            new: NodeState::Success,
+            tick_seq: 1,
+        }));
+        set_timestamped_mode(
+            true,
+            &mut timestamped,
+            &mut events,
+            &mut record_events,
+            &monitor,
+        );
+        assert!(
+            record_events.try_recv().is_ok(),
+            "same-mode toggle must keep queued record events"
+        );
+    }
 }

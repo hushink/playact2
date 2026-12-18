@@ -53,23 +53,15 @@ impl XmlWriter {
         render_node(&main_root, 2, &mut out)?;
         out.push_str("  </BehaviorTree>\n");
         for (id, root) in &extractor.trees {
-            out.push_str(&format!(
-                "  <BehaviorTree ID=\"{}\">\n",
-                escape_attr(id)?
-            ));
+            out.push_str(&format!("  <BehaviorTree ID=\"{}\">\n", escape_attr(id)?));
             render_node(root, 2, &mut out)?;
             out.push_str("  </BehaviorTree>\n");
         }
         if !def.models.is_empty() {
             out.push_str("  <TreeNodesModel>\n");
             for model in &def.models {
-                let metadata = def
-                    .model_metadata
-                    .iter()
-                    .find(|entry| entry.model_id == model.id)
-                    .map(|entry| entry.fields.as_slice())
-                    .unwrap_or(&[]);
-                render_model(model, metadata, 2, &mut out)?;
+                let metadata = collect_metadata(def, &model.id)?;
+                render_model(model, &metadata, 2, &mut out)?;
             }
             out.push_str("  </TreeNodesModel>\n");
         }
@@ -178,12 +170,12 @@ impl Extractor {
                 }
                 let child = self.transform(&node.children[0], depth + 1)?;
                 let assigned = self.register_tree(&tree_id, child);
+                validate_ports(&node.ports, true)?;
                 let mut extra_ports = Vec::new();
                 for port in &node.ports {
                     if port.port == "ID" {
                         continue;
                     }
-                    validate_port_name(&port.port)?;
                     extra_ports.push(port.clone());
                 }
                 Ok(WriteNode::SubTreeRef {
@@ -194,9 +186,12 @@ impl Extractor {
             }
             NodeDefKind::Node { registration_name } => {
                 validate_xml_name(registration_name)?;
-                for port in &node.ports {
-                    validate_port_name(&port.port)?;
+                if registration_name == "SubTree" {
+                    return Err(LoaderError::new(
+                        "cannot serialize SubTree node: missing ID port",
+                    ));
                 }
+                validate_ports(&node.ports, false)?;
                 let children = node
                     .children
                     .iter()
@@ -251,11 +246,7 @@ fn render_node(node: &WriteNode, indent: usize, out: &mut String) -> Result<(), 
                 out.push_str(&format!(" name=\"{}\"", escape_attr(name)?));
             }
             for port in extra_ports {
-                out.push_str(&format!(
-                    " {}=\"{}\"",
-                    port.port,
-                    escape_attr(&port.value)?
-                ));
+                out.push_str(&format!(" {}=\"{}\"", port.port, escape_attr(&port.value)?));
             }
             out.push_str(" />\n");
         }
@@ -270,11 +261,7 @@ fn render_node(node: &WriteNode, indent: usize, out: &mut String) -> Result<(), 
                 out.push_str(&format!(" name=\"{}\"", escape_attr(name)?));
             }
             for port in ports {
-                out.push_str(&format!(
-                    " {}=\"{}\"",
-                    port.port,
-                    escape_attr(&port.value)?
-                ));
+                out.push_str(&format!(" {}=\"{}\"", port.port, escape_attr(&port.value)?));
             }
             if children.is_empty() {
                 out.push_str(" />\n");
@@ -301,10 +288,7 @@ fn render_model(
     }
     let pad = "  ".repeat(indent);
     let kind = model.kind.element_name();
-    out.push_str(&format!(
-        "{pad}<{kind} ID=\"{}\"",
-        escape_attr(&model.id)?
-    ));
+    out.push_str(&format!("{pad}<{kind} ID=\"{}\"", escape_attr(&model.id)?));
     let has_description = model
         .description
         .as_deref()
@@ -363,6 +347,44 @@ fn render_model(
     Ok(())
 }
 
+fn collect_metadata(
+    def: &TreeDefinition,
+    model_id: &str,
+) -> Result<Vec<(String, String)>, LoaderError> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut seen = HashSet::new();
+    for entry in def
+        .model_metadata
+        .iter()
+        .filter(|entry| entry.model_id == model_id)
+    {
+        for (name, value) in &entry.fields {
+            validate_xml_name(name)?;
+            if !seen.insert(name.as_str()) {
+                return Err(LoaderError::new(format!(
+                    "duplicate metadata field '{name}' for node model '{model_id}'"
+                )));
+            }
+            out.push((name.clone(), value.clone()));
+        }
+    }
+    Ok(out)
+}
+
+fn validate_ports(ports: &[PortValueDef], allow_autoremap: bool) -> Result<(), LoaderError> {
+    let mut seen = HashSet::new();
+    for port in ports {
+        if !seen.insert(port.port.as_str()) {
+            return Err(LoaderError::new(format!(
+                "duplicate port name '{}'",
+                port.port
+            )));
+        }
+        validate_port_name(&port.port, allow_autoremap)?;
+    }
+    Ok(())
+}
+
 fn validate_models(models: &[NodeModel]) -> Result<(), LoaderError> {
     let mut ids = HashSet::new();
     for model in models {
@@ -375,6 +397,16 @@ fn validate_models(models: &[NodeModel]) -> Result<(), LoaderError> {
                 model.id
             )));
         }
+        let mut ports = HashSet::new();
+        for port in &model.ports {
+            validate_xml_name(&port.name)?;
+            if !ports.insert(port.name.as_str()) {
+                return Err(LoaderError::new(format!(
+                    "duplicate port name '{}' in node model '{}'",
+                    port.name, model.id
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -386,18 +418,18 @@ fn validate_xml_name(name: &str) -> Result<(), LoaderError> {
     };
     let first_ok = first.is_ascii_alphabetic() || first == '_';
     let rest_ok = chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'));
-    if !first_ok || !rest_ok {
+    if !first_ok || !rest_ok || name == "xmlns" {
         return Err(LoaderError::new(format!("invalid XML name '{name}'")));
     }
     Ok(())
 }
 
-fn validate_port_name(name: &str) -> Result<(), LoaderError> {
+fn validate_port_name(name: &str, allow_autoremap: bool) -> Result<(), LoaderError> {
     validate_xml_name(name)?;
     if matches!(name, "name" | "xmlns")
         || (name.starts_with('_')
             && !is_condition_attribute(name)
-            && name != "_autoremap")
+            && !(allow_autoremap && name == "_autoremap"))
     {
         return Err(LoaderError::new(format!(
             "cannot serialize reserved port name '{name}'"

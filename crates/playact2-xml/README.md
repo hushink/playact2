@@ -2,7 +2,7 @@
 
 BT.CPP v4 兼容的 XML 加载器与写出器，用于读取、校验和生成 `playact2` 行为树定义。
 
-[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [XML 设计文档](../../docs/design/xml-loader.md) · [上游示例交叉验证](../../docs/design/upstream-examples-cross-validation.md)
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [XML 设计文档](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.md) · [上游示例交叉验证](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.md)
 
 ## 安装与快速开始
 
@@ -71,6 +71,6 @@ cargo run -p playact2-xml --example subtree_usage
 
 ## 相关文档与许可
 
-使用方式见[使用指南](../../docs/usage.md)第 9、11 节；与上游 v4.11.2 官方示例的行为差异见[交叉验证报告](../../docs/design/upstream-examples-cross-validation.md)。
+使用方式见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)第 9、11 节；与上游 v4.11.2 官方示例的行为差异见[交叉验证报告](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.md)。
 
-Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

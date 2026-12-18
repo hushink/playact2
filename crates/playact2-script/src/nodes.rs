@@ -5,7 +5,7 @@ use std::sync::Arc;
 use playact2::{
     Error, FromPortValues, Key, Node, NodeContext, NodeError, NodeKind, NodeManifest,
     NodeManifestInfo, ObserverEvent, PortDirection, PortError, PortManifest, PortValueDef, Status,
-    TickOutcome, port_value, resolve_port_pointer, required_port_value, validate_ports,
+    TickOutcome, port_value, required_port_value, resolve_port_pointer, validate_ports,
 };
 
 use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
@@ -295,7 +295,9 @@ impl PreconditionNode {
                 .get(&Key::<String>::new(key.clone()))
                 .map_err(|err| NodeError::new(err.to_string()))?
                 .ok_or_else(|| {
-                    NodeError::new(format!("Precondition else key '{key}' not found in blackboard"))
+                    NodeError::new(format!(
+                        "Precondition else key '{key}' not found in blackboard"
+                    ))
                 })?;
             parse_else_status(&value).map_err(NodeError::new)
         } else {
@@ -310,7 +312,9 @@ impl PreconditionNode {
                 .get(&Key::<String>::new(key.clone()))
                 .map_err(|err| NodeError::new(err.to_string()))?
                 .ok_or_else(|| {
-                    NodeError::new(format!("Precondition if key '{key}' not found in blackboard"))
+                    NodeError::new(format!(
+                        "Precondition if key '{key}' not found in blackboard"
+                    ))
                 })?;
             let needs_parse = self
                 .cached_script
@@ -321,23 +325,15 @@ impl PreconditionNode {
                     .map_err(|err| NodeError::new(format!("script error: {err}")))?;
                 self.cached_script = Some((source, parsed));
             }
-            let script = &self.cached_script.as_ref().expect("script was just cached").1;
-            Ok(run_script(
-                script,
-                ctx,
-                self.enums.as_deref(),
-                self.functions.as_ref(),
-            )?
-            .truthy())
+            let script = &self
+                .cached_script
+                .as_ref()
+                .expect("script was just cached")
+                .1;
+            Ok(run_script(script, ctx, self.enums.as_deref(), self.functions.as_ref())?.truthy())
         } else {
             let script = self.script.as_ref().expect("literal script");
-            Ok(run_script(
-                script,
-                ctx,
-                self.enums.as_deref(),
-                self.functions.as_ref(),
-            )?
-            .truthy())
+            Ok(run_script(script, ctx, self.enums.as_deref(), self.functions.as_ref())?.truthy())
         }
     }
 }
@@ -349,6 +345,7 @@ impl Node for PreconditionNode {
                 Ok(outcome) => outcome,
                 Err(err) => {
                     self.still_executing_child = false;
+                    let _ = ctx.halt_child(0);
                     return Err(err);
                 }
             };
@@ -364,7 +361,14 @@ impl Node for PreconditionNode {
             return Ok(else_status);
         }
 
-        let outcome = ctx.tick_child(0)?;
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.still_executing_child = false;
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
         self.still_executing_child = outcome == TickOutcome::Running;
         if !self.still_executing_child {
             ctx.halt_child(0)?;
@@ -411,8 +415,7 @@ impl FromPortValues for PreconditionNode {
         let (script, script_key) = if let Some(key) = resolve_port_pointer(raw_if, "if") {
             (None, Some(key.to_string()))
         } else {
-            let parsed =
-                Script::parse(raw_if).map_err(|error| parse_script_error("if", error))?;
+            let parsed = Script::parse(raw_if).map_err(|error| parse_script_error("if", error))?;
             (Some(parsed), None)
         };
         let raw_else = port_value(ports, "else").unwrap_or("FAILURE");

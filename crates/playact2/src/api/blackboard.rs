@@ -261,7 +261,7 @@ impl Blackboard {
             return Ok(false);
         };
         if let Some(existing) = self.entries.get(target)
-            && existing.view.type_name() != source_view.type_name()
+            && !existing.view.is_same_type(&source_view)
         {
             return Err(BlackboardError::TypeMismatch {
                 key: target.to_string(),

@@ -232,7 +232,13 @@ impl Node for TestNode {
                 }
             }
         }
-        let status = self.complete(ctx)?;
+        let status = match self.complete(ctx) {
+            Ok(status) => status,
+            Err(err) => {
+                self.started_at = None;
+                return Err(err);
+            }
+        };
         if status != Status::Running {
             self.started_at = None;
         }

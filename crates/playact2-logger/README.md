@@ -2,7 +2,7 @@
 
 `playact2` 的可选日志、审计、统计与离线回放 crate，提供 JSON Lines 日志器、统计观察者，以及与 BehaviorTree.CPP v4 对齐的 `StdCoutLogger`、`MinitraceLogger`、`FileLogger2`（`.btlog`）和可选 SQLite 日志器。
 
-[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [日志器设计文档](../../docs/design/logger.md)
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [日志器设计文档](https://github.com/hushink/playact2/blob/main/docs/design/logger.md)
 
 ## 安装与快速开始
 
@@ -76,6 +76,6 @@ cargo run -p playact2-logger --example jsonl_and_stats
 
 ## 相关文档与许可
 
-使用与审计配置见[使用指南](../../docs/usage.md)第 14 节，日志格式与 API 说明见[日志器设计文档](../../docs/design/logger.md)。
+使用与审计配置见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)第 14 节，日志格式与 API 说明见[日志器设计文档](https://github.com/hushink/playact2/blob/main/docs/design/logger.md)。
 
-Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

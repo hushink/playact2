@@ -67,9 +67,7 @@ impl WakeUpSignal {
                     }
                 }
                 None => {
-                    state = condvar
-                        .wait(state)
-                        .unwrap_or_else(|err| err.into_inner());
+                    state = condvar.wait(state).unwrap_or_else(|err| err.into_inner());
                 }
             }
         }

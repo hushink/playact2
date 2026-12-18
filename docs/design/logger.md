@@ -97,8 +97,8 @@ replay.finish();
 - 实现核心的同步 `Observer` trait；可与其他 Observer（如 `playact2-monitor::MonitorObserver`）同时安装
   （`TreeBuilder::with_observer` 可多次调用）。
 - 不引入额外阻塞或线程；在 tick 线程内同步执行。
-- 实时协议监控请使用 `playact2-monitor`；本 crate 提供离线 JSONL 读取/回放与统计，不提供网络协议或 SQLite 后端
-  （重型 logger 如 SQLite/Minitrace 未移植，按此前约定放在可选项之外）。
+- 实时协议监控请使用 `playact2-monitor`；本 crate 提供 JSONL 日志/离线回放、统计以及下述 Minitrace、FileLogger2
+  与可选 SQLite（feature `sqlite`）后端，不提供网络协议。
 
 ## 5. 其他内置 logger（对齐上游 v4）
 

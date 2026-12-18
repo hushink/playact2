@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -226,6 +226,42 @@ fn open_file_writer(path: &Path, truncate: bool) -> io::Result<File> {
     OpenOptions::new().create(true).append(true).open(path)
 }
 
+/// 丢弃崩溃或部分写入留下的不完整尾行，避免后续追加把新记录粘在坏行后面。
+fn repair_partial_trailing_line(path: &Path) -> io::Result<()> {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    let len = meta.len();
+    if len == 0 {
+        return Ok(());
+    }
+    let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)?;
+    if last[0] == b'\n' {
+        return Ok(());
+    }
+    const CHUNK: u64 = 8192;
+    let mut pos = len;
+    let mut truncate = 0u64;
+    while pos > 0 {
+        let start = pos.saturating_sub(CHUNK);
+        let mut buf = vec![0u8; (pos - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut buf)?;
+        if let Some(index) = buf.iter().rposition(|byte| *byte == b'\n') {
+            truncate = start + index as u64 + 1;
+            break;
+        }
+        pos = start;
+    }
+    file.set_len(truncate)?;
+    Ok(())
+}
+
 /// JSON Lines 日志观察者。
 pub struct JsonlLogger {
     writer: Box<dyn Write + Send>,
@@ -352,7 +388,7 @@ impl JsonlLogger {
         let path = path.as_ref();
         let lock_file = open_lock_file(path)?;
         lock_file.lock()?;
-        let opened = open_file_writer(path, false);
+        let opened = repair_partial_trailing_line(path).and_then(|_| open_file_writer(path, false));
         let unlocked = lock_file.unlock();
         let file = opened?;
         unlocked?;
@@ -441,7 +477,10 @@ impl JsonlLogger {
         };
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
         if let Some(rotation) = &mut self.rotation {
-            rotation.written = file.metadata().map(|meta| meta.len()).unwrap_or(rotation.written);
+            rotation.written = file
+                .metadata()
+                .map(|meta| meta.len())
+                .unwrap_or(rotation.written);
         }
         self.writer = Box::new(file);
         Ok(())
@@ -472,6 +511,15 @@ impl JsonlLogger {
     }
 
     fn write_line_locked(&mut self, text: &str, line_len: u64) -> io::Result<()> {
+        if text.len() > replay::MAX_LOG_LINE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "log line exceeds maximum length {} bytes",
+                    replay::MAX_LOG_LINE_BYTES
+                ),
+            ));
+        }
         self.reopen_file_path()?;
         if let Some(rotation) = self.rotation.clone()
             && rotation.written > 0
@@ -479,8 +527,10 @@ impl JsonlLogger {
         {
             self.rotate(&rotation)?;
         }
-        self.writer.write_all(text.as_bytes())?;
-        self.writer.write_all(b"\n")?;
+        let mut line = Vec::with_capacity(text.len() + 1);
+        line.extend_from_slice(text.as_bytes());
+        line.push(b'\n');
+        self.writer.write_all(&line)?;
         self.writer.flush()?;
         if let Some(rotation) = &mut self.rotation {
             rotation.written = rotation.written.saturating_add(line_len);

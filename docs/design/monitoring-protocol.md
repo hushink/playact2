@@ -3,7 +3,7 @@
 > 独立可选 crate：`crates/playact2-monitor`。不兼容 Groot2 线协议。
 > 核心库零依赖（不依赖 ZMQ / WebSocket / serde）；本 crate 依赖
 > `serde`、`serde_json`、`schemars`、`tokio`、`tokio-tungstenite`、`futures-util`，
-> 可选 TLS 依赖 `rustls`/`tokio-rustls`/`rustls-pemfile`。
+> 可选 TLS 运行时依赖 `rustls`/`tokio-rustls`（测试使用 `rcgen` 生成证书）。
 
 ## 1. 范围
 
@@ -238,9 +238,10 @@ while monitor.before_tick(&mut tree) {
 
 - `start_recording` 清空缓冲区并记录后续 `ObserverEvent`（转成 `MonitorEvent`）；`stop_recording` 保留内容；
   `get_recording` 返回副本。
-- 录制缓冲默认在内存中无上限（长时间录制需注意内存）；可通过 `Monitor::set_recording_limit(Some(n))` 设置事件上限
-  （达到上限后后续事件不再追加，直到下一次 `start_recording` 清空；`None` 恢复不限制，对已录制事件不截断）。
-  离线回放与状态重建见第 11 节。
+- 录制缓冲默认事件上限为 100000 条，同时有默认 64 MiB 字节预算与 100000 条命令预算；
+  可通过 `Monitor::set_recording_limit(Some(n))`、`set_recording_byte_limit`、`set_recording_command_limit`
+  调整（达到上限后后续事件/命令不再追加，直到下一次 `start_recording` 清空；`None` 恢复对应限制为不限制，
+  对已录制内容不截断）。离线回放与状态重建见第 11 节。
 - 已知限制：未注册 `MonitorValueCodec` 的自定义类型黑板值仅上报类型名，不带值；
   直接通过 `blackboard_mut()` 修改黑板不会产生事件，请使用端口/节点或 `Tree` 的黑板变更方法；
   服务端不持久化事件历史，订阅者重连后需重新 `get_tree` / `get_blackboard` 获取快照。

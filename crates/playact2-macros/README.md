@@ -2,7 +2,7 @@
 
 `playact2` 的过程宏 crate，提供 `#[derive(BTNode)]`，根据结构体字段生成节点清单（`NodeManifest`）、`Default` 与 `FromPortValues` 实现。
 
-[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [使用指南](../../docs/usage.md)
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)
 
 ## 使用方式
 
@@ -71,6 +71,6 @@ cargo run -p playact2 --example quick_start
 
 ## 文档与许可
 
-使用示例见[使用指南](../../docs/usage.md)第 4 节；抽象契约见[核心抽象层文档](../../docs/design/milestone-1-abstractions.md)。
+使用示例见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)第 4 节；抽象契约见[核心抽象层文档](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.md)。
 
-Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

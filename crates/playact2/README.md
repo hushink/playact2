@@ -2,7 +2,7 @@
 
 类型安全的行为树引擎核心 crate，借鉴 BehaviorTree.CPP v4 的运行语义，提供抽象契约、运行时、内置节点与 `BTNode` 宏重导出。
 
-[仓库总览](../../README.md) · [使用指南](../../docs/usage.md) · [核心抽象契约](../../docs/design/milestone-1-abstractions.md)
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md) · [核心抽象契约](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.md)
 
 ## 安装与快速开始
 
@@ -96,9 +96,9 @@ done = Some(true)
 
 ## 文档
 
-- [使用指南](../../docs/usage.md)：自定义节点、运行时、组合/装饰/Loop/子树、XML/配置、脚本、监控、日志、案例与 FAQ。
-- 设计文档：[核心抽象](../../docs/design/milestone-1-abstractions.md)、[高级内置节点](../../docs/design/advanced-nodes.md)、[扩展控制节点](../../docs/design/extra-control-nodes.md)、[Finally](../../docs/design/finally.md)、[Loop 节点](../../docs/design/loop-nodes.md)、[队列节点](../../docs/design/queue-nodes.md)、[黑板动作](../../docs/design/blackboard-actions.md)、[前后置条件](../../docs/design/conditions.md)、[Async 适配器](../../docs/design/async-adapter.md)、[运行期注入](../../docs/design/runtime-injection.md)、[SubTreeRef](../../docs/design/subtree-runtime.md)、[TestNode](../../docs/design/test-node.md)。
+- [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)：自定义节点、运行时、组合/装饰/Loop/子树、XML/配置、脚本、监控、日志、案例与 FAQ。
+- 设计文档：[核心抽象](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.md)、[高级内置节点](https://github.com/hushink/playact2/blob/main/docs/design/advanced-nodes.md)、[扩展控制节点](https://github.com/hushink/playact2/blob/main/docs/design/extra-control-nodes.md)、[Finally](https://github.com/hushink/playact2/blob/main/docs/design/finally.md)、[Loop 节点](https://github.com/hushink/playact2/blob/main/docs/design/loop-nodes.md)、[队列节点](https://github.com/hushink/playact2/blob/main/docs/design/queue-nodes.md)、[黑板动作](https://github.com/hushink/playact2/blob/main/docs/design/blackboard-actions.md)、[前后置条件](https://github.com/hushink/playact2/blob/main/docs/design/conditions.md)、[Async 适配器](https://github.com/hushink/playact2/blob/main/docs/design/async-adapter.md)、[运行期注入](https://github.com/hushink/playact2/blob/main/docs/design/runtime-injection.md)、[SubTreeRef](https://github.com/hushink/playact2/blob/main/docs/design/subtree-runtime.md)、[TestNode](https://github.com/hushink/playact2/blob/main/docs/design/test-node.md)。
 
 ## 兼容性与许可
 
-支持 Rust 1.95 及以上（edition 2024），核心无第三方依赖。Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
+支持 Rust 1.95 及以上（edition 2024），核心无第三方依赖。Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

@@ -134,6 +134,9 @@ where
         })
     })?;
     if let Some(key_name) = resolve_port_pointer(raw, port_name) {
+        if port.default_value.is_none() {
+            input.clear_default();
+        }
         input.set_key(Key::new(key_name.to_string()));
     } else {
         input.set_default(parse_port_literal::<T>(port, raw)?);

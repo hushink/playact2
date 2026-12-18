@@ -14,7 +14,7 @@
 #   PROJECT_ROOT        Project root. Default: git root, else current directory.
 #   PROJECT_NAME        Overrides the NOTICE header. Default: crate name.
 #   CARGO_ABOUT         cargo-about executable. Default: cargo-about.
-#   CARGO_ABOUT_ARGS    Extra generate args. Default: --all-features.
+#   CARGO_ABOUT_ARGS    Extra generate args. Default: --all-features --threshold 0.9.
 #   ABOUT_CONFIG        about.toml path. Default: <root>/about.toml.
 #   NOTICE_JQ           Custom jq renderer. Default: built-in renderer.
 #   LICENSE_STAGE_DIR   Parent of the temporary output directory. Default: <root>/target.
@@ -66,6 +66,8 @@ command -v cargo >/dev/null 2>&1 || die "cargo not found"
 JQ_BIN=${JQ:-jq}
 command -v "$JQ_BIN" >/dev/null 2>&1 ||
   die "jq not found. Install it from https://jqlang.github.io/jq/"
+command -v base64 >/dev/null 2>&1 || die "base64 not found"
+command -v readlink >/dev/null 2>&1 || die "readlink not found"
 
 CONFIG=${ABOUT_CONFIG:-$ROOT/about.toml}
 [ -f "$CONFIG" ] || die "missing $CONFIG"
@@ -124,6 +126,23 @@ path_is_under() {
   done
 }
 
+real_path() {
+  readlink -f -- "$1" 2>/dev/null || true
+}
+
+path_is_under_git() {
+  local path=$1
+  local git_dir
+  git_dir=$(real_path "$ROOT/.git")
+  [ -n "$git_dir" ] || return 1
+  path_is_under "$path" "$git_dir"
+}
+
+files_equal() {
+  cmp -s "$1" "$2" && return 0
+  diff -q <(tr -d '\r' <"$1") <(tr -d '\r' <"$2") >/dev/null 2>&1
+}
+
 # ---------------------------------------------------------------------------
 # Package metadata
 # ---------------------------------------------------------------------------
@@ -164,14 +183,24 @@ package_license_files=()
 
 packages_tsv="$STAGE_ROOT/packages.tsv"
 if ! "$JQ_BIN" -r \
-  '.packages[] | [.manifest_path, .name, (.license // ""), (.license_file // "")] | @tsv' \
+  '.packages[] | (.manifest_path, .name, (.license // ""), (.license_file // "")) | @base64' \
   "$metadata_json" >"$packages_tsv"; then
   die "failed to parse cargo metadata with jq"
 fi
 
-while IFS= read -r line; do
-  line=${line%$'\r'}
-  IFS=$'\t' read -r manifest name license license_file <<<"$line"
+decode_b64() {
+  local value=${1%$'\r'}
+  printf '%s' "$value" | base64 -d
+}
+
+while IFS= read -r manifest_b64 &&
+  IFS= read -r name_b64 &&
+  IFS= read -r license_b64 &&
+  IFS= read -r license_file_b64; do
+  manifest=$(decode_b64 "$manifest_b64")
+  name=$(decode_b64 "$name_b64")
+  license=$(decode_b64 "$license_b64")
+  license_file=$(decode_b64 "$license_file_b64")
   manifest=${manifest//\\//}
   license_file=${license_file//\\//}
   dir=$(dirname "$manifest")
@@ -203,12 +232,17 @@ add_license_file() {
   local existing
   local base
   local lower
+  local resolved
   [ -n "$file" ] || return 0
   if [ -L "$file" ] && [ ! -e "$file" ]; then
     printf 'warning: skipping broken license symlink: %s\n' "$file" >&2
     return 0
   fi
   [ -f "$file" ] || return 0
+  resolved=$(real_path "$file")
+  if [ -z "$resolved" ] || ! path_is_under "$resolved" "$ROOT" || path_is_under_git "$resolved"; then
+    die "refusing license file outside PROJECT_ROOT or inside .git: $file"
+  fi
   base=$(basename "$file")
   for existing in "${license_files[@]-}"; do
     [ -n "$existing" ] || continue
@@ -419,7 +453,7 @@ if [ -f "$ROOT/Cargo.lock" ]; then
   locked_args+=(--locked)
 fi
 
-about_args=(--all-features)
+about_args=(--all-features --threshold 0.9)
 if [ "${CARGO_ABOUT_ARGS+x}" = "x" ]; then
   read -r -a about_args <<<"$CARGO_ABOUT_ARGS"
 fi
@@ -458,8 +492,12 @@ for i in "${!member_dirs[@]}"; do
     if [ -n "$member_license_file" ]; then
       if [ -f "$member_license_file" ]; then
         printf '  %-16s declared\n' "$(basename "$member_license_file")"
-        if ! path_is_under "$member_license_file" "$ROOT"; then
-          printf '  warning    license-file is outside PROJECT_ROOT\n' >&2
+        resolved_license_file=$(real_path "$member_license_file")
+        if ! path_is_under "$resolved_license_file" "$ROOT" ||
+          path_is_under_git "$resolved_license_file"; then
+          printf '  %-16s outside PROJECT_ROOT or inside .git: %s\n' \
+            'license-file' "$member_license_file"
+          failures=$((failures + 1))
         fi
       elif [ -e "$member_license_file" ] || [ -L "$member_license_file" ]; then
         printf '  %-16s not a regular file: %s\n' 'license-file' "$member_license_file"
@@ -472,11 +510,14 @@ for i in "${!member_dirs[@]}"; do
       for src in "${license_files[@]}"; do
         file_name=$(basename "$src")
         dest="$member/$file_name"
-        if [ -f "$dest" ] && cmp -s "$src" "$dest"; then
+        if [ -L "$dest" ]; then
+          printf '  %-16s not a regular file (symlink): %s\n' "$file_name" "$dest"
+          failures=$((failures + 1))
+        elif [ -f "$dest" ] && files_equal "$src" "$dest"; then
           printf '  %-16s ok\n' "$file_name"
-        elif [ -e "$dest" ] || [ -L "$dest" ]; then
+        elif [ -e "$dest" ]; then
           if [ "$MODE" = generate ] && [ -f "$dest" ]; then
-            cp "$src" "$dest"
+            cp -- "$src" "$dest"
             printf '  %-16s updated\n' "$file_name"
             updates=$((updates + 1))
           elif [ "$MODE" = check ] && [ -f "$dest" ]; then
@@ -488,7 +529,7 @@ for i in "${!member_dirs[@]}"; do
           fi
         else
           if [ "$MODE" = generate ]; then
-            cp "$src" "$dest"
+            cp -- "$src" "$dest"
             printf '  %-16s created\n' "$file_name"
             updates=$((updates + 1))
           else
@@ -505,7 +546,7 @@ for i in "${!member_dirs[@]}"; do
   # -------------------------------------------------------------------------
 
   notice="$member/NOTICE"
-  if { [ -e "$notice" ] || [ -L "$notice" ]; } && [ ! -f "$notice" ]; then
+  if [ -L "$notice" ] || { [ -e "$notice" ] && [ ! -f "$notice" ]; }; then
     printf '  NOTICE           not a regular file: %s\n' "$notice"
     failures=$((failures + 1))
     continue
@@ -537,6 +578,8 @@ for i in "${!member_dirs[@]}"; do
   : >"$prefix"
   if [ -f "$notice" ]; then
     awk -v sentinel="$SENTINEL" 'index($0, sentinel) { exit } { print }' "$notice" >"$prefix"
+  elif [ -f "$ROOT/NOTICE" ] && [ ! "$notice" -ef "$ROOT/NOTICE" ]; then
+    awk -v sentinel="$SENTINEL" 'index($0, sentinel) { exit } { print }' "$ROOT/NOTICE" >"$prefix"
   fi
 
   {
@@ -554,18 +597,18 @@ for i in "${!member_dirs[@]}"; do
 
   if [ ! -f "$notice" ]; then
     if [ "$MODE" = generate ]; then
-      cp "$expected_notice" "$notice"
+      cp -- "$expected_notice" "$notice"
       printf '  NOTICE           created\n'
       updates=$((updates + 1))
     else
       printf '  NOTICE           missing\n'
       failures=$((failures + 1))
     fi
-  elif cmp -s "$expected_notice" "$notice"; then
+  elif files_equal "$expected_notice" "$notice"; then
     printf '  NOTICE           ok\n'
   else
     if [ "$MODE" = generate ]; then
-      cp "$expected_notice" "$notice"
+      cp -- "$expected_notice" "$notice"
       printf '  NOTICE           updated\n'
       updates=$((updates + 1))
     else

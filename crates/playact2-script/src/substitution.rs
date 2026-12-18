@@ -82,6 +82,11 @@ fn parse_rules(json: &str) -> Result<Vec<(String, Rule)>, LoaderError> {
         .ok_or_else(|| LoaderError::new("'SubstitutionRules' must be an object"))?;
     let mut rules = Vec::with_capacity(rules_object.len());
     for (filter, target_value) in rules_object {
+        if filter.trim().is_empty() {
+            return Err(LoaderError::new(
+                "substitution rule filter must not be empty",
+            ));
+        }
         let target = target_value.as_str().ok_or_else(|| {
             LoaderError::new(format!(
                 "substitution rule '{filter}' target must be a string"
