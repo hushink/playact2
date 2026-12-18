@@ -1,6 +1,6 @@
-//! JSON Lines 事件日志、统计观察者与离线回放示例。
+//! JSON Lines event logging, statistics observer, and offline replay example.
 //!
-//! 运行：`cargo run -p playact2-logger --example jsonl_and_stats`
+//! Run: `cargo run -p playact2-logger --example jsonl_and_stats`
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

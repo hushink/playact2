@@ -1,4 +1,4 @@
-//! `TreeDefinition` → BehaviorTree.CPP v4 兼容 XML 序列化。
+//! `TreeDefinition` → BehaviorTree.CPP v4-compatible XML serialization.
 
 use std::collections::HashSet;
 use std::fs;
@@ -11,7 +11,7 @@ use playact2::{
 
 const MAX_TREE_DEPTH: usize = 256;
 
-/// 将 `TreeDefinition` 写为 BT.CPP v4 兼容 XML。
+/// Writes a `TreeDefinition` as BT.CPP v4-compatible XML.
 #[derive(Debug, Clone, Default)]
 pub struct XmlWriter {
     default_namespace: Option<String>,
@@ -22,13 +22,13 @@ impl XmlWriter {
         Self::default()
     }
 
-    /// 在 `<root>` 上写出 `xmlns="<uri>"` 默认命名空间声明（加载器按 local name 解析）。
+    /// Writes an `xmlns="<uri>"` default namespace declaration on `<root>` (the loader resolves by local name).
     pub fn with_default_namespace(mut self, uri: impl Into<String>) -> Self {
         self.default_namespace = Some(uri.into());
         self
     }
 
-    /// 生成 XML 文本；展开后的 `SubTree` 边界节点会被提取为独立的 `<BehaviorTree>` 定义。
+    /// Generates XML text; expanded `SubTree` boundary nodes are extracted as standalone `<BehaviorTree>` definitions.
     pub fn write(&self, def: &TreeDefinition) -> Result<String, LoaderError> {
         if def.id.is_empty() {
             return Err(LoaderError::new("cannot serialize tree with an empty ID"));
@@ -69,7 +69,7 @@ impl XmlWriter {
         Ok(out)
     }
 
-    /// 生成 XML 文本并写入文件。
+    /// Generates XML text and writes it to a file.
     pub fn write_file(
         &self,
         def: &TreeDefinition,
@@ -81,7 +81,7 @@ impl XmlWriter {
             .map_err(|err| LoaderError::new(format!("failed to write '{}': {err}", path.display())))
     }
 
-    /// 将节点模型列表写为仅含 `<TreeNodesModel>` 的 `<root BTCPP_format="4">` 文档。
+    /// Writes the node model list as a `<root BTCPP_format="4">` document containing only `<TreeNodesModel>`.
     pub fn write_node_models(&self, models: &[NodeModel]) -> Result<String, LoaderError> {
         validate_models(models)?;
         let mut out = String::from("<root BTCPP_format=\"4\"");
@@ -101,12 +101,12 @@ impl XmlWriter {
     }
 }
 
-/// 便捷函数：等价于 `XmlWriter::new().write(def)`。
+/// Convenience function: equivalent to `XmlWriter::new().write(def)`.
 pub fn write_xml(def: &TreeDefinition) -> Result<String, LoaderError> {
     XmlWriter::new().write(def)
 }
 
-/// 从已注册 `Factory` 的节点清单生成 `TreeNodesModel` XML（包含所有已注册节点）。
+/// Generates `TreeNodesModel` XML from the registered node list of a `Factory` (includes all registered nodes).
 pub fn write_nodes_model_xml(factory: &Factory) -> Result<String, LoaderError> {
     XmlWriter::new().write_node_models(&factory.node_models())
 }

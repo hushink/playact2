@@ -1,4 +1,4 @@
-//! v1 核心内置节点的 `NodeManifest`、`FromPortValues` 与 `Factory::register_builtins`。
+//! `NodeManifest`, `FromPortValues`, and `Factory::register_builtins` for the v1 core built-in nodes.
 
 use crate::api::{
     Error, Factory, FromPortValues, Node, NodeKind, NodeManifest, NodeManifestInfo, PortDirection,
@@ -231,13 +231,13 @@ impl FromPortValues for Sleep {
 }
 
 impl Factory {
-    /// 注册全部核心内置节点（v1 节点集 + 高级节点：Timeout/Delay/RunOnce/
-    /// KeepRunningUntilFailure/TryCatch；重名默认报错）。
+    /// Registers all core built-in nodes (the v1 node set plus advanced nodes: Timeout/Delay/RunOnce/
+    /// KeepRunningUntilFailure/TryCatch; duplicate names fail by default).
     pub fn register_builtins(&mut self) -> Result<(), RegistryError> {
         self.register_ports::<Sequence>()?;
         self.register_ports::<Fallback>()?;
-        // 上游 AsyncSequence/AsyncFallback：与 Sequence/Fallback 相同，但同步完成的子节点
-        // 若后面还有兄弟节点则先返回 Running 让出一次 tick。
+        // Upstream AsyncSequence/AsyncFallback: same as Sequence/Fallback, except that after a child completes synchronously,
+        // if siblings remain, they return Running first to yield one tick.
         self.register_ports_builder(
             NodeManifestInfo {
                 name: "AsyncSequence",
@@ -277,7 +277,7 @@ impl Factory {
         self.register_ports::<TryCatch>()?;
         self.register_ports::<ParallelAll>()?;
         self.register_ports::<SequenceWithMemory>()?;
-        // 上游兼容别名。
+        // Upstream-compatible alias.
         self.register_ports_as::<SequenceWithMemory>("SequenceStar")?;
         self.register_ports::<ManualSelector>()?;
         self.register_ports::<Switch2>()?;

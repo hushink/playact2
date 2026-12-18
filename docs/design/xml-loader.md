@@ -1,8 +1,10 @@
-# BT.CPP v4 兼容 XML 加载器与写出器（playact2-xml）
+# BT.CPP v4-Compatible XML Loader and Writer (playact2-xml)
 
-> 独立可选 crate：`crates/playact2-xml`，依赖 `roxmltree`；核心库保持零第三方依赖。
-> 目标：读取/写出 BehaviorTree.CPP v4 格式 XML ↔ 格式无关的 `TreeDefinition` ↔
-> `Factory::instantiate_tree` 按已注册节点 manifest 做严格端口校验并实例化 `Tree`。
+English | [简体中文](xml-loader.zh-CN.md)
+
+> Standalone optional crate: `crates/playact2-xml`, depending on `roxmltree`; the core library keeps zero third-party dependencies.
+> Goal: read/write BehaviorTree.CPP v4 format XML ↔ format-agnostic `TreeDefinition` ↔
+> `Factory::instantiate_tree`, which performs strict port validation against registered node manifests and instantiates `Tree`.
 
 ## 1. API
 
@@ -11,31 +13,31 @@ use playact2::TreeLoader;
 use playact2_xml::{XmlLoader, XmlWriter, write_nodes_model_xml, write_xml};
 
 let loader = XmlLoader::new();
-let def = loader.load(xml_text)?;               // 文本（include 需基准目录）
-let custom = XmlLoader::new().with_include_resolver(MyResolver); // 自定义 <include> 解析
-let validated = XmlLoader::new().with_validator(MyValidator); // 自定义文档校验（根与每个 include 解析前调用）
-let strict = XmlLoader::new().with_strict_subtree_ports(); // 模型必填端口缺失报错（默认关闭）
+let def = loader.load(xml_text)?;               // text (includes require a base directory)
+let custom = XmlLoader::new().with_include_resolver(MyResolver); // custom <include> resolution
+let validated = XmlLoader::new().with_validator(MyValidator); // custom document validation (called before parsing the root and each include)
+let strict = XmlLoader::new().with_strict_subtree_ports(); // error on missing required model ports (off by default)
 let def = XmlLoader::with_base_dir(dir).load(xml_text)?;
-let def = loader.load_file("path/to/tree.xml")?; // 文件（include 相对各自文件所在目录解析）
-let doc = loader.load_document(xml_text)?;       // 多树文档：main + 其余 BehaviorTree 定义（子树展开）
-let doc = loader.load_document_file("path/to/tree.xml")?; // 从文件加载多树文档
-// TreeDocument { main, subtrees } 由 playact2 核心提供，playact2_config 亦 re-export；doc.register_subtrees(&mut factory)
-let models = loader.load_models(xml_text)?;      // 仅提取 TreeNodesModel（支持完整树文档或无树模型文档）
-let models = loader.load_models_file("models.xml")?; // 从文件加载模型（include 相对文件目录解析）
+let def = loader.load_file("path/to/tree.xml")?; // file (includes resolve relative to each file's directory)
+let doc = loader.load_document(xml_text)?;       // multi-tree document: main + remaining BehaviorTree definitions (subtrees expanded)
+let doc = loader.load_document_file("path/to/tree.xml")?; // load a multi-tree document from a file
+// TreeDocument { main, subtrees } is provided by the playact2 core and re-exported by playact2_config; doc.register_subtrees(&mut factory)
+let models = loader.load_models(xml_text)?;      // extract only TreeNodesModel (supports full tree documents or model-only documents)
+let models = loader.load_models_file("models.xml")?; // load models from a file (includes resolve relative to the file's directory)
 
-let xml = XmlWriter::new().write(&def)?;          // 写回 BT.CPP v4 XML 文本
-let xml = write_xml(&def)?;                       // 便捷函数
-XmlWriter::new().write_file(&def, "out.xml")?;    // 写文件
-let models_xml = XmlWriter::new().write_node_models(&models)?; // 写模型文档
-let models_xml = write_nodes_model_xml(&factory)?;             // 由 Factory 已注册清单生成
+let xml = XmlWriter::new().write(&def)?;          // write back BT.CPP v4 XML text
+let xml = write_xml(&def)?;                       // convenience function
+XmlWriter::new().write_file(&def, "out.xml")?;    // write to file
+let models_xml = XmlWriter::new().write_node_models(&models)?; // write model document
+let models_xml = write_nodes_model_xml(&factory)?;             // generated from the Factory's registered manifest
 
-let factory = /* 已注册节点（register_builtins / register_ports 等） */;
+let factory = /* registered nodes (register_builtins / register_ports, etc.) */;
 let tree = factory.instantiate_tree(&def)?;
 ```
 
-`XmlLoader` 实现 `TreeLoader<Source = str>`。
+`XmlLoader` implements `TreeLoader<Source = str>`.
 
-自定义 include 解析通过实现 `IncludeResolver` 提供：
+Custom include resolution is provided by implementing `IncludeResolver`:
 
 ```rust
 use playact2::LoaderError;
@@ -46,171 +48,155 @@ impl IncludeResolver for MyResolver {
     fn resolve(&self, path: &str, base_dir: Option<&std::path::Path>) -> Result<ResolvedInclude, LoaderError> {
         Ok(ResolvedInclude {
             canonical_id: format!("mem://{path}"),
-            xml: String::new(),                       // 被包含文档文本
+            xml: String::new(),                       // included document text
             base_dir: base_dir.map(std::path::Path::to_path_buf),
         })
     }
 }
 ```
 
-## 2. 支持的 XML 特性
+## 2. Supported XML Features
 
-- XML 命名空间：支持默认命名空间与带前缀的元素/属性（按 local name 匹配 `BTCPP_format`、`ID`、端口等）；
-  `xmlns`/`xmlns:*` 声明不会泄漏为端口或元数据。内置 XSD/Schematron 校验未实现，可通过 `XmlValidator` 接入。
-- `<root BTCPP_format="4" main_tree_to_execute="...">`：
-  - `BTCPP_format` 必须为 `"4"`，否则报错；
-  - `main_tree_to_execute` 缺省时，若只定义了一个 `<BehaviorTree>` 则取它，否则报错；
-  - main 树 ID 不存在时报错。
-- `<BehaviorTree ID="...">`：必须含 ID 与恰好一个根节点元素；重复 ID 报错（被循环/重复 include 跳过的文件不会触发重复）。
-- 普通节点：元素标签名 → `NodeDefKind::Node.registration_name`；属性 → 端口（`name` 属性作为实例名，不进入 ports）；子元素 → `children`。
-- 上游元数据属性 `_description`、`_fullpath`、`_uid` 在节点与 `<SubTree>` 上被接受并忽略（不进入 `ports`、不保存/写出）；`<BehaviorTree _description="...">` 同样忽略。
-- 条件属性（`_failureIf` 等）默认仍报错，需 `with_script_conditions()` 启用；其它未知 `_` 属性（如 `_bogus`）仍报错。
-- `<TreeNodesModel>`：解析为 `TreeDefinition.models: Vec<NodeModel>`（Groot2 元数据），支持
-  `Action` / `Condition` / `Control` / `Decorator` / `SubTree` 模型及
-  `input_port` / `output_port` / `inout_port` 声明：
-  - 模型 `ID` 与端口 `name` 必须非空；模型 `ID` 重复（含 include 合并后）或同模型内端口名重复报错；
-  - 模型 `description` 支持属性或 `<description>` 子元素（两者同时出现报错）；端口描述支持
-    `description` 属性或元素文本（两者同时出现报错）；
-  - 端口 `type` / `default` 原样保存；
-  - `<MetadataFields>` 中的 `<Metadata attr="value" .../>` 属性按出现顺序扁平保存为
-    `TreeDefinition.model_metadata: Vec<ModelMetadata { model_id, fields: Vec<(String, String)> }>`（每个模型最多一条记录，空字段不记录）；未知 `<MetadataFields>` 子元素或 `<Metadata>` 带子元素报错；
-  - 写出时按模型 ID 查找 `model_metadata`，在模型末尾输出 `<MetadataFields>`（每个字段一个 `<Metadata key="value" />`，字段名为合法 XML 名称，值转义）；
-  - 同一文档内只允许一个 `<TreeNodesModel>`，多个 `<include>` 文件中的模型合并；
-  - 模型默认端口重映射：展开非 `_autoremap` 的 `<SubTree>` 时，模型端口中未显式重映射且有 `default` 的端口按默认值参与重映射；显式属性优先；`default=""` 视为已声明默认值（替换为空字符串）；`inout_port` 同输入端处理；默认值中的 `{name}` 会与上层重映射复合；
-  - `_autoremap="true"`（或非 `false`/`0`）保持恒等映射并跳过模型默认端口；`_autoremap="false"`/`0` 照常应用默认值；
-  - 默认加载（宽松）不检查无 `default` 端口是否重映射，未重映射的 `{port}` 保持原样；调用 `XmlLoader::with_strict_subtree_ports()` 后，非 `_autoremap` 子树中缺少 `default` 且未显式重映射的模型端口（input/output/inout）报错（错误信息包含子树 ID 与端口名）；`default=""` 与 `_autoremap="true"` 不报错。
-- 与上游官方示例交叉验证相关的 opt-in 选项（默认保持严格报错行为）：
-  - `XmlLoader::with_anonymous_trees()`：`<BehaviorTree>` 省略 `ID` 时自动命名 `BehaviorTree_0`、`BehaviorTree_1`…；
-  - `XmlLoader::with_main_tree(id)`：XML 未设置 `main_tree_to_execute` 时指定默认主树；
-  - `XmlLoader::with_runtime_subtrees()`：当前文档未定义的 `<SubTree>` 保留为 `NodeDefKind::SubTreeRef`，由 `Factory::register_tree_definition` 在实例化期解析。
-  详见 [upstream-examples-cross-validation.md](upstream-examples-cross-validation.md)。
-- `<include path="..."/>`：
-  - 默认解析相对**包含它的文件所在目录**；
-  - 用规范化路径去重，支持循环/自包含与重复 include（静默跳过已访问文件）；
-  - 文本加载（`TreeLoader::load`）需要 `XmlLoader::with_base_dir` 或 `load_file`，否则报错；
-  - `XmlLoader::with_include_resolver` 可替换为自定义 `IncludeResolver`（虚拟路径/远程加载等）：解析器返回
-    `canonical_id`（去重键）、`xml` 与嵌套 include 的 `base_dir`；其错误原样传播，且同样适用于 `load_models`。
-- `<SubTree ID="..." .../>`：
-  - 引用同文档/include 中的 `<BehaviorTree ID="...">`；
-  - 其他属性为端口重映射：`port="{name}"` 在子树内替换 `{port}` 指针；`port="literal"` 替换为字面量；嵌套子树的重映射会被外层重映射复合；
-  - `_autoremap` 在 playact2 共享黑板模型下保持恒等映射，并跳过模型默认端口重映射；
-  - 展开结果为一个 `SubTree` 节点（`NodeDefKind::Node { registration_name: "SubTree" }`，端口 `ID=<tree_id>`，实例名取 `name` 属性，缺省为被引用树 ID），其唯一子节点为展开后的子树根——保留子树边界以便路径/快照/监控可见；
-  - 未定义子树 ID → 报错；递归子树引用（A → B → A）→ 报错。
+- XML namespaces: supports default namespaces and prefixed elements/attributes (matching `BTCPP_format`, `ID`, ports, etc. by local name); `xmlns`/`xmlns:*` declarations do not leak into ports or metadata. Built-in XSD/Schematron validation is not implemented and can be plugged in via `XmlValidator`.
+- `<root BTCPP_format="4" main_tree_to_execute="...">`:
+  - `BTCPP_format` must be `"4"`, otherwise an error is reported;
+  - when `main_tree_to_execute` is omitted, if only one `<BehaviorTree>` is defined it is used, otherwise an error is reported;
+  - an error is reported if the main tree ID does not exist.
+- `<BehaviorTree ID="...">`: must contain an ID and exactly one root node element; duplicate IDs error (files skipped by cyclic/duplicate includes do not trigger duplication).
+- Regular nodes: element tag name → `NodeDefKind::Node.registration_name`; attributes → ports (`name` attribute is the instance name and does not enter ports); child elements → `children`.
+- Upstream metadata attributes `_description`, `_fullpath`, and `_uid` are accepted and ignored on nodes and `<SubTree>` (they do not enter `ports` and are not stored/written); `<BehaviorTree _description="...">` is likewise ignored.
+- Condition attributes (`_failureIf`, etc.) still error by default and must be enabled with `with_script_conditions()`; other unknown `_` attributes (such as `_bogus`) still error.
+- `<TreeNodesModel>`: parsed into `TreeDefinition.models: Vec<NodeModel>` (Groot2 metadata); supports `Action` / `Condition` / `Control` / `Decorator` / `SubTree` models and `input_port` / `output_port` / `inout_port` declarations:
+  - Model `ID` and port `name` must be non-empty; duplicate model `ID`s (including after include merging) or duplicate port names within the same model report errors;
+  - Model `description` supports either an attribute or a `<description>` child element (both present errors); port descriptions support either a `description` attribute or element text (both present errors);
+  - Port `type` / `default` are stored as-is;
+  - Attributes of `<Metadata attr="value" .../>` inside `<MetadataFields>` are stored in appearance order, flattened, as `TreeDefinition.model_metadata: Vec<ModelMetadata { model_id, fields: Vec<(String, String)> }>` (at most one record per model; empty fields are not recorded); unknown `<MetadataFields>` child elements or a `<Metadata>` with child elements report errors;
+  - When writing, `model_metadata` is looked up by model ID and `<MetadataFields>` is output at the end of the model (one `<Metadata key="value" />` per field; field names must be valid XML names, and values are escaped);
+  - Only one `<TreeNodesModel>` is allowed per document; models from multiple `<include>` files are merged;
+  - Model default-port remapping: when expanding a `<SubTree>` without `_autoremap`, model ports that are not explicitly remapped and have a `default` participate in remapping using the default value; explicit attributes take precedence; `default=""` is treated as a declared default (replaced with the empty string); `inout_port` is handled the same as input; `{name}` in default values composes with outer remapping;
+  - `_autoremap="true"` (or anything other than `false`/`0`) keeps identity mapping and skips model default ports; `_autoremap="false"`/`0` applies defaults as usual;
+  - Default (lenient) loading does not check whether ports without a `default` are remapped, and unremapped `{port}` pointers remain as-is; after calling `XmlLoader::with_strict_subtree_ports()`, model ports (input/output/inout) in non-`_autoremap` subtrees that lack a `default` and are not explicitly remapped report errors (the error message includes the subtree ID and port name); `default=""` and `_autoremap="true"` do not error.
+- Opt-in options related to cross-validation against official upstream examples (strict error behavior remains the default):
+  - `XmlLoader::with_anonymous_trees()`: when `<BehaviorTree>` omits `ID`, automatically names it `BehaviorTree_0`, `BehaviorTree_1`, …;
+  - `XmlLoader::with_main_tree(id)`: specifies a default main tree when the XML does not set `main_tree_to_execute`;
+  - `XmlLoader::with_runtime_subtrees()`: keeps `<SubTree>` references not defined in the current document as `NodeDefKind::SubTreeRef`, resolved at instantiation time by `Factory::register_tree_definition`.
+  See [upstream-examples-cross-validation.md](upstream-examples-cross-validation.md) for details.
+- `<include path="..."/>`:
+  - By default, resolved relative to **the directory of the file containing it**;
+  - Deduplicates by canonicalized path, supporting cyclic/self-includes and repeated includes (silently skipping already visited files);
+  - Text loading (`TreeLoader::load`) requires `XmlLoader::with_base_dir` or `load_file`, otherwise an error is reported;
+  - `XmlLoader::with_include_resolver` can substitute a custom `IncludeResolver` (virtual paths/remote loading, etc.): the resolver returns `canonical_id` (deduplication key), `xml`, and `base_dir` for nested includes; its errors propagate unchanged, and it also applies to `load_models`.
+- `<SubTree ID="..." .../>`:
+  - References a `<BehaviorTree ID="...">` in the same document/includes;
+  - Other attributes are port remappings: `port="{name}"` replaces `{port}` pointers inside the subtree; `port="literal"` replaces with a literal; remappings of nested subtrees are composed with outer remappings;
+  - `_autoremap` keeps identity mapping under playact2's shared blackboard model and skips model default-port remapping;
+  - The expansion result is a `SubTree` node (`NodeDefKind::Node { registration_name: "SubTree" }`, port `ID=<tree_id>`, instance name taken from the `name` attribute and defaulting to the referenced tree ID) whose only child is the expanded subtree root—preserving the subtree boundary for path/snapshot/monitoring visibility;
+  - Undefined subtree ID → error; recursive subtree references (A → B → A) → error.
 
-## 3. 写出规则（`XmlWriter`）
+## 3. Writing Rules (`XmlWriter`)
 
-- 生成 `<root BTCPP_format="4" main_tree_to_execute="<def.id>">`，包含主树 `<BehaviorTree ID="<def.id>">`；`XmlWriter::with_default_namespace(uri)` 可在 `<root>` 上写出 `xmlns="<uri>"`（元素自身仍按 local name 输出，`write_node_models` 同样适用）。
-- 普通节点写为 `<RegistrationName name="实例名" port="value" ...>`（`name` 仅在 `instance_name` 存在时写出；无子节点用自闭合标签）。
-- 展开后的 `SubTree` 边界节点（`registration_name == "SubTree"`，端口 `ID`，恰一个子节点）会被**提取**为独立
-  `<BehaviorTree ID="...">` 定义，原位置写为 `<SubTree ID="..." name="..." />`：
-  - 相同的子树内容复用同一个树 ID（去重）；
-  - 同一 `ID` 对应不同子树内容时自动改名为 `<ID>_1`、`<ID>_2`…（并避开主树 ID）；
-  - 嵌套子树同样递归提取；
-  - 因此加载 → 写出 → 再加载在常见情形下一次往返结构完全相等；同 ID 不同重映射的子树往返后引用 ID 可能被重命名，但语义等价。
-- 属性值与 ID 会做 XML 转义（`& < > " '`）；元素名/端口名必须是合法 XML 名称（`[A-Za-z_][A-Za-z0-9_.-]*`），否则返回 `LoaderError`。
-- 若 `models` 非空，在所有 `<BehaviorTree>` 之后写出 `<TreeNodesModel>`：模型标签为
-  `Action`/`Condition`/`Control`/`Decorator`/`SubTree`，端口描述写为元素文本，模型描述写为 `<description>` 子元素；空描述/空 `type` 省略，`default=""` 保留。
-- `XmlWriter::write_node_models(models)` 生成仅含 `<TreeNodesModel>` 的 `<root BTCPP_format="4">` 文档（空列表省略 `TreeNodesModel`）；
-  `write_nodes_model_xml(&factory)` 等价于用 `factory.node_models()` 调用它：
-  - 包含 Factory 中**所有**已注册节点（含内置节点），按注册名排序，端口按 manifest 声明顺序；
-  - 端口 `type` 为 Rust 的 `std::any::type_name::<T>()` 文本（如 `f64`、`alloc::string::String`）；
-  - 仅映射 manifest 的 `name`/`kind`/`description`/端口 direction/default/description；不表达 `required` 标志，也不包含子树定义模型。
-- `XmlLoader::load_models(xml)` 复用树加载的根/格式/include 校验与模型校验，但不要求定义 `BehaviorTree`。
-- 未展开的 `SubTreeRef` 节点、缺 `ID` 端口或子节点数不为 1 的 `SubTree` 包装节点返回 `LoaderError`。
-- 输出不包含 XML 声明与注释。
-- 写出校验：属性/文本中的 `& < > " '` 以及 `\t`/`\n`/`\r` 会转义为实体/数字字符引用以保持往返一致；
-  XML 1.0 非法字符（如 NUL）报错；保留端口名（`name`、`xmlns`、未知 `_` 前缀）与空/重复模型 ID 报错；
-  树嵌套深度上限 256。
-- 加载安全上限：`<include>` 默认文件解析被限制在初始基准目录内（不允许 `..`/绝对路径逃逸）；
-  包含深度上限 64、包含文件数上限 1024、单个包含文件大小上限 16 MiB；忽略 `xml:*` 命名空间属性，
-  重复本地属性名报错；XML 节点深度上限 256；子树展开深度上限 256、展开节点总数上限 100000；
-  `roxmltree` 禁止 DTD 并限制节点数上限 1000000。
+- Generates `<root BTCPP_format="4" main_tree_to_execute="<def.id>">` containing the main tree `<BehaviorTree ID="<def.id>">`; `XmlWriter::with_default_namespace(uri)` writes `xmlns="<uri>"` on `<root>` (elements themselves are still output by local name; the same applies to `write_node_models`).
+- Regular nodes are written as `<RegistrationName name="instance name" port="value" ...>` (`name` is written only when `instance_name` exists; nodes without children use a self-closing tag).
+- Each expanded `SubTree` boundary node (`registration_name == "SubTree"`, port `ID`, exactly one child) is **extracted** into a standalone `<BehaviorTree ID="...">` definition, with `<SubTree ID="..." name="..." />` written in its original position:
+  - identical subtree content reuses the same tree ID (deduplication);
+  - when the same `ID` corresponds to different subtree content, it is automatically renamed to `<ID>_1`, `<ID>_2`, … (avoiding the main tree ID);
+  - nested subtrees are likewise extracted recursively;
+  - therefore load → write → reload yields an exactly equal structure in a single round-trip in common cases; subtrees with the same ID and different remappings may have reference IDs renamed after round-trip, but remain semantically equivalent.
+- Attribute values and IDs are XML-escaped (`& < > " '`); element names/port names must be valid XML names (`[A-Za-z_][A-Za-z0-9_.-]*`), otherwise `LoaderError` is returned.
+- If `models` is non-empty, writes `<TreeNodesModel>` after all `<BehaviorTree>` elements: model tags are `Action`/`Condition`/`Control`/`Decorator`/`SubTree`, port descriptions are written as element text, and the model description is written as a `<description>` child element; empty descriptions/empty `type` are omitted, while `default=""` is preserved.
+- `XmlWriter::write_node_models(models)` generates a `<root BTCPP_format="4">` document containing only `<TreeNodesModel>` (an empty list omits `TreeNodesModel`); `write_nodes_model_xml(&factory)` is equivalent to calling it with `factory.node_models()`:
+  - includes **all** registered nodes in the Factory (including built-in nodes), sorted by registration name, with ports in manifest declaration order;
+  - port `type` is the Rust `std::any::type_name::<T>()` text (e.g. `f64`, `alloc::string::String`);
+  - only maps the manifest's `name`/`kind`/`description`/port direction/default/description; does not express the `required` flag and does not include subtree definition models.
+- `XmlLoader::load_models(xml)` reuses the tree loader's root/format/include validation and model validation, but does not require a `BehaviorTree` to be defined.
+- Unexpanded `SubTreeRef` nodes, `SubTree` wrapper nodes missing the `ID` port or not having exactly one child return `LoaderError`.
+- Output does not include an XML declaration or comments.
+- Write validation: `& < > " '` in attributes/text as well as `\t`/`\n`/`\r` are escaped as entities/numeric character references to preserve round-trip consistency; XML 1.0 illegal characters (such as NUL) error; reserved port names (`name`, `xmlns`, unknown `_` prefixes) and empty/duplicate model IDs error; tree nesting depth limit is 256.
+- Load safety limits: default `<include>` file resolution is confined to the initial base directory (no `..`/absolute-path escape); include depth limit 64, included file count limit 1024, single included file size limit 16 MiB; `xml:*` namespace attributes are ignored, duplicate local attribute names error; XML node depth limit 256; subtree expansion depth limit 256, total expanded node count limit 100000; `roxmltree` disallows DTDs and limits the node count to 1000000.
 
-## 4. 明确不支持（v1）
+## 4. Explicitly Unsupported (v1)
 
-- 前置/后置条件脚本属性（`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`）：默认加载返回 `LoaderError`（向后兼容）；
-  调用 `XmlLoader::with_script_conditions()` 后已知条件属性被接受并按规范顺序存入节点 `ports`（配合 `Factory::set_condition_compiler` 编译），未知 `_` 属性仍报错，详见 [前后置条件](conditions.md)。
-  已知元数据属性 `_description` / `_fullpath` / `_uid` 始终被接受但忽略（不保留）。
-- 内置远程加载器（可自行实现 `IncludeResolver` 接入）、内置 XSD/Schematron 校验：未实现；可通过 `XmlLoader::with_validator` 注入 `XmlValidator`（`validate(&self, xml: &str) -> Result<(), LoaderError>`），在解析前对根文档与每个被包含文档调用，返回错误时中止加载（对 `load` / `load_file` / `load_models` / `load_models_file` 均生效）。
-- `TreeNodesModel` 应用 `SubTree` 模型默认端口重映射；必填端口（无 `default`）缺失校验默认关闭（共享黑板下未重映射端口直接指向同名键），可通过 `XmlLoader::with_strict_subtree_ports()` 显式启用。
-- 配置加载器（`playact2-config`）通过可选的 `models` 字段同样承载 `TreeDefinition.models` 与 `model_metadata`（模型条目上的 `metadata` 映射，字段名与枚举大小写见 `config-loaders.md`）；重复 metadata key 无法在配置 map 中表达（写出报错）。
-- 端口值类型检查交给 `Factory::instantiate_tree`：按已注册节点 manifest 校验端口名/必填/文本转换器（自定义类型需实现 `PortValue`，否则只能用 `{key}` 指针）。
+- Pre/postcondition script attributes (`_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onHalted`/`_onFailure`/`_onSuccess`/`_post`): default loading returns `LoaderError` (backward compatible); after calling `XmlLoader::with_script_conditions()`, known condition attributes are accepted and stored in node `ports` in canonical order (compiled with `Factory::set_condition_compiler`), unknown `_` attributes still error; see [Pre/postconditions](conditions.md) for details. The known metadata attributes `_description` / `_fullpath` / `_uid` are always accepted but ignored (not retained).
+- Built-in remote loader (can be plugged in by implementing `IncludeResolver`) and built-in XSD/Schematron validation: not implemented; an `XmlValidator` (`validate(&self, xml: &str) -> Result<(), LoaderError>`) can be injected via `XmlLoader::with_validator`, called before parsing the root document and each included document; returning an error aborts loading (applies to `load` / `load_file` / `load_models` / `load_models_file`).
+- `TreeNodesModel` applies `SubTree` model default-port remapping; validation for missing required ports (no `default`) is off by default (under the shared blackboard, unremapped ports point directly to a key of the same name) and can be explicitly enabled with `XmlLoader::with_strict_subtree_ports()`.
+- The configuration loader (`playact2-config`) likewise carries `TreeDefinition.models` and `model_metadata` via the optional `models` field (`metadata` mapping on model entries; see `config-loaders.md` for field names and enum casing); duplicate metadata keys cannot be expressed in a configuration map (writing reports an error).
+- Port value type checking is delegated to `Factory::instantiate_tree`: port names/required flags/text converters are validated against the registered node manifest (custom types must implement `PortValue`, otherwise only `{key}` pointers can be used).
 
-## 5. 与上游差异说明
+## 5. Differences from Upstream
 
-| 项 | BehaviorTree.CPP 4.11.2 | playact2 XML 加载器 |
+| Item | BehaviorTree.CPP 4.11.2 | playact2 XML loader |
 |---|---|---|
-| 子树黑板块 | 每棵子树独立黑板 + 端口重映射/`_autoremap` | 单一共享黑板；重映射在加载期展开为端口指针替换；`_autoremap` 视为恒等 |
-| 节点实例名 | 未显式命名时自动生成 | 取 `name` 属性；缺省交由 `Factory` 用注册名（子树缺省用树 ID） |
-| 前后置条件 | 字符串脚本属性 | 默认拒绝；opt-in 加载为保留属性并由 `ScriptConditionCompiler` 编译为 Guard/Hook |
-| 校验时机 | 运行时 getInput/XML 校验 | 加载期结构错误 + 实例化期 manifest 端口校验 |
+| Subtree blackboard | Each subtree has an independent blackboard + port remapping/`_autoremap` | Single shared blackboard; remapping expands to port pointer replacement at load time; `_autoremap` is treated as identity |
+| Node instance name | Auto-generated when not explicitly named | Taken from the `name` attribute; when omitted, left to `Factory` to use the registration name (subtree defaults to the tree ID) |
+| Pre/postconditions | String script attributes | Rejected by default; opt-in loading stores them as reserved attributes and compiles them into Guard/Hook via `ScriptConditionCompiler` |
+| Validation timing | Runtime getInput/XML validation | Load-time structural errors + instantiation-time manifest port validation |
 
-## 6. 测试覆盖
+## 6. Test Coverage
 
-`crates/playact2-xml/tests/xml_loader.rs`（9 个测试）：
-- 基础文档解析、实例名与端口提取、单树默认 main；
-- XML → `Factory::instantiate_tree` 端到端运行（含宏节点 `MoveTo` 与黑板输入输出）；
-- 子树展开的重映射（指针替换、字面量、嵌套复合）与 `SubTree` 边界保留、端到端运行；
-- include 相对路径解析、`with_base_dir`、自包含循环；
-- 未定义/递归子树错误；
-- 各类非法文档（XML 语法、格式版本、未知根元素、缺 ID、空树、多树缺 main、未知 main、保留 `_` 属性、多根节点）；
-- 无基准目录时的 include 报错。
+`crates/playact2-xml/tests/xml_loader.rs` (9 tests):
+- Basic document parsing, instance name and port extraction, single-tree default main;
+- XML → `Factory::instantiate_tree` end-to-end execution (including macro node `MoveTo` and blackboard input/output);
+- Subtree expansion remapping (pointer replacement, literals, nested composition) and `SubTree` boundary preservation, end-to-end execution;
+- include relative path resolution, `with_base_dir`, self-include cycles;
+- undefined/recursive subtree errors;
+- various invalid documents (XML syntax, format version, unknown root element, missing ID, empty tree, multiple trees missing main, unknown main, reserved `_` attributes, multiple root nodes);
+- include error when no base directory is available.
 
-`crates/playact2-xml/tests/xml_writer.rs`（7 个测试）：
-- 简单树往返相等；子树提取/往返相等；嵌套子树往返相等；
-- 相同子树去重、同 ID 不同内容自动改名（含端到端运行验证语义）；
-- 属性转义往返；非法 `SubTree` 包装/未展开引用/非法名称报错；
-- 写文件后通过 `load_file` 读回。
+`crates/playact2-xml/tests/xml_writer.rs` (7 tests):
+- simple tree round-trip equality; subtree extraction/round-trip equality; nested subtree round-trip equality;
+- identical subtree deduplication, same ID with different content auto-renaming (including end-to-end execution verifying semantics);
+- attribute escaping round-trip; errors on invalid `SubTree` wrappers/unexpanded references/invalid names;
+- writing a file then reading it back via `load_file`.
 
-`crates/playact2-xml/tests/xml_models.rs`（4 个测试）：
-- 五类模型、三种端口方向、属性/文本描述与 `MetadataFields` 忽略解析；
-- 非法模型/端口/重复 ID/重复端口/冲突描述/未知元素/多 `TreeNodesModel` 报错；
-- 模型写出与往返相等（含描述文本与属性转义、从零构造模型）；
-- 子树模型在子树提取往返后保持不变。
+`crates/playact2-xml/tests/xml_models.rs` (4 tests):
+- five model categories, three port directions, attribute/text descriptions, and `MetadataFields` ignored during parsing;
+- errors for invalid models/ports/duplicate IDs/duplicate ports/conflicting descriptions/unknown elements/multiple `TreeNodesModel`;
+- model writing and round-trip equality (including description text and attribute escaping, and constructing models from scratch);
+- subtree models remain unchanged after subtree extraction round-trip.
 
-`crates/playact2-xml/tests/xml_subtree_defaults.rs`（3 个测试）：
-- 模型默认端口填充缺失重映射、显式重映射优先、`default=""` 与 `inout_port` 默认值；
-- `_autoremap="true"` 跳过默认值保持恒等映射、`_autoremap="false"` 应用默认值且包装节点不泄漏 `_autoremap`；
-- 空 `default=""` 在模型解析与写出往返中保留。
+`crates/playact2-xml/tests/xml_subtree_defaults.rs` (3 tests):
+- model default ports fill missing remappings, explicit remappings take precedence, `default=""` and `inout_port` default values;
+- `_autoremap="true"` skips defaults and keeps identity mapping, `_autoremap="false"` applies defaults and the wrapper node does not leak `_autoremap`;
+- empty `default=""` is preserved through model parsing and writing round-trips.
 
-`crates/playact2-xml/tests/xml_nodes_model.rs`（3 个测试）：
-- `Factory::node_models()` 从自定义/内置节点 manifest 生成模型（排序、四类 kind 映射、type/default/description）；
-- `write_nodes_model_xml` 与 `XmlWriter::write_node_models` 输出转义正确并经 `XmlLoader::load_models` 往返相等；
-- `load_models` 支持完整树文档、拒绝非法根/格式/多 `TreeNodesModel`/未知元素。
+`crates/playact2-xml/tests/xml_nodes_model.rs` (3 tests):
+- `Factory::node_models()` generates models from custom/built-in node manifests (sorting, four-kind mapping, type/default/description);
+- `write_nodes_model_xml` and `XmlWriter::write_node_models` escape output correctly and round-trip equally through `XmlLoader::load_models`;
+- `load_models` supports full tree documents and rejects invalid roots/formats/multiple `TreeNodesModel`/unknown elements.
 
-`crates/playact2-xml/tests/xml_models_file.rs`（1 个测试）：`load_models_file` 读取模型文档并解析相对 include，缺失文件返回 `LoaderError`。
+`crates/playact2-xml/tests/xml_models_file.rs` (1 test): `load_models_file` reads a model document and resolves relative includes; missing files return `LoaderError`.
 
-`crates/playact2-xml/tests/xml_strict_model.rs`（3 个测试）：
-- 默认宽松加载不要求模型端口重映射；
-- 严格模式下缺失必填 input/output/inout 端口报错（含子树 ID 与端口名）；
-- 严格模式接受显式重映射、非空/空默认值以及 `_autoremap="true"`。
+`crates/playact2-xml/tests/xml_strict_model.rs` (3 tests):
+- default lenient loading does not require model port remapping;
+- strict mode reports errors for missing required input/output/inout ports (including subtree ID and port name);
+- strict mode accepts explicit remapping, non-empty/empty default values, and `_autoremap="true"`.
 
-`crates/playact2-xml/tests/xml_reserved_attrs.rs`（2 个测试）：
-- `_description`/`_fullpath`/`_uid` 在节点与子树/BehaviorTree 上被接受且不进入端口（含实例化运行）；
-- 条件属性默认仍报错、启用后仅保留条件属性并忽略 `_description`。
+`crates/playact2-xml/tests/xml_reserved_attrs.rs` (2 tests):
+- `_description`/`_fullpath`/`_uid` are accepted on nodes and subtrees/BehaviorTree and do not enter ports (including instantiation and execution);
+- condition attributes still error by default; when enabled, only condition attributes are retained and `_description` is ignored.
 
-`crates/playact2-xml/tests/xml_model_metadata.rs`（3 个测试）：
-- `MetadataFields` 解析为按模型归属的扁平字段并保留 `models` 原值；
-- `MetadataFields` 写出往返、值转义与非法字段名报错；
-- 未知 `MetadataFields` 子元素与带子元素的 `Metadata` 报错。
+`crates/playact2-xml/tests/xml_model_metadata.rs` (3 tests):
+- `MetadataFields` is parsed into flat fields attributed to models, with original `models` values preserved;
+- `MetadataFields` writing round-trip, value escaping, and invalid field name errors;
+- errors for unknown `MetadataFields` child elements and `Metadata` with child elements.
 
-`crates/playact2-xml/tests/xml_include_resolver.rs`（3 个测试）：
-- 自定义 `IncludeResolver` 解析嵌套 include（传入 `base_dir`）并按 `canonical_id` 跳过循环包含；
-- 解析器错误原样传播；
-- `load_models` 同样通过自定义解析器合并被包含文档的模型。
+`crates/playact2-xml/tests/xml_include_resolver.rs` (3 tests):
+- custom `IncludeResolver` resolves nested includes (passing `base_dir`) and skips cyclic includes by `canonical_id`;
+- resolver errors propagate unchanged;
+- `load_models` likewise merges models from included documents through a custom resolver.
 
-`crates/playact2-xml/tests/xml_namespaces.rs`（2 个测试）：
-- 默认命名空间文档加载、模型解析与实例化运行；
-- 带前缀元素/属性（`BTCPP_format`/`ID`/`name`/模型与端口属性）加载，且命名空间声明不进入端口。
+`crates/playact2-xml/tests/xml_namespaces.rs` (2 tests):
+- default-namespace documents load, parse models, and instantiate/run;
+- prefixed elements/attributes (`BTCPP_format`/`ID`/`name`/model and port attributes) load, and namespace declarations do not enter ports.
 
-`crates/playact2-xml/tests/xml_validator.rs`（2 个测试）：
-- 自定义 `XmlValidator` 对根文档与每个被包含文档各调用一次（解析前）；
-- 被包含文档校验失败时错误中止加载，`load_models` 同样经过校验。
+`crates/playact2-xml/tests/xml_validator.rs` (2 tests):
+- a custom `XmlValidator` is called once each for the root document and every included document (before parsing);
+- when an included document fails validation, loading aborts with the error, and `load_models` also goes through validation.
 
-`crates/playact2-xml/tests/xml_document.rs`（2 个测试）：
-- `load_document` 返回主树与其余 `BehaviorTree` 定义（子树展开、模型/元数据附带，可 `register_subtrees` 注册）；
-- `load_document_file` 解析相对 `<include>` 并包含被包含文件中的子树定义。
+`crates/playact2-xml/tests/xml_document.rs` (2 tests):
+- `load_document` returns the main tree and remaining `BehaviorTree` definitions (with subtrees expanded, models/metadata attached, registrable via `register_subtrees`);
+- `load_document_file` resolves relative `<include>`s and includes subtree definitions from included files.
 
-`crates/playact2-xml/tests/xml_writer_namespaces.rs`（2 个测试）：
-- `XmlWriter::with_default_namespace` 写出 `xmlns` 并可被 `XmlLoader` 读回；
-- `write_node_models` 同样写出默认命名空间声明。
+`crates/playact2-xml/tests/xml_writer_namespaces.rs` (2 tests):
+- `XmlWriter::with_default_namespace` writes `xmlns` and can be read back by `XmlLoader`;
+- `write_node_models` also writes the default namespace declaration.

@@ -55,7 +55,7 @@ fn rotating_file_keeps_configured_number_of_backups() {
     assert_eq!(sequences(&backups[1]), vec![1, 2]);
     assert!(!backups[2].exists());
 
-    // 再一次轮转覆盖最旧备份，最多保留 2 个备份。
+    // Rotating once more overwrites the oldest backup, keeping at most 2 backups.
     logger.on_event(&ObserverEvent::TreeTickStarted { sequence: 7 });
     logger.on_event(&ObserverEvent::TreeTickStarted { sequence: 8 });
     logger.on_event(&ObserverEvent::TreeTickStarted { sequence: 9 });

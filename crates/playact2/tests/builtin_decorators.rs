@@ -123,9 +123,9 @@ fn repeat_fails_immediately_and_resets_counter() {
         ],
     );
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
-    assert_eq!(child.ticks(), 2); // 第一次成功 + 第二次失败
+    assert_eq!(child.ticks(), 2); // first success + second failure
 
-    // 失败会清零计数，因此需要再次成功 2 次
+    // Failure resets the count, so two more successes are needed
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(child.ticks(), 4);
 }
@@ -171,11 +171,11 @@ fn repeat_halt_resets_counter_and_child() {
         ],
     );
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
-    assert_eq!(child.ticks(), 2); // 1 次成功 + 1 次 Running
+    assert_eq!(child.ticks(), 2); // 1 success + 1 Running
     tree.halt().unwrap();
     assert_eq!(child.halts(), 1);
 
-    // 计数器被清零：需要再成功 2 次
+    // Counter is reset: two more successes are needed
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(child.ticks(), 4);
 }
@@ -250,7 +250,7 @@ fn retry_halt_resets_attempt_counter() {
     tree.halt().unwrap();
     assert_eq!(child.halts(), 1);
 
-    // 计数清零：还能再失败一次后成功（若计数未清零，第二次失败会直接判定失败）
+    // Counter is reset: one more failure is allowed before success (if the counter were not reset, the second failure would immediately fail)
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(child.ticks(), 4);
 }
@@ -296,7 +296,7 @@ fn subtree_halt_resets_child() {
 
 #[test]
 fn subtree_template_function_with_type_safe_key_remapping() {
-    // 子树模板函数：把目标 key 作为参数传入（编译期保证 Key<T> 类型一致）
+    // Subtree template function: passes the target key as a parameter (the compiler guarantees matching `Key<T>` types)
     fn move_subtree(target: Key<u32>) -> NodeBuilder {
         seq().named("MoveSub").child(
             node(MoveToNode {

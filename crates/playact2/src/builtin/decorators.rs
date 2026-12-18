@@ -1,5 +1,5 @@
-//! 装饰器节点：Inverter、ForceSuccess、ForceFailure、Repeat、RetryUntilSuccessful、SubTree
-//! （语义对照 BehaviorTree.CPP 4.11.2）。
+//! Decorator nodes: Inverter, ForceSuccess, ForceFailure, Repeat, RetryUntilSuccessful, SubTree
+//! (semantics aligned with BehaviorTree.CPP 4.11.2).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -133,7 +133,7 @@ pub struct Repeat {
 }
 
 impl Repeat {
-    /// `num_cycles` 为 -1 表示无限循环（需配合异步/可中断子节点使用）。
+    /// `num_cycles` of -1 means infinite looping (use with asynchronous/interruptible children).
     pub fn new(num_cycles: i32) -> Self {
         Self {
             num_cycles: Input::new(Key::new("num_cycles")).with_default(num_cycles),
@@ -197,7 +197,7 @@ pub struct RetryUntilSuccessful {
 }
 
 impl RetryUntilSuccessful {
-    /// `num_attempts` 为 -1 表示无限重试（需配合异步/可中断子节点使用）。
+    /// `num_attempts` of -1 means retry indefinitely (use with asynchronous/interruptible children).
     pub fn new(num_attempts: i32) -> Self {
         Self {
             max_attempts: Input::new(Key::new("num_attempts")).with_default(num_attempts),
@@ -304,7 +304,7 @@ impl Node for SubTree {
     }
 }
 
-/// 只执行一次子节点；完成后默认跳过，或按配置重复返回首次完成的状态。
+/// Runs the child once; after completion, skips by default or repeatedly returns the first completion status if configured.
 #[derive(Debug)]
 pub struct RunOnce {
     pub(crate) then_skip: Input<bool>,
@@ -372,7 +372,7 @@ impl Node for RunOnce {
     }
 }
 
-/// 持续 tick 子节点：子节点 Success 时复位并返回 Running，Failure 时返回 Failure。
+/// Keeps ticking the child: resets and returns Running when the child returns Success, and returns Failure when it returns Failure.
 #[derive(Debug, Default)]
 pub struct KeepRunningUntilFailure;
 
@@ -414,7 +414,7 @@ impl Node for KeepRunningUntilFailure {
     }
 }
 
-/// 超时装饰器：基于注入的 `Clock` 在 tick 边界检查超时并 halt 子节点（同步模型中不能抢占正在执行的 tick）。
+/// Timeout decorator: uses the injected `Clock` to check for a timeout at tick boundaries and halts the child (in the synchronous model it cannot preempt an in-progress tick).
 #[derive(Debug)]
 pub struct Timeout {
     pub(crate) msec: Input<u64>,
@@ -502,7 +502,7 @@ impl Node for Timeout {
     }
 }
 
-/// 延迟装饰器：等待 `msec` 后才首次 tick 子节点（基于注入的 `Clock`）。
+/// Delay decorator: waits `msec` before first ticking the child (based on the injected `Clock`).
 #[derive(Debug)]
 pub struct Delay {
     pub(crate) msec: Input<u64>,

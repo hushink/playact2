@@ -1,4 +1,4 @@
-//! `TreeDefinition` → `NodeBuilder` / `Tree` 的实例化桥接（由 `Factory` 按 manifest 驱动）。
+//! Instantiation bridge from `TreeDefinition` to `NodeBuilder` / `Tree` (driven by `Factory` via manifests).
 
 use std::collections::HashMap;
 
@@ -13,15 +13,15 @@ const MAX_RUNTIME_DEFINITION_DEPTH: usize = 256;
 const MAX_RUNTIME_EXPANDED_NODES: usize = 100_000;
 
 impl Factory {
-    /// 递归把格式无关的节点定义实例化为 `NodeBuilder`。
+    /// Recursively instantiates a format-agnostic node definition into a `NodeBuilder`.
     ///
-    /// - 端口列表中以下划线开头的保留条件属性（`_failureIf`、`_onSuccess` 等）会被剥离并按
-    ///   规范顺序编译为 Guard/Hook（需要先通过 [`Factory::set_condition_compiler`] 注入编译器）。
-    /// - `SubTreeRef` 按 `tree_id` 在已注册的子树定义（[`Factory::register_tree_definition`]）中查找，
-    ///   展开为 `SubTree` 包装节点 + 子树根；检测递归引用；端口重映射默认拒绝，启用
-    ///   [`Factory::set_runtime_subtree_remapping`] 后支持。
-    /// - 匹配到 [`Factory::add_node_substitution`] / [`Factory::add_node_type_substitution`] 规则的节点
-    ///   会被替换（见对应方法文档）。
+    /// - Reserved condition attributes in the port list whose names start with an underscore (`_failureIf`, `_onSuccess`, etc.) are stripped and
+    ///   compiled as guards/hooks in canonical order (requires a compiler injected via [`Factory::set_condition_compiler`]).
+    /// - `SubTreeRef` is looked up by `tree_id` among registered subtree definitions ([`Factory::register_tree_definition`]),
+    ///   expanded into a `SubTree` wrapper node plus the subtree root; recursive references are detected; port remapping is rejected by default
+    ///   and supported after enabling [`Factory::set_runtime_subtree_remapping`].
+    /// - Nodes matching a [`Factory::add_node_substitution`] / [`Factory::add_node_type_substitution`] rule
+    ///   are replaced (see the respective method docs).
     pub fn build_definition(&self, def: &NodeDef) -> Result<NodeBuilder, Error> {
         let mut budget = MAX_RUNTIME_EXPANDED_NODES;
         self.build_definition_inner(def, &mut Vec::new(), &HashMap::new(), "", 0, &mut budget)
@@ -299,12 +299,12 @@ impl Factory {
         Ok(builder)
     }
 
-    /// 把 `TreeDefinition` 实例化为可运行的 `Tree`（使用默认 Clock/Executor/无 Observer）。
+    /// Instantiates a `TreeDefinition` into a runnable `Tree` (using the default Clock/Executor and no Observer).
     pub fn instantiate_tree(&self, def: &TreeDefinition) -> Result<Tree, Error> {
         self.instantiate_tree_with(def, |builder| builder)
     }
 
-    /// 使用配置回调定制 `TreeBuilder`（注入 Clock/Executor/Observer/Blackboard）后实例化。
+    /// Instantiates after customizing the `TreeBuilder` with a configuration callback (injecting Clock/Executor/Observer/Blackboard).
     pub fn instantiate_tree_with<F>(
         &self,
         def: &TreeDefinition,

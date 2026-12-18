@@ -1,4 +1,4 @@
-//! 叶子动作节点：AlwaysSuccess、AlwaysFailure、Sleep、SetBlackboard、UnsetBlackboard、WasEntryUpdated。
+//! Leaf action nodes: AlwaysSuccess, AlwaysFailure, Sleep, SetBlackboard, UnsetBlackboard, WasEntryUpdated.
 
 use std::time::{Duration, Instant};
 
@@ -114,10 +114,10 @@ enum ValueSource {
     Literal(String),
 }
 
-/// 把 `value` 写入（或复制到）`output_key` 指定的黑板条目。
+/// Writes `value` to (or copies it into) the `output_key` blackboard entry.
 ///
-/// `value` 为 `{source_key}` 时连同类型复制源条目；为字面量时写入目标条目：
-/// 目标不存在则创建 `String`，目标已存在则按目标当前类型解析（支持 `PortValue` 内建类型）。
+/// When `value` is `{source_key}`, copies the source entry along with its type; when it is a literal, writes it to the target entry:
+/// creates a `String` if the target does not exist, or parses the literal using the target's current type if it does (supports built-in `PortValue` types).
 #[derive(Debug)]
 pub struct SetBlackboard {
     output_key: Input<String>,
@@ -125,7 +125,7 @@ pub struct SetBlackboard {
 }
 
 impl SetBlackboard {
-    /// 以目标条目名和值（`{source_key}` 或字面量）创建节点。
+    /// Creates a node from an output entry name and a value (`{source_key}` or a literal).
     pub fn new(output_key: impl Into<String>, value: impl Into<String>) -> Self {
         let raw = value.into();
         let source = match resolve_port_pointer(&raw, "value") {
@@ -311,14 +311,14 @@ impl Node for SetBlackboard {
     }
 }
 
-/// 移除指定黑板条目；条目不存在也返回 `Success`。
+/// Removes the specified blackboard entry; returns `Success` even if the entry does not exist.
 #[derive(Debug)]
 pub struct UnsetBlackboard {
     key: Input<String>,
 }
 
 impl UnsetBlackboard {
-    /// 以条目名创建节点。
+    /// Creates a node from an entry name.
     pub fn new(key: impl Into<String>) -> Self {
         let mut input = Input::new(Key::new("key"));
         input.set_default(key.into());
@@ -357,7 +357,7 @@ impl Node for UnsetBlackboard {
     }
 }
 
-/// 当指定条目自上次本节点 tick 以来被写入过时返回 `Success`，否则（或条目不存在）返回 `Failure`。
+/// Returns `Success` if the entry has been written since this node's previous tick; otherwise (or if the entry does not exist) returns `Failure`.
 #[derive(Debug)]
 pub struct WasEntryUpdated {
     entry_key: String,

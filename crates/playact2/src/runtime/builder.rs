@@ -1,4 +1,4 @@
-//! 类型安全树构建器：`NodeBuilder`（节点片段）与 `TreeBuilder`（组装 + 注入依赖）。
+//! Type-safe tree builder: `NodeBuilder` (node fragments) and `TreeBuilder` (assembly + dependency injection).
 
 use crate::api::{
     Blackboard, BuildError, Clock, Error, Executor, Guard, Hook, Node, NodeId, NodeState, Observer,
@@ -7,7 +7,7 @@ use crate::api::{
 use crate::runtime::engine::Slot;
 use crate::runtime::tree::Tree;
 
-/// 节点构建片段：节点实例 + 子节点 + guard/hook + 实例名。
+/// Node build fragment: node instance + children + guards/hooks + instance name.
 pub struct NodeBuilder {
     pub(crate) node: Box<dyn Node>,
     pub(crate) name: String,
@@ -17,7 +17,7 @@ pub struct NodeBuilder {
 }
 
 impl NodeBuilder {
-    /// 包装一个节点实例；默认实例名取 Rust 类型短名。
+    /// Wraps a node instance; the default instance name is the Rust type's short name.
     pub fn new<N: Node>(node: N) -> Self {
         Self {
             node: Box::new(node),
@@ -28,7 +28,7 @@ impl NodeBuilder {
         }
     }
 
-    /// 包装一个类型擦除的节点实例（例如 `Factory::build` 的返回值）。
+    /// Wraps a type-erased node instance (for example, the result of `Factory::build`).
     pub fn from_boxed(node: Box<dyn Node>, name: String) -> Self {
         Self {
             node,
@@ -39,32 +39,32 @@ impl NodeBuilder {
         }
     }
 
-    /// 设置节点实例名（用于路径与快照）。
+    /// Sets the node instance name (used for paths and snapshots).
     pub fn named(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
     }
 
-    /// 附加一个子节点片段。
+    /// Attaches a child fragment.
     pub fn child(mut self, child: NodeBuilder) -> Self {
         self.children.push(child);
         self
     }
 
-    /// 附加前置 guard。
+    /// Attaches a precondition guard.
     pub fn with_guard(mut self, guard: Box<dyn Guard>) -> Self {
         self.guards.push(guard);
         self
     }
 
-    /// 附加 hook。
+    /// Attaches a hook.
     pub fn with_hook(mut self, hook: Box<dyn Hook>) -> Self {
         self.hooks.push(hook);
         self
     }
 }
 
-/// 简洁入口：`node(MyAction::new(...))`。
+/// Concise entry point: `node(MyAction::new(...))`.
 pub fn node<N: Node>(node: N) -> NodeBuilder {
     NodeBuilder::new(node)
 }
@@ -74,7 +74,7 @@ fn short_type_name<T: ?Sized>() -> &'static str {
     full.rsplit("::").next().unwrap_or(full)
 }
 
-/// 组装 `Tree` 并注入依赖（观察者、时钟、执行器、黑板）。
+/// Assembles a `Tree` and injects dependencies (observers, clock, executor, blackboard).
 #[derive(Default)]
 pub struct TreeBuilder {
     observers: Vec<Box<dyn Observer>>,
@@ -88,31 +88,31 @@ impl TreeBuilder {
         Self::default()
     }
 
-    /// 注入观察者（可多次调用）。
+    /// Injects an observer (may be called multiple times).
     pub fn with_observer(mut self, observer: Box<dyn Observer>) -> Self {
         self.observers.push(observer);
         self
     }
 
-    /// 注入时钟（默认 `SystemClock`）。
+    /// Injects a clock (defaults to `SystemClock`).
     pub fn with_clock(mut self, clock: Box<dyn Clock>) -> Self {
         self.clock = Some(clock);
         self
     }
 
-    /// 注入执行器（默认 `ThreadExecutor`）。
+    /// Injects an executor (defaults to `ThreadExecutor`).
     pub fn with_executor(mut self, executor: Box<dyn Executor>) -> Self {
         self.executor = Some(executor);
         self
     }
 
-    /// 注入初始黑板。
+    /// Injects the initial blackboard.
     pub fn with_blackboard(mut self, blackboard: Blackboard) -> Self {
         self.blackboard = Some(blackboard);
         self
     }
 
-    /// 校验结构并构建 `Tree`。
+    /// Validates the structure and builds the `Tree`.
     pub fn build(self, root: NodeBuilder) -> Result<Tree, Error> {
         let mut slots = Vec::new();
         let root_id = insert_node(root, None, &mut slots, 1)?;

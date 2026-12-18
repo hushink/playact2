@@ -1,13 +1,13 @@
-//! 脚本错误类型。
+//! Script error types.
 
 use std::fmt;
 
-/// 脚本解析或执行错误。
+/// Script parse or execution error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptError {
-    /// 词法/语法错误（含复杂度限制）。
+    /// Lexical/syntax error (including complexity limits).
     Parse(String),
-    /// 求值/变量/类型错误。
+    /// Evaluation/variable/type error.
     Eval(String),
 }
 

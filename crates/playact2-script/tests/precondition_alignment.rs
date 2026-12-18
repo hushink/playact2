@@ -41,7 +41,7 @@ fn precondition_supports_blackboard_script_pointer() {
         .unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 
-    // 修改黑板上的脚本后，下一次激活按新脚本求值。
+    // After modifying the script on the blackboard, the next activation evaluates the new script.
     tree.set_blackboard(&Key::<String>::new("cond"), "A == 2".into())
         .unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);

@@ -1,6 +1,6 @@
-//! 闭包/带端口简易节点注册示例：无需为每个动作定义结构体。
+//! Closure and ported simple node registration example: no need to define a struct for every action.
 //!
-//! 运行：`cargo run -p playact2 --example simple_nodes`
+//! Run: `cargo run -p playact2 --example simple_nodes`
 
 use playact2::*;
 
@@ -13,7 +13,7 @@ fn main() -> Result<(), Error> {
     let mut factory = Factory::new();
     factory.register_builtins()?;
 
-    // 无端口闭包动作：直接读写黑板。
+    // Closure action without ports: reads and writes the blackboard directly.
     factory.register_simple_action("IncCounter", |ctx| {
         let current = ctx
             .blackboard()
@@ -26,7 +26,7 @@ fn main() -> Result<(), Error> {
         Ok(Status::Success)
     })?;
 
-    // 带端口闭包动作：端口支持字面量与 `{key}` 黑板指针。
+    // Closure action with ports: ports support literals and `{key}` blackboard pointers.
     factory.register_simple_action_with_ports(
         NodeManifestInfo::new("Adder", NodeKind::Action, ACTION_PORTS),
         |ctx, ports| {

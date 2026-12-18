@@ -1,4 +1,4 @@
-//! 真实运行时内核：按 docs/design/milestone-1-abstractions.md 第 4 节实现 tick/halt 状态机。
+//! Core runtime engine: implements the tick/halt state machine according to Section 4 of docs/design/milestone-1-abstractions.md.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};

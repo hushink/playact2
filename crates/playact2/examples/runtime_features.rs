@@ -1,7 +1,7 @@
-//! 运行时能力综合示例：注入时钟、观察者、运行期 Guard/Hook、快照、备份/恢复、
-//! 访问器与可中断 sleep。
+//! Runtime feature tour: injected clock, observers, runtime Guard/Hook, snapshots, backup/restore,
+//! accessors, and interruptible sleep.
 //!
-//! 运行：`cargo run -p playact2 --example runtime_features`
+//! Run: `cargo run -p playact2 --example runtime_features`
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,20 +53,20 @@ fn main() -> Result<(), Error> {
         .build(seq().named("root").child(sleep(50)).child(always_success()))
         .unwrap();
 
-    // 注入时钟：第一次 tick 处于 Running，推进 50ms 后完成。
+    // Injected clock: the first tick is Running; advancing 50ms lets it complete.
     assert_eq!(tree.tick_once()?, NodeState::Running);
     clock.advance(Duration::from_millis(50));
     assert_eq!(tree.tick_once()?, NodeState::Success);
     println!("observer events: {}", events.load(Ordering::SeqCst));
 
-    // 快照与访问器。
+    // Snapshots and accessors.
     let snapshot = tree.tree_snapshot();
     println!("tree snapshot: {} node(s)", snapshot.nodes.len());
     let mut paths = Vec::new();
     tree.apply_visitor(|node| paths.push(node.full_path.clone()));
     println!("visited: {paths:?}");
 
-    // 黑板备份/恢复。
+    // Blackboard backup/restore.
     tree.set_blackboard(&Key::<i32>::new("x"), 1)?;
     let backup = tree.blackboard_backup();
     tree.set_blackboard(&Key::<i32>::new("x"), 99)?;
@@ -74,7 +74,7 @@ fn main() -> Result<(), Error> {
     assert_eq!(tree.blackboard().get(&Key::<i32>::new("x"))?, Some(1));
     println!("restored x = 1");
 
-    // 运行期追加 Guard / Hook 并移除。
+    // Add and remove runtime Guard/Hook.
     let root = tree.root_id();
     let guard_id = tree.add_guard_with_id(root, Box::new(SkipGuard))?;
     assert_eq!(tree.tick_once()?, NodeState::Skipped);
@@ -91,7 +91,7 @@ fn main() -> Result<(), Error> {
     println!("hook log: {:?}", log.lock().unwrap());
     tree.remove_hook(root, hook_id)?;
 
-    // 可中断 sleep：另一线程发出唤醒信号。
+    // Interruptible sleep: another thread emits a wake-up signal.
     let signal = tree.wake_up_signal();
     let handle = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(10));

@@ -1,14 +1,14 @@
-//! 决策与执行分离使用案例：行为树负责“下一步做什么”，后台执行器负责“把事做完”。
+//! Decision/execution separation use case: the behavior tree decides "what to do next", while the background executor handles "getting it done".
 //!
-//! 场景：仓储机器人完成一次补给任务。
-//! - **决策层（行为树）**：`ReactiveFallback` + 条件节点读取黑板状态，决定当前优先级最高的命令；
-//! - **执行层（后台任务）**：`AsyncNodeAdapter` 动作节点通过 `ctx.executor()` 把耗时/延迟任务
-//!   交给 `ThreadExecutor` 后台线程执行，树 tick 只做非阻塞轮询；
-//! - **桥接层（AsyncActionNode）**：负责 start/poll/cancel，把执行结果与进度写回黑板；
-//! - 长时任务（充电、搬运）执行期间可被更高优先级决策（紧急中止）抢占，`halt` 会触发协作式取消；
-//! - 延迟任务通过 `delay()` 装饰器延迟启动，然后交给后台执行器完成。
+//! Scenario: a warehouse robot completes a restocking mission.
+//! - **Decision layer (behavior tree)**: `ReactiveFallback` + condition nodes read blackboard state to choose the highest-priority command;
+//! - **Execution layer (background tasks)**: `AsyncNodeAdapter` action nodes use `ctx.executor()` to hand long-running/delayed tasks
+//!   to background threads of `ThreadExecutor`; tree ticks only perform non-blocking polling;
+//! - **Bridge layer (AsyncActionNode)**: handles start/poll/cancel and writes execution results and progress back to the blackboard;
+//! - Long-running tasks (charging, cargo handling) can be preempted by higher-priority decisions (emergency abort) during execution; `halt` triggers cooperative cancellation;
+//! - Delayed tasks start after a delay via the `delay()` decorator, then finish on the background executor.
 //!
-//! 运行：`cargo run -p playact2 --example decision_execution_split`
+//! Run: `cargo run -p playact2 --example decision_execution_split`
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,7 @@ fn log_event(log: &EventLog, line: impl Into<String>) {
 }
 
 // ---------------------------------------------------------------------------
-// 决策层：纯条件节点（只读黑板，不做任何阻塞/耗时操作）
+// Decision layer: pure condition nodes (read-only blackboard, no blocking/long-running work)
 // ---------------------------------------------------------------------------
 
 struct FlagIs {
@@ -60,7 +60,7 @@ impl Node for FlagIs {
 }
 
 // ---------------------------------------------------------------------------
-// 执行层：后台任务描述与结果
+// Execution layer: background task descriptions and results
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +89,7 @@ enum JobOutcome {
 }
 
 // ---------------------------------------------------------------------------
-// 桥接层：把后台任务适配为行为树可 tick 的异步动作节点
+// Bridge layer: adapts background tasks into async action nodes tickable by the behavior tree
 // ---------------------------------------------------------------------------
 
 struct AsyncCommand {
@@ -145,7 +145,7 @@ impl AsyncCommand {
                     .set(&Key::<bool>::new("delivered"), true)?;
             }
             CommandKind::EmergencyAbort => {
-                // 紧急中止完成后解除告警，决策层会自动恢复未完成任务。
+                // After an emergency abort completes, clears the alarm; the decision layer automatically resumes unfinished tasks.
                 ctx.blackboard_mut()
                     .set(&Key::<bool>::new("emergency"), false)?;
             }
@@ -234,7 +234,7 @@ impl AsyncCommand {
     }
 }
 
-/// 带取消句柄的 `AsyncCommand` 包装（演示 halt 时真正通知后台任务取消）。
+/// `AsyncCommand` wrapper with a cancellation handle (demonstrates that halt really notifies the background task to cancel).
 struct CancellableAsyncCommand {
     inner: AsyncCommand,
     running_task: Option<Box<dyn Task>>,
@@ -268,7 +268,7 @@ impl AsyncActionNode for CancellableAsyncCommand {
                 format!("[bridge] {} cancel requested", self.inner.kind.name()),
             );
         }
-        // 后台线程观察到 CancelToken 后自行退出；清空当前活动任务展示。
+        // The background thread exits on its own after observing the CancelToken; clear the current active task display.
         self.inner.cancel_cleanup(ctx);
         Ok(())
     }
@@ -310,8 +310,8 @@ fn read_job(tree: &Tree) -> String {
 fn main() -> Result<(), Error> {
     let log: EventLog = Arc::new(Mutex::new(Vec::new()));
 
-    // 决策层：ReactiveFallback 每 tick 重新评估优先级。
-    // 注意：树中不包含任何 sleep/阻塞逻辑，只负责提交/轮询/取消命令。
+    // Decision layer: ReactiveFallback re-evaluates priorities on every tick.
+    // Note: the tree contains no sleep/blocking logic; it only submits/polls/cancels commands.
     let decision_tree = reactive_fallback()
         .named("mission_decision")
         .child(
@@ -351,7 +351,7 @@ fn main() -> Result<(), Error> {
                 .child(node(FlagIs::new("charge_ready", true)))
                 .child(node(FlagIs::new("cargo_ready", true)))
                 .child(node(FlagIs::new("delivered", false)))
-                // 延迟启动：先由决策层等待 40ms，再提交后台执行器执行 100ms。
+                // Delayed start: the decision layer waits 40ms first, then submits to the background executor for 100ms.
                 .child(delay(40).named("delivery_delay").child(command(
                     CommandKind::DeliverCargo,
                     Duration::from_millis(100),
@@ -402,7 +402,7 @@ fn main() -> Result<(), Error> {
             if job.is_empty() { "-" } else { job.as_str() }
         );
 
-        // 打印本轮执行层/桥接层产生的新日志
+        // Print new logs produced by the execution/bridge layers this round
         {
             let entries = log.lock().unwrap();
             for line in &entries[print_cursor..] {
@@ -421,8 +421,8 @@ fn main() -> Result<(), Error> {
             )));
         }
 
-        // 外部事件注入：在“搬运货物”长任务运行期间触发紧急告警，
-        // 观察决策层如何在下一 tick 抢占并取消正在执行的长时任务。
+        // External event injection: while the long "collect cargo" task is running, trigger an emergency alarm,
+        // and observe how the decision layer preempts and cancels the running long task on the next tick.
         if job == "collect_cargo" {
             collect_ticks += 1;
             if collect_ticks == 2 && !emergency_sent {
@@ -432,7 +432,7 @@ fn main() -> Result<(), Error> {
             }
         }
 
-        // 宿主轮询间隔：长任务由后台线程推进，树 tick 保持轻量非阻塞。
+        // Host polling interval: long tasks progress on background threads, keeping tree ticks lightweight and non-blocking.
         std::thread::sleep(Duration::from_millis(10));
     }
 

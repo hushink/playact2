@@ -135,7 +135,7 @@ fn root_subtree_ref_and_builder_condition_compatibility() {
     assert!(tree.node_id("Root/Sequence/AlwaysSuccess").is_some());
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 
-    // 通过 build_definition 直接构建 SubTreeRef 也可用。
+    // Building a SubTreeRef directly through build_definition also works.
     let builder = factory
         .build_definition(&NodeDef::subtree_ref("Root"))
         .unwrap();

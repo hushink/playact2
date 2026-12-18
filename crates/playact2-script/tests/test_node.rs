@@ -103,7 +103,7 @@ fn test_node_return_status_script_resolves_status_names_numbers_and_enums() {
         .unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
 
-    // 字符串状态名与数字状态值。
+    // String status names and numeric status values.
     let string_status =
         TestNode::new(TestNodeConfig::new(Status::Failure).with_return_status_script("'SKIPPED'"))
             .unwrap();
@@ -116,7 +116,7 @@ fn test_node_return_status_script_resolves_status_names_numbers_and_enums() {
     let mut tree = TreeBuilder::new().build(node(alias_status)).unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
 
-    // 返回状态脚本中的状态别名覆盖同名自定义枚举；完成脚本只看到自定义枚举。
+    // Status aliases in the return status script override same-named custom enums; completion scripts see only custom enums.
     let base = Arc::new(ScriptEnums::new().with_enum("SUCCESS", 99));
     let config = TestNodeConfig::new(Status::Failure)
         .with_return_status_script("SUCCESS")
@@ -153,7 +153,7 @@ fn test_node_return_status_script_errors_and_parse_errors() {
         assert!(err.to_string().contains(needle), "{script} => {err}");
     }
 
-    // 完成脚本不包含状态别名；引用 SUCCESS 会作为未知变量报错。
+    // Completion scripts do not include status aliases; referencing SUCCESS errors as an unknown variable.
     let node_instance =
         TestNode::new(TestNodeConfig::new(Status::Success).with_post_script("seen := SUCCESS"))
             .unwrap();
@@ -188,7 +188,7 @@ fn test_node_async_delay_uses_clock_runs_once_then_halt_resets() {
         Some(1)
     );
 
-    // 第二次激活重新等待异步延迟并在完成后再次执行 post script。
+    // The second activation waits for the async delay again and runs the post script again after completion.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     assert_eq!(
         tree.blackboard().get(&Key::<i32>::new("done")).unwrap(),
@@ -201,7 +201,7 @@ fn test_node_async_delay_uses_clock_runs_once_then_halt_resets() {
         Some(2)
     );
 
-    // halt 清除等待中的延迟状态，下次 tick 重新开始计时。
+    // halt clears the pending delay state; the next tick restarts timing.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     tree.halt().unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);

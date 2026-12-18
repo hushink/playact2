@@ -1,57 +1,57 @@
-name: 文档问题
-description: 报告使用指南、crate README、示例或设计文档的错误与缺失
+name: Documentation issue
+description: Report errors or gaps in the usage guide, crate READMEs, examples, or design docs
 title: "[Docs]: "
 labels: ["type: docs", "status: needs triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        **提交前请确认**
-        - 已搜索现有 issue，确认没有重复报告。
-        - 安全漏洞请通过私下报告链接提交，不要创建公开 issue。
+        **Before submitting**
+        - Search existing issues to confirm this is not a duplicate.
+        - Report security vulnerabilities through the private reporting link instead of opening a public issue.
 
   - type: input
     id: location
     attributes:
-      label: 文档位置
-      description: 文件路径、章节标题或示例名称。
-      placeholder: "docs/usage.md 或 crates/playact2/README.md"
+      label: Documentation location
+      description: File path, section heading, or example name.
+      placeholder: "docs/usage.md or crates/playact2/README.md"
     validations:
       required: true
 
   - type: dropdown
     id: kind
     attributes:
-      label: 问题类型
+      label: Issue type
       options:
-        - 内容错误或不准确
-        - 缺失内容
-        - 示例无法运行
-        - 翻译或措辞
-        - 其他
+        - Incorrect or inaccurate content
+        - Missing content
+        - Example does not run
+        - Translation or wording
+        - Other
     validations:
       required: true
 
   - type: textarea
     id: problem
     attributes:
-      label: 问题或缺失内容
-      description: 当前文档写了什么或缺少什么？期望读者了解什么？
+      label: Problem or missing content
+      description: What does the documentation currently say or omit? What should readers understand?
     validations:
       required: true
 
   - type: textarea
     id: suggestion
     attributes:
-      label: 建议修改
-      description: 可附上建议措辞、示例代码或相关参考链接。
+      label: Suggested change
+      description: Include suggested wording, example code, or relevant reference links if available.
     validations:
       required: false
 
   - type: checkboxes
     id: checks
     attributes:
-      label: 检查清单
+      label: Checklist
       options:
-        - label: 我搜索了现有 issue，确认没有重复。
+        - label: I searched existing issues and confirmed this is not a duplicate.
           required: true

@@ -1,8 +1,10 @@
-# SubTreeRef 运行时解析
+# SubTreeRef Runtime Resolution
 
-补齐 `NodeDefKind::SubTreeRef { tree_id }` 在 `Factory::build_definition` / `Factory::instantiate_tree` 中的运行时解析：
-通过工厂注册的子树定义把引用展开为 `SubTree` 包装节点 + 子树根，使配置格式（JSON/YAML/TOML/RON）与手工构造的
-格式化 IR 可以直接表达子树复用（XML 加载器仍在加载期展开子树，不受影响）。
+English | [简体中文](subtree-runtime.zh-CN.md)
+
+Completes runtime resolution of `NodeDefKind::SubTreeRef { tree_id }` in `Factory::build_definition` / `Factory::instantiate_tree`:
+through subtree definitions registered in the factory, references are expanded into a `SubTree` wrapper node + subtree root, so that configuration formats (JSON/YAML/TOML/RON) and manually constructed
+formatted IR can directly express subtree reuse (the XML loader still expands subtrees at load time and is unaffected).
 
 ## Factory API
 
@@ -25,65 +27,65 @@ let def = TreeDefinition::new(
 let tree = factory.instantiate_tree(&def)?;
 ```
 
-- `Factory::register_tree_definition(TreeDefinition) -> Result<(), LoaderError>`：按 `def.id` 注册子树定义；重复 ID 返回错误。
-- `Factory::tree_definition(&self, id: &str) -> Option<&TreeDefinition>`：查询已注册定义。
-- `Factory::tree_definition_ids(&self) -> Vec<&str>`：按 ID 排序返回所有已注册子树定义 ID。
-- `Factory::unregister_tree_definition(&mut self, id: &str) -> bool`：移除子树定义（返回是否存在并被移除）；之后引用该 ID 的 `SubTreeRef` 实例化会报未知子树错误，可重新注册。
-- `Factory::registered_names(&self) -> Vec<&str>`：按名称排序返回所有已注册节点名。
-- `Factory::unregister(&mut self, name: &str) -> bool`：移除节点注册（返回是否存在并被移除）；之后 `contains` / `manifest` / `node_models` / `build` / 实例化均不再包含该节点，可重新注册。
-- `Factory::set_runtime_subtree_remapping(bool)`：启用/禁用运行期 `SubTreeRef` 端口重映射（默认禁用）。
-- `Factory::set_strict_subtree_ports(bool)`：启用/禁用运行期 `SubTree` 模型必填端口校验（默认禁用）。
-- `build_definition(&NodeDef)` / `instantiate_tree(&TreeDefinition)` 解析 `SubTreeRef`。
+- `Factory::register_tree_definition(TreeDefinition) -> Result<(), LoaderError>`: registers a subtree definition by `def.id`; duplicate IDs return an error.
+- `Factory::tree_definition(&self, id: &str) -> Option<&TreeDefinition>`: looks up a registered definition.
+- `Factory::tree_definition_ids(&self) -> Vec<&str>`: returns all registered subtree definition IDs sorted by ID.
+- `Factory::unregister_tree_definition(&mut self, id: &str) -> bool`: removes a subtree definition (returns whether it existed and was removed); instantiating a `SubTreeRef` referencing that ID afterwards reports an unknown subtree error; it can be registered again.
+- `Factory::registered_names(&self) -> Vec<&str>`: returns all registered node names sorted by name.
+- `Factory::unregister(&mut self, name: &str) -> bool`: removes a node registration (returns whether it existed and was removed); afterwards `contains` / `manifest` / `node_models` / `build` / instantiation no longer include that node; it can be registered again.
+- `Factory::set_runtime_subtree_remapping(bool)`: enables/disables runtime `SubTreeRef` port remapping (disabled by default).
+- `Factory::set_strict_subtree_ports(bool)`: enables/disables mandatory port validation for the runtime `SubTree` model (disabled by default).
+- `build_definition(&NodeDef)` / `instantiate_tree(&TreeDefinition)` resolve `SubTreeRef`.
 
-## 展开规则
+## Expansion Rules
 
-`NodeDef::subtree_ref("Sub").with_instance_name("call")` 展开为与 XML 加载器一致的节点结构：
+`NodeDef::subtree_ref("Sub").with_instance_name("call")` expands to the same node structure as the XML loader:
 
 ```text
 SubTree(name="call", ports={ID="Sub"})
-└── <Sub 定义的根节点及其子树>
+└── <root node and subtree defined by Sub>
 ```
 
-- 包装节点使用已注册的 `SubTree` 节点（`Factory::register_builtins` 提供；若未注册 `SubTree` 则返回未知节点错误）。
-- 包装节点实例名取 `SubTreeRef.instance_name`，缺省为 `tree_id`（与 XML 展开规则一致）。
-- 包装节点的子节点为子树定义根节点的递归构建结果；子树内部的 `SubTreeRef`、条件属性、节点端口等全部正常处理。
-- 子树定义可在同一棵树中被多次引用（每次引用独立构建包装节点与子树实例）。
-- **端口重映射（opt-in）**：调用 `Factory::set_runtime_subtree_remapping(true)` 后，`SubTreeRef` 上的普通端口作为子树内 `{port}` 指针的替换规则：
-  - 值为 `{name}` 指针时替换为映射值，其它值为字面量；
-  - 嵌套子树的重映射逐层复合（外层先作用于内层 `SubTreeRef` 的端口值）；
-  - 重映射只作用于属性端口（`ports`），不影响脚本条件属性脚本文本；
-  - `SubTreeRef` 上的条件属性（`_failureIf`、`_onSuccess` 等）保留并编译到 `SubTree` 包装节点上（需要 `Factory::set_condition_compiler`）。
-- **子树模型端口默认值/必填校验（opt-in）**：注册的子树定义可在其 `models` 中声明 `SubTree` 模型（`NodeModelKind::SubTree`，ID 等于子树 ID）：
-  - 启用运行期重映射时，未显式重映射且带 `default` 的模型端口按默认值参与重映射（默认值中的 `{name}` 与上层重映射复合）；显式重映射优先；
-  - 启用 `Factory::set_strict_subtree_ports(true)` 后，未显式重映射且无 `default` 的模型端口返回 `LoaderError`（信息包含子树 ID 与端口名）。
-- 默认未启用重映射时，带端口的 `SubTreeRef` 仍返回错误（向后兼容）。
+- The wrapper node uses the registered `SubTree` node (provided by `Factory::register_builtins`; if `SubTree` is not registered, an unknown node error is returned).
+- The wrapper node's instance name comes from `SubTreeRef.instance_name`, defaulting to `tree_id` (consistent with XML expansion rules).
+- The wrapper node's child is the recursively built root node of the subtree definition; `SubTreeRef`s, condition attributes, node ports, etc. inside the subtree are all handled normally.
+- A subtree definition can be referenced multiple times in the same tree (each reference builds its own wrapper node and subtree instance independently).
+- **Port remapping (opt-in)**: after calling `Factory::set_runtime_subtree_remapping(true)`, ordinary ports on `SubTreeRef` act as substitution rules for `{port}` pointers inside the subtree:
+  - a `{name}` pointer value is replaced by the mapped value, while other values are literals;
+  - remapping composes layer by layer through nested subtrees (the outer layer applies first to the `SubTreeRef` port values of the inner layer);
+  - remapping only applies to attribute ports (`ports`), not to script condition attribute script text;
+  - condition attributes on `SubTreeRef` (`_failureIf`, `_onSuccess`, etc.) are preserved and compiled onto the `SubTree` wrapper node (requires `Factory::set_condition_compiler`).
+- **Subtree model port defaults/mandatory validation (opt-in)**: a registered subtree definition can declare a `SubTree` model in its `models` (`NodeModelKind::SubTree`, ID equal to the subtree ID):
+  - when runtime remapping is enabled, model ports not explicitly remapped and having a `default` participate in remapping with their default values (a `{name}` in the default value composes with upper-layer remapping); explicit remapping takes precedence;
+  - after enabling `Factory::set_strict_subtree_ports(true)`, model ports that are not explicitly remapped and have no `default` return `LoaderError` (message includes the subtree ID and port name).
+- When remapping is not enabled (the default), a `SubTreeRef` with ports still returns an error (backward compatibility).
 
-## 错误
+## Errors
 
-| 情况 | `LoaderError` 信息 |
+| Case | `LoaderError` message |
 |---|---|
-| 未注册的 `tree_id` | `unknown subtree '<id>'; register it with Factory::register_tree_definition` |
-| 递归引用（含自引用） | `recursive subtree reference detected: A -> B -> A` |
-| 默认禁用重映射时 `SubTreeRef` 携带端口 | `SubTreeRef '<id>' with port remapping is not supported at instantiation; expand/remap it in the loader or enable Factory::set_runtime_subtree_remapping` |
-| 严格端口校验下缺少模型必填端口 | `subtree '<id>' is missing mandatory port '<port>' declared in <TreeNodesModel>` |
-| 重复注册同一 ID | `tree definition '<id>' is already registered` |
+| Unregistered `tree_id` | `unknown subtree '<id>'; register it with Factory::register_tree_definition` |
+| Recursive reference (including self-reference) | `recursive subtree reference detected: A -> B -> A` |
+| `SubTreeRef` carries ports while remapping is disabled by default | `SubTreeRef '<id>' with port remapping is not supported at instantiation; expand/remap it in the loader or enable Factory::set_runtime_subtree_remapping` |
+| Missing mandatory model port under strict port validation | `subtree '<id>' is missing mandatory port '<port>' declared in <TreeNodesModel>` |
+| Duplicate registration of the same ID | `tree definition '<id>' is already registered` |
 
-## 与上游/XML 加载器的关系
+## Relationship with Upstream / XML Loader
 
-- XML 加载器在加载期展开 `<SubTree>` 与端口重映射（`{port}` 替换），因此 XML 加载得到的 `TreeDefinition` 不包含 `SubTreeRef`；
-  运行时解析主要服务于配置格式与手动构建的 IR（可选启用与 XML 同规则的端口重映射）。
-- 上游 `SubTreeNode` 通过独立子树 Blackboard 实现作用域；本项目沿用已批准的共享黑板模型，运行时引用与 XML 展开完全一致。
-- 缺少 `SubTree` 节点注册（未调用 `register_builtins` 且未手动注册）会在构建时返回未知节点错误。
+- The XML loader expands `<SubTree>` and port remapping (`{port}` substitution) at load time, so a `TreeDefinition` obtained from XML loading does not contain `SubTreeRef`;
+  runtime resolution mainly serves configuration formats and manually built IR (optionally enabling port remapping with the same rules as XML).
+- Upstream `SubTreeNode` implements scoping through an independent subtree Blackboard; this project follows the approved shared blackboard model, so runtime references are fully consistent with XML expansion.
+- Missing `SubTree` node registration (without calling `register_builtins` or manually registering it) returns an unknown node error at build time.
 
-## 测试
+## Tests
 
-`crates/playact2/tests/subtree_runtime.rs`（4 个）：注册子树解析为 `SubTree` 包装节点及路径/节点数、嵌套与重复引用执行、
-未知子树/重复注册/端口重映射/循环引用（含自引用）错误、根节点为 `SubTreeRef` 与 `build_definition` 直接构建。
+`crates/playact2/tests/subtree_runtime.rs` (4): registering a subtree resolves into a `SubTree` wrapper node along with paths/node count, execution of nested and repeated references,
+errors for unknown subtree / duplicate registration / port remapping / cyclic reference (including self-reference), root node being a `SubTreeRef`, and direct construction via `build_definition`.
 
-`crates/playact2/tests/subtree_runtime_remap.rs`（5 个）：重映射 opt-in 与字面量/指针替换端到端、经嵌套子树复合重映射、
-`SubTreeRef` 条件属性保留并编译到包装节点、子树模型默认端口重映射与显式优先、严格模式必填端口报错与放宽模式通过。
+`crates/playact2/tests/subtree_runtime_remap.rs` (5): opt-in remapping and literal/pointer replacement end-to-end, composed remapping through nested subtrees,
+`SubTreeRef` condition attributes preserved and compiled onto the wrapper node, subtree model default port remapping with explicit precedence, strict-mode mandatory port error and relaxed-mode pass.
 
-`crates/playact2/tests/factory_unregister.rs`（2 个）：`Factory::unregister` 移除节点注册（清单/构建/模型同步更新）并允许重新注册、
-`Factory::unregister_tree_definition` 移除子树定义（引用实例化报错）并允许重新注册。
+`crates/playact2/tests/factory_unregister.rs` (2): `Factory::unregister` removes a node registration (manifest/build/models updated in sync) and allows re-registration,
+`Factory::unregister_tree_definition` removes a subtree definition (referencing instantiation errors) and allows re-registration.
 
-`crates/playact2/tests/factory_introspection.rs`（2 个）：`registered_names` 与 `tree_definition_ids` 的排序及注册/注销变化跟踪。
+`crates/playact2/tests/factory_introspection.rs` (2): ordering of `registered_names` and `tree_definition_ids` and tracking of registration/unregistration changes.

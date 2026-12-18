@@ -1,4 +1,4 @@
-//! 同步观察者回调与事件类型。
+//! Synchronous observer callbacks and event types.
 
 use std::fmt;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use crate::api::node::NodeId;
 use crate::api::status::{NodeState, Status};
 use crate::api::value::ValueView;
 
-/// 节点状态转换事件。
+/// Node state transition event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeStateChange {
     pub node: NodeId,
@@ -20,14 +20,14 @@ pub struct NodeStateChange {
     pub tick_seq: u64,
 }
 
-/// 黑板变更种类。
+/// Kind of blackboard change.
 #[derive(Debug, Clone)]
 pub enum BlackboardChangeKind {
     Written(ValueView),
     Removed,
 }
 
-/// 黑板变更事件。
+/// Blackboard change event.
 #[derive(Debug, Clone)]
 pub struct BlackboardChange {
     pub key: String,
@@ -50,14 +50,14 @@ impl BlackboardChange {
     }
 }
 
-/// 节点执行错误事件。
+/// Node execution error event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeErrorEvent {
     pub node: NodeId,
     pub message: String,
 }
 
-/// 引擎发出的观察者事件。
+/// Observer events emitted by the engine.
 #[derive(Debug, Clone)]
 pub enum ObserverEvent {
     NodeStateChanged(NodeStateChange),
@@ -72,47 +72,47 @@ pub enum ObserverEvent {
     NodeError(NodeErrorEvent),
 }
 
-/// 事件附带的引擎时钟时间元数据。
+/// Engine clock time metadata attached to an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EventMeta {
-    /// 事件发生时注入时钟的 `Instant`。
+    /// `Instant` of the injected clock when the event occurred.
     pub timestamp: Instant,
-    /// 自 `Tree` 构建以来的引擎时钟耗时。
+    /// Engine clock elapsed time since the `Tree` was built.
     pub elapsed: Duration,
-    /// 仅 `TreeTickFinished` 事件携带本次根 tick 耗时；其他事件为 `None`。
+    /// Only `TreeTickFinished` events carry this root tick's duration; `None` for other events.
     pub tick_duration: Option<Duration>,
 }
 
-/// 节点 tick 监视回调收到的信息。
+/// Information received by a node tick monitor callback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TickMonitorInfo {
     pub node: NodeId,
-    /// 节点 `tick()` 返回的原始状态（post-tick hook 覆盖前）。
+    /// Raw status returned by the node's `tick()` (before post-tick hook overrides).
     pub status: Status,
-    /// 本次节点 `tick()` 的引擎时钟耗时。
+    /// Engine clock duration of this node `tick()`.
     pub duration: Duration,
-    /// tick 结束时的引擎时钟时刻。
+    /// Engine clock instant at the end of the tick.
     pub timestamp: Instant,
-    /// 所属树 tick 序号。
+    /// Sequence number of the enclosing tree tick.
     pub tick_seq: u64,
 }
 
-/// 同步观察者回调 trait；由引擎在事件发生时同步调用。
+/// Synchronous observer callback trait; invoked synchronously by the engine when events occur.
 pub trait Observer {
     fn on_event(&mut self, event: &ObserverEvent);
 
-    /// 带引擎时钟元数据的回调；默认转发到 [`Observer::on_event`]。
+    /// Callback with engine clock metadata; forwards to [`Observer::on_event`] by default.
     fn on_event_with_meta(&mut self, event: &ObserverEvent, _meta: &EventMeta) {
         self.on_event(event);
     }
 
-    /// 树构建完成或运行期追加观察者时收到当前树快照（默认忽略）。
+    /// Receives the current tree snapshot when the tree is built or an observer is added at runtime (ignored by default).
     fn on_tree_snapshot(&mut self, _snapshot: &TreeSnapshot) {}
 
-    /// 刷出缓冲（默认无操作）。
+    /// Flushes buffers (no-op by default).
     fn flush(&mut self) {}
 
-    /// 观察者是否仍然有效（内部用于清理已取消的订阅；默认恒为真）。
+    /// Whether the observer is still alive (used internally to clean up cancelled subscriptions; always true by default).
     fn is_alive(&self) -> bool {
         true
     }
@@ -120,7 +120,7 @@ pub trait Observer {
 
 type ClearCallback = Rc<dyn Fn()>;
 
-/// 逐节点状态订阅句柄；`cancel()` 或 `Drop` 后不再收到回调。
+/// Per-node state subscription handle; no callbacks are received after `cancel()` or `Drop`.
 pub struct StatusSubscription {
     id: u64,
     active: Arc<AtomicBool>,
@@ -160,7 +160,7 @@ impl Drop for StatusSubscription {
     }
 }
 
-/// 运行期追加观察者的句柄标识（由 `Tree::add_observer` 返回，用于 `Tree::remove_observer`）。
+/// Handle identifier for an observer added at runtime (returned by `Tree::add_observer`, used by `Tree::remove_observer`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObserverId(pub u64);
 
@@ -174,7 +174,7 @@ impl ObserverId {
     }
 }
 
-/// 单个节点的只读快照。
+/// Read-only snapshot of a single node.
 #[derive(Debug, Clone)]
 pub struct NodeSnapshot {
     pub id: NodeId,
@@ -185,7 +185,7 @@ pub struct NodeSnapshot {
     pub children: Vec<NodeId>,
 }
 
-/// 整棵树的只读快照。
+/// Read-only snapshot of the whole tree.
 #[derive(Debug, Clone)]
 pub struct TreeSnapshot {
     pub root: NodeId,

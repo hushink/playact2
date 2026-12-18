@@ -66,7 +66,7 @@ fn monitor_mirrors_tree_and_blackboard_and_broadcasts_events() {
     let out = bb.entries.iter().find(|e| e.key == "out").unwrap();
     assert_eq!(out.value.value, Some(serde_json::json!(2)));
 
-    // 模拟一次黑板删除事件（核心端口写入只产生 Written 事件）
+    // Simulate a blackboard removal event (core port writes only produce Written events)
     let mut extra_observer = monitor.observer();
     extra_observer.on_event(&ObserverEvent::BlackboardChanged(
         BlackboardChange::removed("temp"),
@@ -79,7 +79,7 @@ fn monitor_mirrors_tree_and_blackboard_and_broadcasts_events() {
             .all(|e| e.key != "temp")
     );
 
-    // 广播通道收到事件
+    // The broadcast channel receives events
     let mut events = Vec::new();
     while let Ok(event) = rx.try_recv() {
         events.push(MonitorEvent::from(event));
@@ -115,7 +115,7 @@ fn monitor_mirrors_tree_and_blackboard_and_broadcasts_events() {
 fn monitor_observer_updates_tree_states_only_after_snapshot_is_set() {
     let monitor = Monitor::new();
     let mut observer = monitor.observer();
-    // 快照未设置时事件不panic且不产生状态
+    // Without a snapshot set, events do not panic and produce no state
     observer.on_event(&ObserverEvent::NodeStateChanged(NodeStateChange {
         node: NodeId::new(0),
         old: NodeState::Idle,

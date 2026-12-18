@@ -274,7 +274,7 @@ fn tree_builder_injects_clock_and_executor() {
     assert_eq!(*seen_clock.lock().unwrap(), Some(fixed));
     assert_eq!(spawned.load(Ordering::SeqCst), 1);
 
-    // 等待后台任务完成
+    // Wait for the background task to complete
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while !ran.load(Ordering::SeqCst) && Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(1));

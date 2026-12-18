@@ -1,4 +1,4 @@
-//! BT.CPP v4 `FileLogger2` 兼容的二进制 `.btlog` 读写。
+//! Binary `.btlog` reading and writing compatible with BT.CPP v4 `FileLogger2`.
 
 use std::fmt;
 use std::fs::File;
@@ -10,13 +10,13 @@ use playact2::{EventMeta, NodeState, Observer, ObserverEvent};
 
 use crate::LogNodeState;
 
-/// `.btlog` 文件魔数（18 字节）。
+/// `.btlog` file magic number (18 bytes).
 pub const BTLOG_MAGIC: &[u8] = b"BTCPP4-FileLogger2";
 const BTLOG_PROTOCOL_VERSION: u8 = 1;
 const MAX_BTLOG_XML_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BTLOG_TRANSITIONS: usize = 10_000_000;
 
-/// `.btlog` 读取/解析错误。
+/// `.btlog` read/parse errors.
 #[derive(Debug)]
 pub enum BtLogError {
     Io(io::Error),
@@ -55,7 +55,7 @@ impl From<io::Error> for BtLogError {
     }
 }
 
-/// 一条 9 字节状态转换记录。
+/// A 9-byte state-transition record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BtLogTransition {
     pub timestamp_us: u64,
@@ -63,7 +63,7 @@ pub struct BtLogTransition {
     pub status: LogNodeState,
 }
 
-/// 解析后的 `.btlog` 文件。
+/// Parsed `.btlog` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BtLogFile {
     pub xml: String,
@@ -92,7 +92,7 @@ fn byte_to_status(byte: u8) -> Result<LogNodeState, BtLogError> {
     }
 }
 
-/// 从任意 `Read` 解析 `.btlog`。
+/// Parses a `.btlog` from any `Read`.
 pub fn read_btlog<R: Read>(mut reader: R) -> Result<BtLogFile, BtLogError> {
     let mut magic = [0u8; 18];
     read_expected(&mut reader, &mut magic, "magic header")?;
@@ -171,13 +171,13 @@ fn read_expected<R: Read>(reader: &mut R, buf: &mut [u8], what: &str) -> Result<
     })
 }
 
-/// 从文件读取 `.btlog`。
+/// Reads a `.btlog` from a file.
 pub fn read_btlog_file(path: impl AsRef<Path>) -> Result<BtLogFile, BtLogError> {
     let file = File::open(path.as_ref())?;
     read_btlog(file)
 }
 
-/// 写出 `.btlog` 的观察者（对应上游 `FileLogger2`）。
+/// Observer that writes `.btlog` (corresponds to upstream `FileLogger2`).
 pub struct FileLogger2 {
     writer: Box<dyn Write + Send>,
     started: Instant,
@@ -188,7 +188,7 @@ pub struct FileLogger2 {
 }
 
 impl FileLogger2 {
-    /// 写入任意 writer；`xml_tree` 作为树定义头写入。
+    /// Writes to any writer; `xml_tree` is written as the tree-definition header.
     pub fn new<W: Write + Send + 'static>(mut writer: W, xml_tree: impl Into<String>) -> Self {
         let xml = xml_tree.into();
         let first_timestamp_us = SystemTime::now()
@@ -225,7 +225,7 @@ impl FileLogger2 {
         }
     }
 
-    /// 创建 `.btlog` 文件（扩展名必须为 `.btlog`，否则返回 `InvalidInput`）。
+    /// Creates a `.btlog` file (the extension must be `.btlog`, otherwise returns `InvalidInput`).
     pub fn to_file(path: impl AsRef<Path>, xml_tree: impl Into<String>) -> io::Result<Self> {
         let path = path.as_ref();
         let valid_extension = path

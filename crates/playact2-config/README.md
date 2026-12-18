@@ -1,12 +1,14 @@
 # playact2-config
 
-为 `playact2` 提供 JSON、YAML、TOML 与 RON 格式的行为树定义加载器和写出器。
+English | [简体中文](README.zh-CN.md)
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [配置格式设计文档](https://github.com/hushink/playact2/blob/main/docs/design/config-loaders.md)
+Behavior tree definition loaders and writers in JSON, YAML, TOML, and RON formats for `playact2`.
 
-## 安装与快速开始
+[Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [Config Format Design Document](https://github.com/hushink/playact2/blob/main/docs/design/config-loaders.md)
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用：
+## Installation and Quick Start
+
+Prerequisites: Rust 1.95 or newer (edition 2024). Currently referenced via path dependencies:
 
 ```toml
 [dependencies]
@@ -14,7 +16,7 @@ playact2 = { path = "path/to/playact2/crates/playact2" }
 playact2-config = { path = "path/to/playact2/crates/playact2-config" }
 ```
 
-加载 JSON 多树文档、注册子树、实例化并 tick，再写出为 YAML：
+Load a JSON multi-tree document, register subtrees, instantiate and tick, then write it out as YAML:
 
 ```rust
 use playact2::{Factory, Key, NodeState};
@@ -60,21 +62,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-在仓库根目录运行示例：
+Run the example from the repository root:
 
 ```bash
 cargo run -p playact2-config --example load_config
 ```
 
-## 能力概览
+## Capabilities Overview
 
-- `ConfigLoader` 实现 `TreeLoader`，支持 `ConfigFormat::{Json, Yaml, Toml, Ron}`；`ConfigFormat::from_extension` 可按扩展名推断格式。
-- 支持端口顺序保留、`subtree` 引用节点、多树文档 `TreeDocument`（`subtrees` 列表与 `register_subtrees`）。
-- `models` 与 `metadata`（`TreeNodesModel` 等价信息）可在加载与写出之间往返。
-- `ConfigWriter` 支持跨格式写出文档；`ConfigValidator` 提供可插拔的文本校验入口。
+- `ConfigLoader` implements `TreeLoader` and supports `ConfigFormat::{Json, Yaml, Toml, Ron}`; `ConfigFormat::from_extension` infers the format from a file extension.
+- Supports port order preservation, `subtree` reference nodes, and multi-tree documents via `TreeDocument` (a `subtrees` list and `register_subtrees`).
+- `models` and `metadata` (`TreeNodesModel`-equivalent information) round-trip between loading and writing.
+- `ConfigWriter` writes documents across formats; `ConfigValidator` provides a pluggable text validation entry point.
 
-## 相关文档与许可
+## Related Documentation and License
 
-使用方式见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)第 10 节，在战斗/子树等综合案例中的组合使用见第 11、15、16 节。
+See Section 10 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md) for usage, and Sections 11, 15, and 16 for combined use in comprehensive cases such as battle and subtrees.
 
-Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。
+Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).

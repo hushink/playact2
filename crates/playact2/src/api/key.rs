@@ -1,13 +1,14 @@
-//! 黑板键：类型化 key（运行时名称 + 编译期类型）。
+//! Blackboard key: a typed key (runtime name + compile-time type).
 
 use std::borrow::Cow;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
-/// 黑板键：运行时名称 + 编译期类型 `T`。
+/// Blackboard key: runtime name + compile-time type `T`.
 ///
-/// 同名但不同类型的 `Key` 是不同类型，传给黑板/端口时由编译器拒绝：
+/// `Key` values with the same name but different types are distinct types, so the compiler rejects
+/// passing them to a blackboard/port:
 ///
 /// ```compile_fail
 /// use playact2::{Blackboard, Key};
@@ -21,7 +22,7 @@ pub struct Key<T: 'static> {
 }
 
 impl<T: 'static> Key<T> {
-    /// 以名称创建 key（接受 `&'static str` 或 `String` 等）。
+    /// Creates a key from a name (accepts `&'static str`, `String`, etc.).
     pub fn new(name: impl Into<Cow<'static, str>>) -> Self {
         Self {
             name: name.into(),
@@ -29,7 +30,7 @@ impl<T: 'static> Key<T> {
         }
     }
 
-    /// 运行时名称。
+    /// Runtime name.
     pub fn name(&self) -> &str {
         &self.name
     }

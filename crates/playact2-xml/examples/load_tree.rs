@@ -1,6 +1,6 @@
-//! XML 加载/实例化/写出示例：多树文档、`<SubTree>` 注册、默认命名空间写出。
+//! XML loading/instantiation/writing example: multi-tree documents, `<SubTree>` registration, default-namespace output.
 //!
-//! 运行：`cargo run -p playact2-xml --example load_tree`
+//! Run: `cargo run -p playact2-xml --example load_tree`
 
 use playact2::{Factory, Key, NodeState};
 use playact2_xml::{XmlLoader, XmlWriter};

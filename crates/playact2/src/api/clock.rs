@@ -1,15 +1,15 @@
-//! 可注入时钟抽象（供 `Sleep` 与后续超时节点使用）。
+//! Injectable clock abstraction (used by `Sleep` and future timeout nodes).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// 时间源抽象；测试可注入可控假时钟。
+/// Time source abstraction; tests can inject a controllable fake clock.
 pub trait Clock: Send + Sync {
-    /// 单调当前时刻。
+    /// Current monotonic instant.
     fn now(&self) -> Instant;
 }
 
-/// 系统时钟：直接读取 `Instant::now()`。
+/// System clock: reads `Instant::now()` directly.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemClock;
 
@@ -25,7 +25,7 @@ impl Clock for SystemClock {
     }
 }
 
-/// 手动推进的测试时钟：`now()` 返回创建时刻 + 已推进偏移；Clone 共享同一状态。
+/// Manually advanced test clock: `now()` returns the creation instant plus the elapsed offset; clones share the same state.
 #[derive(Debug, Clone)]
 pub struct ManualClock {
     base: Instant,
@@ -40,19 +40,19 @@ impl ManualClock {
         }
     }
 
-    /// 向前推进指定时长（饱和累加）。
+    /// Advances the clock by the given duration (saturating addition).
     pub fn advance(&self, duration: Duration) {
         let mut elapsed = self.elapsed.lock().unwrap_or_else(|err| err.into_inner());
         *elapsed = elapsed.saturating_add(duration);
     }
 
-    /// 直接设置已推进偏移（可用于回退或重置）。
+    /// Sets the elapsed offset directly (can be used to move backwards or reset).
     pub fn set_elapsed(&self, elapsed: Duration) {
         let mut current = self.elapsed.lock().unwrap_or_else(|err| err.into_inner());
         *current = elapsed;
     }
 
-    /// 当前已推进偏移。
+    /// Current elapsed offset.
     pub fn elapsed(&self) -> Duration {
         *self.elapsed.lock().unwrap_or_else(|err| err.into_inner())
     }

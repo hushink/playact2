@@ -332,7 +332,7 @@ fn was_entry_updated_detects_first_update_and_later_changes() {
         .build(node(node_instance))
         .unwrap();
 
-    // 条目不存在 -> Failure。
+    // Entry missing -> Failure.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
 
     tree.blackboard_mut().set(&Key::<i32>::new("A"), 1).unwrap();
@@ -348,7 +348,7 @@ fn was_entry_updated_detects_first_update_and_later_changes() {
     tree.blackboard_mut().set(&Key::<i32>::new("A"), 1).unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 
-    // 指针形式 entry="{A}" 指向条目 A。
+    // Pointer form entry="{A}" refers to entry A.
     let mut bb = Blackboard::new();
     bb.set(&Key::<i32>::new("A"), 1).unwrap();
     let pointer_node = WasEntryUpdated::from_port_values(&ports(&[("entry", "{A}")])).unwrap();
@@ -369,7 +369,7 @@ fn skip_unless_updated_skips_when_not_updated_and_ticks_child_when_updated() {
         .build(node(decorator).child(node(child)))
         .unwrap();
 
-    // 条目不存在 -> Skipped，不 tick 子节点。
+    // Entry missing -> Skipped; the child is not ticked.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
     assert_eq!(child_handle.ticks(), 0);
 
@@ -377,7 +377,7 @@ fn skip_unless_updated_skips_when_not_updated_and_ticks_child_when_updated() {
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(child_handle.ticks(), 1);
 
-    // 未再次更新 -> Skipped。
+    // Not updated again -> Skipped.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
     assert_eq!(child_handle.ticks(), 1);
 
@@ -401,7 +401,7 @@ fn skip_unless_updated_continues_running_child_without_rechecking_entry() {
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     assert_eq!(child_handle.ticks(), 1);
 
-    // 子节点运行中更新条目不会打断续跑；下一次重新检查时才会消费更新。
+    // Updating the entry while the child is running does not interrupt continuation; the update is consumed at the next re-check.
     tree.blackboard_mut().set(&Key::<i32>::new("A"), 2).unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(child_handle.ticks(), 2);

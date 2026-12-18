@@ -1,4 +1,4 @@
-//! Chrome tracing / minitrace JSON 导出（对应上游 `MinitraceLogger`）。
+//! Chrome tracing / minitrace JSON export (corresponds to upstream `MinitraceLogger`).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::TimestampType;
 
-/// 输出 Chrome Trace Event JSON 的观察者。
+/// Observer that outputs Chrome Trace Event JSON.
 pub struct MinitraceLogger {
     writer: Box<dyn Write + Send>,
     started: Instant,
@@ -97,8 +97,8 @@ impl MinitraceLogger {
         )
     }
 
-    /// 写入完整 chunk；一旦在已写出部分字节后遇到错误，标记为终态失败，
-    /// 避免重试把同一 chunk 再次追加到部分前缀之后。
+    /// Writes a complete chunk; once an error occurs after some bytes have been written, marks it as a terminal failure,
+    /// avoiding retries appending the same chunk after a partial prefix.
     fn write_all_checked(&mut self, bytes: &[u8]) -> io::Result<()> {
         let mut written = 0usize;
         while written < bytes.len() {
@@ -148,7 +148,7 @@ impl MinitraceLogger {
         self.writer.flush()
     }
 
-    /// 写出已缓冲事件（保持 JSON 打开；结束时需调用 `finish` 或 drop）。
+    /// Writes buffered events (keeping the JSON open; call `finish` or drop when done).
     pub fn flush(&mut self) -> io::Result<()> {
         if self.finished {
             return Ok(());
@@ -163,7 +163,7 @@ impl MinitraceLogger {
         result
     }
 
-    /// 写出剩余事件并关闭 JSON 文档。
+    /// Writes remaining events and closes the JSON document.
     pub fn finish(&mut self) -> io::Result<()> {
         if self.finished {
             return Ok(());

@@ -1,4 +1,4 @@
-//! v1 核心内置节点与组合器辅助函数。
+//! v1 core built-in nodes and combinator helper functions.
 
 mod actions;
 mod controls;
@@ -23,7 +23,7 @@ pub use decorators::{
 pub use manual::ManualSelector;
 pub use queue::{ConsumeQueue, PopFromQueue, QueueSize};
 
-/// 线程安全共享队列（`Loop*` 节点动态队列黑板值类型）。
+/// Thread-safe shared queue (blackboard value type for dynamic queues in `Loop*` nodes).
 pub type SharedQueue<T> = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<T>>>;
 
 use crate::api::{
@@ -32,7 +32,7 @@ use crate::api::{
 };
 use crate::runtime::{NodeBuilder, node};
 
-/// 按端口配置把字符串输入绑定到 `{key}` 指针目标或字面量默认值。
+/// Binds a string input to a `{key}` pointer target or a literal default according to the port configuration.
 pub(crate) fn configure_string_input(
     input: &mut Input<String>,
     manifest: NodeManifestInfo,
@@ -55,7 +55,7 @@ pub(crate) fn configure_string_input(
     Ok(())
 }
 
-/// 解析原始端口值为黑板条目名称：`{key}` / `=` 去掉指针包装，其余按字面量名称处理。
+/// Resolves a raw port value to a blackboard entry name: strips the pointer wrapper from `{key}` / `=`, and treats everything else as a literal name.
 pub(crate) fn required_key_port(ports: &[PortValueDef], port_name: &str) -> Result<String, Error> {
     let raw = port_value(ports, port_name).ok_or_else(|| {
         Error::from(PortError::MissingRequired {
@@ -67,8 +67,8 @@ pub(crate) fn required_key_port(ports: &[PortValueDef], port_name: &str) -> Resu
         .to_string())
 }
 
-/// 复位全部子节点（非运行中复位为 Idle；运行中则 halt 后复位）。
-/// 某个子节点 halt 失败不会阻止其余子节点继续复位，最终返回第一个错误。
+/// Resets all children (non-running ones become Idle; running ones are halted, then reset).
+/// A failure to halt one child does not prevent the remaining children from resetting; returns the first error.
 pub(crate) fn reset_children(ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
     let mut first_error = None;
     for index in 0..ctx.child_count() {
@@ -98,7 +98,7 @@ pub(crate) fn children_constraint(
     }
 }
 
-// ----- 组合器辅助函数（类型安全 builder 的糖） -----
+// ----- Combinator helpers (sugar for the type-safe builder) -----
 
 pub fn seq() -> NodeBuilder {
     node(Sequence::new()).named("Sequence")

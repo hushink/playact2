@@ -1,4 +1,4 @@
-//! 前置守卫与后置钩子：Rust 原生、类型安全的前后置条件机制。
+//! Pre-guards and post-hooks: a Rust-native, type-safe precondition/postcondition mechanism.
 
 use std::time::Duration;
 
@@ -7,39 +7,39 @@ use crate::api::loader::{PostconditionKind, PreconditionKind};
 use crate::api::node::NodeContext;
 use crate::api::status::Status;
 
-/// 前置守卫的判定结果。
+/// Result of a pre-guard evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuardOutcome {
-    /// 继续执行节点 tick。
+    /// Continue executing the node tick.
     Continue,
-    /// 跳过本次 tick（节点状态记为 `Skipped`）。
+    /// Skip this tick (the node state is recorded as `Skipped`).
     Skip,
-    /// 以 `Failure` 短路本次 tick。
+    /// Short-circuit this tick with `Failure`.
     Failure,
-    /// 以 `Success` 短路本次 tick。
+    /// Short-circuit this tick with `Success`.
     Success,
 }
 
-/// 守卫求值时机。
+/// When a guard is evaluated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuardScope {
-    /// 每次 tick 都求值（包括节点处于 Running 时）；对应上游 `_while`。
+    /// Evaluated on every tick (including while the node is Running); corresponds to upstream `_while`.
     Always,
-    /// 仅在节点未处于 Running 时求值（每次激活一次）；对应 `_failureIf` 等。
+    /// Evaluated only when the node is not Running (once per activation); corresponds to `_failureIf` etc.
     ActivationOnly,
 }
 
-/// 前置守卫：在每次 tick 前求值，可短路节点执行。
+/// Pre-guard: evaluated before each tick and can short-circuit node execution.
 pub trait Guard: Send + 'static {
     fn check(&mut self, ctx: &mut dyn NodeContext) -> Result<GuardOutcome, NodeError>;
 
-    /// 求值时机，默认每次 tick 都求值。
+    /// Evaluation timing; defaults to evaluating on every tick.
     fn scope(&self) -> GuardScope {
         GuardScope::Always
     }
 }
 
-/// 运行期追加守卫的句柄标识（由 `Tree::add_guard` 返回，用于 `Tree::remove_guard`）。
+/// Handle identifier for a guard added at runtime (returned by `Tree::add_guard`, used by `Tree::remove_guard`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GuardId(pub u64);
 
@@ -53,7 +53,7 @@ impl GuardId {
     }
 }
 
-/// 运行期追加钩子的句柄标识（由 `Tree::add_hook` 返回，用于 `Tree::remove_hook`）。
+/// Handle identifier for a hook added at runtime (returned by `Tree::add_hook`, used by `Tree::remove_hook`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HookId(pub u64);
 
@@ -67,10 +67,10 @@ impl HookId {
     }
 }
 
-/// 脚本条件编译器：把 NodeDef 保留属性（`_failureIf` 等）编译为 Guard / Hook。
+/// Script condition compiler: compiles reserved NodeDef attributes (`_failureIf` etc.) into Guard / Hook.
 ///
-/// 核心库不依赖脚本引擎；由调用方通过 `Factory::set_condition_compiler` 注入实现
-/// （例如 `playact2_script::ScriptConditionCompiler`）。
+/// The core library does not depend on a script engine; callers inject an implementation via
+/// `Factory::set_condition_compiler` (for example `playact2_script::ScriptConditionCompiler`).
 pub trait ConditionCompiler: Send + Sync {
     fn compile_precondition(
         &self,
@@ -85,19 +85,19 @@ pub trait ConditionCompiler: Send + Sync {
     ) -> Result<Box<dyn Hook>, Error>;
 }
 
-/// 后置钩子：在 tick 前后与 halt 后回调（默认空实现）。
+/// Post-hook: called before/after a tick and after halt (empty implementation by default).
 pub trait Hook: Send + 'static {
-    /// tick 之前（guard 未短路时）调用。
+    /// Called before a tick (when no guard short-circuits).
     fn before_tick(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
         Ok(())
     }
 
-    /// 节点 tick 返回 `Ok(status)` 后调用。
+    /// Called after the node tick returns `Ok(status)`.
     fn after_tick(&mut self, _ctx: &mut dyn NodeContext, _status: Status) -> Result<(), NodeError> {
         Ok(())
     }
 
-    /// 节点 tick 后回调，可覆盖本次状态（默认调用 [`Hook::after_tick`] 且不覆盖）。
+    /// Post-tick callback that may override the status (by default calls [`Hook::after_tick`] without overriding).
     fn after_tick_override(
         &mut self,
         ctx: &mut dyn NodeContext,
@@ -107,7 +107,7 @@ pub trait Hook: Send + 'static {
         Ok(None)
     }
 
-    /// 带本次节点 tick 耗时的后置回调；默认转发到 [`Hook::after_tick_override`]。
+    /// Post-tick callback with the node tick duration; forwards to [`Hook::after_tick_override`] by default.
     fn after_tick_with_duration(
         &mut self,
         ctx: &mut dyn NodeContext,
@@ -117,7 +117,7 @@ pub trait Hook: Send + 'static {
         self.after_tick_override(ctx, status)
     }
 
-    /// 运行中的节点成功 halt 后调用。
+    /// Called after a running node is successfully halted.
     fn after_halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
         Ok(())
     }

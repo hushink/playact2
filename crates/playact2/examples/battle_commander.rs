@@ -1,11 +1,11 @@
-//! 游戏战斗指挥使用案例：用行为树驱动回合制战斗 AI。
+//! Game battle command use case: driving a turn-based combat AI with a behavior tree.
 //!
-//! 演示内容：
-//! - `#[derive(BTNode)]` 强类型端口节点（`Input<T>` / `InOut<T>`）与黑板 key 直接绑定；
-//! - `ReactiveFallback` + `Sequence` 组合出“保命 → 爆发 → 强化 → 普攻 → 防御”的优先级决策；
-//! - 黑板读写与战斗日志；宿主的回合循环/敌人反击逻辑与树逻辑解耦。
+//! Demonstrates:
+//! - `#[derive(BTNode)]` strongly typed port nodes (`Input<T>` / `InOut<T>`) bound directly to blackboard keys;
+//! - `ReactiveFallback` + `Sequence` forming the priority decision "survive -> burst -> empower -> basic attack -> defend";
+//! - blackboard reads/writes and battle logging; the host's turn loop and enemy counterattack logic are decoupled from tree logic.
 //!
-//! 运行：`cargo run -p playact2 --example battle_commander`
+//! Run: `cargo run -p playact2 --example battle_commander`
 
 use playact2::*;
 
@@ -23,7 +23,7 @@ fn append_log(ctx: &mut dyn NodeContext, line: impl Into<String>) -> Result<(), 
 }
 
 // ---------------------------------------------------------------------------
-// 条件节点
+// Condition nodes
 // ---------------------------------------------------------------------------
 
 #[derive(BTNode)]
@@ -169,7 +169,7 @@ impl Node for EnemyAlive {
 }
 
 // ---------------------------------------------------------------------------
-// 动作节点
+// Action nodes
 // ---------------------------------------------------------------------------
 
 #[derive(BTNode)]
@@ -359,7 +359,7 @@ impl Node for Defend {
 }
 
 // ---------------------------------------------------------------------------
-// 宿主回合循环（与行为树逻辑解耦）
+// Host turn loop (decoupled from behavior-tree logic)
 // ---------------------------------------------------------------------------
 
 fn log_len(tree: &Tree) -> usize {
@@ -419,7 +419,7 @@ fn enemy_turn(tree: &mut Tree) -> Result<(), Error> {
 }
 
 fn main() -> Result<(), Error> {
-    // 战斗初始状态全部放在强类型黑板中；端口字段名即黑板 key。
+    // All initial battle state lives in the strongly typed blackboard; port field names are the blackboard keys.
     let mut initial = Blackboard::new();
     initial.set(&Key::<i32>::new("player_hp"), 100)?;
     initial.set(&Key::<i32>::new("player_mp"), 45)?;

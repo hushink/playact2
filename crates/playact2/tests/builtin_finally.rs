@@ -259,7 +259,7 @@ fn finally_halt_while_main_running_ticks_cleanup_once() {
     assert_eq!(cleanup_handle.ticks(), 1);
     assert_eq!(main_handle.halts(), 1);
 
-    // halt 后状态重置，下次从头执行主节点并正常收尾。
+    // After halt, state resets; the next run executes the main child from the start and cleans up normally.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(cleanup_handle.ticks(), 2);

@@ -42,7 +42,7 @@ fn loads_document_with_subtrees_and_instantiates_via_factory() {
     assert_eq!(document.subtrees.len(), 1);
     assert_eq!(document.subtrees[0].id, "Sub");
 
-    // 树定义加载接口不会静默丢弃 subtrees。
+    // The tree-definition loading interface does not silently drop subtrees.
     let err = loader.load(json).unwrap_err();
     assert!(err.to_string().contains("subtrees"), "{err}");
     assert!(err.to_string().contains("load_document"), "{err}");

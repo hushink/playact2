@@ -1,50 +1,52 @@
-# Finally 节点
+# Finally Node
 
-`Finally` 是带清理块的控制节点：子节点 0 为主块，子节点 1 为清理块。已实现 `NodeManifest` / `FromPortValues`，加入
-`Factory::register_builtins`（可经 XML 实例化），并提供组合器 `finally()`。
+English | [简体中文](finally.zh-CN.md)
 
-## 端口与结构
+`Finally` is a control node with a cleanup block: child 0 is the main block and child 1 is the cleanup block. It implements `NodeManifest` / `FromPortValues`, is added to
+`Factory::register_builtins` (instantiable via XML), and provides the combinator `finally()`.
 
-| 端口 | 方向 | 类型 | 默认值 | 说明 |
+## Ports and Structure
+
+| Port | Direction | Type | Default | Description |
 |---|---|---|---|---|
-| `halt_timeout_msec` | Input | `u64` | `0` | 兼容上游端口（支持字面量或 `{key}` 黑板指针）；同步引擎在 halt 时只 tick 清理块一次，不阻塞等待该超时 |
+| `halt_timeout_msec` | Input | `u64` | `0` | Upstream-compatible port (supports literal or `{key}` blackboard pointer); the synchronous engine only ticks the cleanup block once on halt and does not block waiting for this timeout |
 
-- 必须恰好 2 个子节点（主块 + 清理块），构建期由 `validate_children` 校验。
-- `NodeKind::Control`。
+- Must have exactly 2 children (main block + cleanup block), validated at build time by `validate_children`.
+- `NodeKind::Control`.
 
-## tick 语义
+## Tick Semantics
 
-- 主块运行阶段：
-  - 主块返回 `Running`：记录“主块已启动”，继续返回 `Running`。
-  - 主块首次 tick 即返回 `Skipped`（从未 `Running` 过）：复位子节点，直接返回 `Skipped`，不执行清理块。
-  - 主块返回 `Success` / `Failure`，或主块启动后返回 `Skipped`：记录主块结果，进入清理阶段。
-  - 主块返回 `Err`：halt 主块，暂存错误，把主块结果视为 `Failure`，进入清理阶段（清理完成后重新抛出该错误）。
-- 清理阶段：
-  - 每次 tick 推进清理块；清理块返回 `Running` 时继续返回 `Running`（主块不再 tick）。
-  - 清理块完成（`Success` / `Failure` / `Skipped`）：复位全部子节点并结束本次执行：
-    1. 若主块暂存了错误：优先重新抛出主块错误（即使清理返回 `Failure`）；
-    2. 否则若清理返回 `Failure`：整体返回 `Failure`（覆盖主块结果）；
-    3. 否则返回主块结果（`Skipped` 如果主块启动后被跳过）。
-  - 清理块返回 `Err`：丢弃主块暂存错误，复位子节点与内部状态并返回清理错误（覆盖主块错误）。
+- Main block execution phase:
+  - Main block returns `Running`: records "main block started" and continues returning `Running`.
+  - Main block returns `Skipped` on its first tick (never was `Running`): resets children, returns `Skipped` directly, does not execute the cleanup block.
+  - Main block returns `Success` / `Failure`, or returns `Skipped` after having started: records the main block result, enters the cleanup phase.
+  - Main block returns `Err`: halts the main block, stashes the error, treats the main block result as `Failure`, and enters the cleanup phase (re-throws the error after cleanup completes).
+- Cleanup phase:
+  - Each tick advances the cleanup block; while it returns `Running`, continues returning `Running` (the main block is no longer ticked).
+  - Cleanup block completes (`Success` / `Failure` / `Skipped`): resets all children and ends this execution:
+    1. If the main block stashed an error: re-throw the main block error first (even if cleanup returned `Failure`);
+    2. Otherwise, if cleanup returned `Failure`: return `Failure` overall (overriding the main block result);
+    3. Otherwise, return the main block result (`Skipped` if the main block was skipped after starting).
+  - Cleanup block returns `Err`: discards the main block's stashed error, resets children and internal state, and returns the cleanup error (overriding the main block error).
 
-## halt 语义
+## halt Semantics
 
-- 主块运行中被 halt：halt 主块 → tick 清理块一次 → 若清理块仍 `Running` 则 halt 它 → 复位所有子节点与内部状态。
-- 清理块运行中被 halt：不重复 halt 主块，清理块再 tick 一次 → 若仍 `Running` 则 halt → 复位状态。
-- 清理块在 halt 中的错误被忽略（与上游 `haltChildNoThrow` / `finishCleanupDuringHalt` 的容错方向一致），
-  `halt` 本身不因清理块失败而返回错误；主块暂存错误在 halt 时丢弃。
-- `halt_timeout_msec` 不生效：不允许在同步 tick/halt 中阻塞睡眠或循环等待，只执行单次清理 tick。
+- Halted while the main block is running: halt main block → tick cleanup block once → if the cleanup block is still `Running`, halt it → reset all children and internal state.
+- Halted while the cleanup block is running: do not halt the main block again, tick the cleanup block once more → if still `Running`, halt it → reset state.
+- Errors from the cleanup block during halt are ignored (consistent with the upstream fault-tolerance direction of `haltChildNoThrow` / `finishCleanupDuringHalt`),
+  `halt` itself does not return an error due to cleanup failure; the main block's stashed error is discarded on halt.
+- `halt_timeout_msec` has no effect: blocking sleeps or wait loops are not allowed in synchronous tick/halt; only a single cleanup tick is performed.
 
-## 与上游差异
+## Differences from Upstream
 
-- 上游 `halt()` 可在 `halt_timeout_msec > 0` 时阻塞循环 tick 清理块直到超时；本实现同步简化，只 tick 一次并立即 halt 未完成的清理块。
-- 上游的异常模型（C++ `std::exception_ptr`）对应为 `Result` 中的 `NodeError`：主块错误延迟到清理完成后传播，清理错误优先。
-- 上游 halt 后通过 `resetStatus()` 通知观察者；本引擎统一负责节点状态重置与事件。
-- 子节点 0 失败后是否继续 tick 其他子节点等由主块自身语义决定，`Finally` 只包裹其最终结果。
+- Upstream `halt()` can block in a loop ticking the cleanup block until timeout when `halt_timeout_msec > 0`; this implementation is simplified for synchronous execution, ticking once and immediately halting an incomplete cleanup block.
+- Upstream's exception model (C++ `std::exception_ptr`) maps to `NodeError` in `Result`: the main block error propagates after cleanup completes, and cleanup errors take precedence.
+- Upstream notifies observers via `resetStatus()` after halt; this engine uniformly handles node state reset and events.
+- Decisions such as whether to continue ticking other children after child 0 fails are governed by the main block's own semantics; `Finally` only wraps its final result.
 
-## 测试
+## Tests
 
-`crates/playact2/tests/builtin_finally.rs`（14 个）覆盖：注册与 manifest 端口、子节点数量校验、主块成功/失败后的清理、
-清理失败覆盖主块结果（含主块启动后 Skipped）、主块异步等待与清理只执行一次、清理异步等待、未启动即 Skipped 跳过清理、
-主块错误后执行清理并重新抛出、主块错误后清理异步续跑并重抛、清理错误覆盖主块错误、清理错误返回并复位状态（可重复执行）、
-主块运行中 halt 单次清理并恢复、清理运行中 halt 单次清理。
+`crates/playact2/tests/builtin_finally.rs` (14) covers: registration and manifest ports, child count validation, cleanup after main block success/failure,
+cleanup failure overriding the main block result (including Skipped after the main block started), main block async wait with cleanup executing only once, cleanup async wait, first-tick Skipped skipping cleanup,
+cleanup execution and re-throw after main block error, cleanup async resume and re-throw after main block error, cleanup error overriding main block error, cleanup error returned with state reset (repeatable execution),
+single cleanup on halt during main block and recovery, single cleanup on halt during cleanup.

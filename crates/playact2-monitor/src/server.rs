@@ -1,4 +1,4 @@
-//! WebSocket 监控服务器：单一协议同时支持只读观测与交互控制。
+//! WebSocket monitor server: a single protocol supporting both read-only observation and interactive control.
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -30,16 +30,16 @@ use crate::protocol::{
     CAPABILITIES, ClientEnvelope, ClientMessage, PROTOCOL_VERSION, ServerEnvelope, ServerMessage,
 };
 
-/// 监控服务器错误。
+/// Monitor server error.
 #[derive(Debug)]
 pub enum MonitorError {
-    /// 绑定非 loopback 地址但未提供非空 token。
+    /// Binding a non-loopback address without providing a non-empty token.
     TokenRequired { addr: SocketAddr },
-    /// 网络/套接字错误。
+    /// Network/socket error.
     Io(std::io::Error),
-    /// WebSocket / JSON 编码错误。
+    /// WebSocket / JSON encoding error.
     WebSocket(String),
-    /// TLS 配置或握手错误。
+    /// TLS configuration or handshake error.
     Tls(String),
 }
 
@@ -97,7 +97,7 @@ impl fmt::Debug for TlsCredentials {
     }
 }
 
-/// 服务器配置与安全策略。
+/// Server configuration and security policy.
 #[derive(Clone)]
 pub struct MonitorServerConfig {
     bind_addr: SocketAddr,
@@ -126,7 +126,7 @@ impl fmt::Debug for MonitorServerConfig {
 }
 
 impl MonitorServerConfig {
-    /// 校验安全策略：非 loopback 地址必须提供非空 token。
+    /// Validates the security policy: non-loopback addresses must provide a non-empty token.
     pub fn new(bind_addr: SocketAddr, token: Option<String>) -> Result<Self, MonitorError> {
         if !bind_addr.ip().is_loopback() {
             let has_token = token.as_deref().is_some_and(|t| !t.is_empty());
@@ -146,7 +146,7 @@ impl MonitorServerConfig {
         })
     }
 
-    /// 仅监听 IPv4 loopback（无 token 鉴权）。
+    /// Listens only on IPv4 loopback (no token authentication).
     pub fn loopback(port: u16) -> Self {
         Self {
             bind_addr: SocketAddr::from(([127, 0, 0, 1], port)),
@@ -168,7 +168,7 @@ impl MonitorServerConfig {
         self.token.as_deref()
     }
 
-    /// 周期性向已连接客户端发送 `ServerMessage::Heartbeat`（零间隔将钳制为 1ms）。
+    /// Periodically sends `ServerMessage::Heartbeat` to connected clients (a zero interval is clamped to 1ms).
     pub fn with_heartbeat_interval(mut self, interval: Duration) -> Self {
         self.heartbeat_interval = Some(interval.max(Duration::from_millis(1)));
         self
@@ -178,7 +178,7 @@ impl MonitorServerConfig {
         self.heartbeat_interval
     }
 
-    /// 限制客户端完成 TLS/WebSocket/`Hello` 握手的等待时间；超时后关闭连接。
+    /// Limits how long a client may take to complete the TLS/WebSocket/`Hello` handshake; the connection is closed on timeout.
     pub fn with_handshake_timeout(mut self, timeout: Duration) -> Self {
         self.handshake_timeout = Some(timeout.max(Duration::from_millis(1)));
         self
@@ -188,7 +188,7 @@ impl MonitorServerConfig {
         self.handshake_timeout
     }
 
-    /// 允许的浏览器 `Origin` 列表；默认拒绝带 `Origin` 头的跨站 WebSocket 请求。
+    /// Allowed browser `Origin` list; cross-site WebSocket requests with an `Origin` header are rejected by default.
     pub fn with_allowed_origins<I, S>(mut self, origins: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -198,19 +198,19 @@ impl MonitorServerConfig {
         self
     }
 
-    /// 最大并发连接数（至少为 1，默认 64）。
+    /// Maximum number of concurrent connections (at least 1, default 64).
     pub fn with_max_connections(mut self, max_connections: usize) -> Self {
         self.max_connections = max_connections.max(1);
         self
     }
 
-    /// 单条入站 WebSocket 消息/帧的最大字节数（至少为 64，默认 1 MiB）。
+    /// Maximum byte size of a single inbound WebSocket message/frame (at least 64, default 1 MiB).
     pub fn with_max_message_size(mut self, bytes: usize) -> Self {
         self.max_message_size = bytes.max(64);
         self
     }
 
-    /// 使用 PEM 文本启用 TLS（`wss://`）；证书必须为 X.509，私钥支持 PKCS#8/ECDSA/RSA PEM。
+    /// Enables TLS (`wss://`) using PEM text; the certificate must be X.509, and the private key supports PKCS#8/ECDSA/RSA PEM.
     pub fn with_tls_pem(
         mut self,
         cert_pem: impl Into<Vec<u8>>,
@@ -225,7 +225,7 @@ impl MonitorServerConfig {
         self
     }
 
-    /// 从 PEM 文件路径加载 TLS 证书与私钥；读取失败返回错误。
+    /// Loads the TLS certificate and private key from PEM file paths; returns an error on read failure.
     pub fn with_tls_files(
         mut self,
         cert_path: impl AsRef<Path>,
@@ -254,7 +254,7 @@ impl MonitorServerConfig {
         Ok(self)
     }
 
-    /// 启用 mTLS：要求客户端提供由指定 CA PEM 签发并通过验证的客户端证书。
+    /// Enables mTLS: requires clients to present a verified client certificate signed by the specified CA PEM.
     pub fn with_client_ca_pem(mut self, ca_pem: impl Into<Vec<u8>>) -> Self {
         let ca_pem = ca_pem.into();
         if let Some(tls) = &mut self.tls {
@@ -269,7 +269,7 @@ impl MonitorServerConfig {
         self
     }
 
-    /// 从 PEM 文件加载客户端 CA 证书并启用 mTLS；读取失败返回错误。
+    /// Loads the client CA certificate from a PEM file and enables mTLS; returns an error on read failure.
     pub fn with_client_ca_files(mut self, ca_path: impl AsRef<Path>) -> Result<Self, MonitorError> {
         let ca_path = ca_path.as_ref();
         let ca_pem = std::fs::read(ca_path).map_err(|err| {
@@ -343,7 +343,7 @@ fn build_tls_acceptor(credentials: TlsCredentials) -> Result<TlsAcceptor, Monito
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
-/// WebSocket 监控服务器。
+/// WebSocket monitor server.
 pub struct MonitorServer {
     listener: TcpListener,
     monitor: Monitor,
@@ -357,7 +357,7 @@ pub struct MonitorServer {
 }
 
 impl MonitorServer {
-    /// 绑定监听地址。
+    /// Binds the listen address.
     pub async fn bind(config: MonitorServerConfig, monitor: Monitor) -> Result<Self, MonitorError> {
         let tls = match config.tls {
             Some(credentials) => Some(build_tls_acceptor(credentials)?),
@@ -377,18 +377,18 @@ impl MonitorServer {
         })
     }
 
-    /// 实际绑定的本地地址（端口 0 时可取得系统分配端口）。
+    /// Actual bound local address (with port 0, retrieves the OS-assigned port).
     pub fn local_addr(&self) -> Result<SocketAddr, MonitorError> {
         self.listener.local_addr().map_err(MonitorError::Io)
     }
 
-    /// 运行接受连接循环（永不返回，直到任务被取消或发生监听错误）。
+    /// Runs the accept loop (never returns until the task is cancelled or a listen error occurs).
     pub async fn run(self) -> Result<(), MonitorError> {
         self.run_with_shutdown(std::future::pending()).await
     }
 
-    /// 运行接受连接循环，直到 `shutdown` future 完成（返回 `Ok(())`）或发生监听错误；
-    /// 关闭后监听套接字被释放、不再接受新连接，并中止/回收所有活动连接任务。
+    /// Runs the accept loop until the `shutdown` future completes (returns `Ok(())`) or a listen error occurs;
+    /// after shutdown, the listening socket is released, no new connections are accepted, and all active connection tasks are aborted/reaped.
     pub async fn run_with_shutdown<F>(self, shutdown: F) -> Result<(), MonitorError>
     where
         F: std::future::Future<Output = ()>,
@@ -555,7 +555,7 @@ async fn handle_connection(
         return Ok(());
     }
 
-    // 先订阅事件与控制通知再发送 welcome，避免丢失握手后立即发生的事件。
+    // Subscribe to events and control notifications before sending welcome to avoid losing events that occur immediately after the handshake.
     let mut events = monitor.subscribe();
     let mut control_events = monitor.subscribe_control();
     send_message(
@@ -919,7 +919,7 @@ async fn recv_text(reader: &mut Reader) -> Option<String> {
     }
 }
 
-/// 常量时间比较 token（固定窗口迭代以避免按长度提前返回）。
+/// Constant-time token comparison (fixed-window iteration to avoid early return based on length).
 fn token_matches(expected: &str, provided: Option<&str>) -> bool {
     const WINDOW: usize = 4096;
     let Some(provided) = provided else {
@@ -963,7 +963,7 @@ async fn send_error(writer: &mut Writer, code: &str, message: String) -> Result<
     .await
 }
 
-/// 切换实时事件流模式；同模式切换保持现有订阅与排队事件不变。
+/// Toggles real-time event-stream mode; switching to the same mode keeps existing subscriptions and queued events unchanged.
 fn set_timestamped_mode(
     enabled: bool,
     timestamped: &mut bool,

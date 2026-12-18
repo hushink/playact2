@@ -1,4 +1,4 @@
-//! 类型化黑板：`String -> ValueView`，值域为任意 `Clone + Send + Sync + 'static` Rust 类型。
+//! Typed blackboard: `String -> ValueView`, whose values can be any `Clone + Send + Sync + 'static` Rust type.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -8,7 +8,7 @@ use crate::api::error::BlackboardError;
 use crate::api::key::Key;
 use crate::api::value::ValueView;
 
-/// 黑板块目：不可变值视图 + 写入序号。
+/// Blackboard entry: immutable value view + write sequence number.
 #[derive(Debug, Clone)]
 struct Entry {
     view: ValueView,
@@ -23,14 +23,14 @@ struct ListenerStore {
     listeners: BTreeMap<usize, Arc<Mutex<ListenerCallback>>>,
 }
 
-/// 黑板条目订阅句柄；Drop 或 [`BlackboardSubscription::unsubscribe`] 时取消订阅。
+/// Handle for a blackboard entry subscription; unsubscribes on drop or via [`BlackboardSubscription::unsubscribe`].
 pub struct BlackboardSubscription {
     store: Arc<Mutex<ListenerStore>>,
     id: usize,
 }
 
 impl BlackboardSubscription {
-    /// 取消订阅（等价于 drop）。
+    /// Unsubscribes (equivalent to dropping the handle).
     pub fn unsubscribe(self) {}
 }
 
@@ -49,7 +49,7 @@ impl fmt::Debug for BlackboardSubscription {
     }
 }
 
-/// 类型擦除的键值存储。
+/// Type-erased key-value store.
 #[derive(Default)]
 pub struct Blackboard {
     entries: HashMap<String, Entry>,
@@ -58,7 +58,7 @@ pub struct Blackboard {
 }
 
 impl Clone for Blackboard {
-    /// 克隆条目与写入序号；订阅回调不会复制到新实例。
+    /// Clones entries and write sequence numbers; subscription callbacks are not copied to the new instance.
     fn clone(&self) -> Self {
         Self {
             entries: self.entries.clone(),
@@ -82,10 +82,11 @@ impl Blackboard {
         Self::default()
     }
 
-    /// 订阅黑板上的条目变更（写入/删除/复制）。
+    /// Subscribes to entry changes on the blackboard (writes, removals, copies).
     ///
-    /// 回调在写入线程同步调用，参数为 `(key, latest_value)`：写入/复制目标为 `Some(view)`，
-    /// 删除为 `None`；类型不匹配等失败操作不触发回调。
+    /// The callback is invoked synchronously on the writing thread with `(key, latest_value)`:
+    /// `Some(view)` for a write/copy target, `None` for a removal; failed operations such as type
+    /// mismatches do not trigger the callback.
     pub fn subscribe_entry<F>(&self, callback: F) -> BlackboardSubscription
     where
         F: FnMut(&str, Option<&ValueView>) + Send + 'static,
@@ -103,8 +104,9 @@ impl Blackboard {
         }
     }
 
-    /// 订阅指定类型化 key 的变更：仅当名称匹配时回调，传入 `Some(&T)`（写入值类型匹配）
-    /// 或 `None`（删除或存储类型与 `Key<T>` 不匹配）。
+    /// Subscribes to changes for a typed key: invokes the callback only when the name matches,
+    /// passing `Some(&T)` (the written value has a matching type) or `None` (removal or the stored
+    /// type does not match `Key<T>`).
     pub fn subscribe_key<T, F>(&self, key: &Key<T>, mut callback: F) -> BlackboardSubscription
     where
         T: 'static,
@@ -134,7 +136,7 @@ impl Blackboard {
         }
     }
 
-    /// 读取并 clone 值；不存在返回 `Ok(None)`，类型不匹配返回 `TypeMismatch`。
+    /// Reads and clones the value; returns `Ok(None)` if absent, or `TypeMismatch` on type mismatch.
     pub fn get<T>(&self, key: &Key<T>) -> Result<Option<T>, BlackboardError>
     where
         T: Clone + Send + Sync + 'static,
@@ -153,7 +155,7 @@ impl Blackboard {
         }
     }
 
-    /// 写入值；同名 key 已存不同类型时返回 `TypeMismatch` 且不覆盖。
+    /// Writes a value; returns `TypeMismatch` without overwriting if the key already holds a different type.
     pub fn set<T>(&mut self, key: &Key<T>, value: T) -> Result<(), BlackboardError>
     where
         T: Clone + Send + Sync + 'static,
@@ -179,7 +181,7 @@ impl Blackboard {
         Ok(())
     }
 
-    /// 删除并返回旧值；类型不匹配时返回错误且不移除。
+    /// Removes and returns the old value; on type mismatch returns an error and leaves the entry in place.
     pub fn remove<T>(&mut self, key: &Key<T>) -> Result<Option<T>, BlackboardError>
     where
         T: Clone + Send + Sync + 'static,
@@ -203,17 +205,17 @@ impl Blackboard {
         Ok(removed)
     }
 
-    /// 是否存在该名称的条目。
+    /// Returns whether an entry with the given name exists.
     pub fn contains(&self, key: &str) -> bool {
         self.entries.contains_key(key)
     }
 
-    /// 只读值视图。
+    /// Read-only value view.
     pub fn get_view(&self, key: &str) -> Option<&ValueView> {
         self.entries.get(key).map(|entry| &entry.view)
     }
 
-    /// 用另一块黑板的条目与序列号替换当前内容（保留订阅者并通知受影响 key）。
+    /// Replaces the current contents with another blackboard's entries and sequence numbers (keeps subscribers and notifies affected keys).
     pub(crate) fn replace_entries_from(&mut self, source: &Blackboard) {
         let mut keys: Vec<String> = self.entries.keys().cloned().collect();
         keys.extend(source.entries.keys().cloned());
@@ -226,14 +228,14 @@ impl Blackboard {
         }
     }
 
-    /// 条目最近一次写入的序号；条目不存在返回 `None`。
+    /// Sequence number of the entry's most recent write; returns `None` if the entry does not exist.
     ///
-    /// 每次 `set` / `copy_entry` 成功写入都会分配新的全局递增序号。
+    /// Each successful `set` / `copy_entry` write is assigned a new globally increasing sequence number.
     pub fn sequence_id(&self, key: &str) -> Option<u64> {
         self.entries.get(key).map(|entry| entry.sequence_id)
     }
 
-    /// 移除任意类型的条目；返回条目此前是否存在。
+    /// Removes an entry of any type; returns whether the entry existed.
     pub fn unset(&mut self, key: &str) -> bool {
         let existed = self.entries.remove(key).is_some();
         if existed {
@@ -242,7 +244,7 @@ impl Blackboard {
         existed
     }
 
-    /// 清空全部条目并按 key 排序返回被移除的条目名；每个条目都会触发订阅回调（`None`）。
+    /// Clears all entries and returns the removed entry names sorted by key; each entry triggers subscription callbacks (`None`).
     pub fn clear(&mut self) -> Vec<String> {
         let mut keys: Vec<String> = self.entries.drain().map(|(key, _)| key).collect();
         keys.sort();
@@ -252,10 +254,10 @@ impl Blackboard {
         keys
     }
 
-    /// 将 `source` 的值连同类型复制到 `target`。
+    /// Copies the value of `source`, including its type, to `target`.
     ///
-    /// `source` 不存在返回 `Ok(false)`；`target` 已存在但类型不同返回
-    /// `TypeMismatch` 且不修改 `target`。
+    /// Returns `Ok(false)` if `source` does not exist; if `target` exists with a different type,
+    /// returns `TypeMismatch` without modifying `target`.
     pub fn copy_entry(&mut self, source: &str, target: &str) -> Result<bool, BlackboardError> {
         let Some(source_view) = self.entries.get(source).map(|entry| entry.view.clone()) else {
             return Ok(false);
@@ -281,24 +283,24 @@ impl Blackboard {
         Ok(true)
     }
 
-    /// 按名称排序返回全部黑板键名。
+    /// Returns all blackboard key names sorted by name.
     pub fn keys(&self) -> Vec<String> {
         let mut keys: Vec<String> = self.entries.keys().cloned().collect();
         keys.sort();
         keys
     }
 
-    /// 条目数量。
+    /// Number of entries.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// 是否为空。
+    /// Whether the blackboard is empty.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// 按 key 排序的只读快照。
+    /// Read-only snapshot sorted by key.
     pub fn snapshot(&self) -> BlackboardSnapshot {
         let mut entries: Vec<(String, ValueView)> = self
             .entries
@@ -315,14 +317,14 @@ impl Blackboard {
     }
 }
 
-/// 黑板的只读快照（按 key 排序）。
+/// Read-only snapshot of the blackboard (sorted by key).
 #[derive(Debug, Clone, Default)]
 pub struct BlackboardSnapshot {
     pub entries: Vec<(String, ValueView)>,
 }
 
 impl BlackboardSnapshot {
-    /// 按名称查找值视图。
+    /// Looks up a value view by name.
     pub fn get(&self, key: &str) -> Option<&ValueView> {
         self.entries
             .iter()

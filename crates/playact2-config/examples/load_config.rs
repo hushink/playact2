@@ -1,6 +1,6 @@
-//! JSON/YAML/TOML/RON 配置加载与写出示例：多树文档 + SubTree + Factory 实例化。
+//! JSON/YAML/TOML/RON config loading and writing example: multi-tree document + SubTree + Factory instantiation.
 //!
-//! 运行：`cargo run -p playact2-config --example load_config`
+//! Run: `cargo run -p playact2-config --example load_config`
 
 use playact2::{Factory, Key, NodeState};
 use playact2_config::{ConfigFormat, ConfigLoader, ConfigWriter};
@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     assert_eq!(state, NodeState::Success);
 
-    // 同一文档可写出为其他格式。
+    // The same document can be written out in other formats.
     let yaml = ConfigWriter::new(ConfigFormat::Yaml).write_document(&document)?;
     println!("--- YAML ---\n{yaml}");
     Ok(())

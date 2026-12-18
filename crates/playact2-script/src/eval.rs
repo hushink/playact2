@@ -1,4 +1,4 @@
-//! 脚本求值器。
+//! Script evaluator.
 
 use std::cmp::Ordering;
 
@@ -25,13 +25,13 @@ fn bounded_concat(left: &str, right: &str) -> Result<String, ScriptError> {
     Ok(joined)
 }
 
-/// 解析并求值脚本。
+/// Parses and evaluates a script.
 pub fn eval_script(source: &str, env: &mut dyn ScriptEnv) -> Result<ScriptValue, ScriptError> {
     Script::parse(source)?.eval(env)
 }
 
 impl Script {
-    /// 在当前变量环境中执行脚本，返回最后一条语句的值。
+    /// Executes the script in the current variable environment and returns the last statement's value.
     pub fn eval(&self, env: &mut dyn ScriptEnv) -> Result<ScriptValue, ScriptError> {
         let mut last = ScriptValue::Int(0);
         for statement in &self.statements {

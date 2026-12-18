@@ -1,83 +1,85 @@
-# 黑板操作与更新检测节点
+# Blackboard Actions and Update Detection Nodes
 
-补齐 BehaviorTree.CPP v4 的黑板读写与条目更新追踪能力，全部加入 `Factory::register_builtins`：
+English | [简体中文](blackboard-actions.zh-CN.md)
 
-| 节点 | 注册名 | 类型 | 端口 |
+Supplements BehaviorTree.CPP v4's blackboard read/write and entry update tracking capabilities; all are added to `Factory::register_builtins`:
+
+| Node | Registered name | Type | Ports |
 |---|---|---|---|
-| `SetBlackboard` | `SetBlackboard` | Action | `value: String`（必填）、`output_key: String`（InOut，必填） |
-| `UnsetBlackboard` | `UnsetBlackboard` | Action | `key: String`（必填） |
-| `WasEntryUpdated` | `WasEntryUpdated` | Action | `entry: String`（必填） |
-| `SkipUnlessUpdated` | `SkipUnlessUpdated` | Decorator | `entry: String`（必填） |
-| `WaitValueUpdate` | `WaitValueUpdate` | Decorator | `entry: String`（必填） |
+| `SetBlackboard` | `SetBlackboard` | Action | `value: String` (required), `output_key: String` (InOut, required) |
+| `UnsetBlackboard` | `UnsetBlackboard` | Action | `key: String` (required) |
+| `WasEntryUpdated` | `WasEntryUpdated` | Action | `entry: String` (required) |
+| `SkipUnlessUpdated` | `SkipUnlessUpdated` | Decorator | `entry: String` (required) |
+| `WaitValueUpdate` | `WaitValueUpdate` | Decorator | `entry: String` (required) |
 
-## 核心黑板增强（`playact2::Blackboard`）
+## Core Blackboard Enhancements (`playact2::Blackboard`)
 
-- **写入序号**：黑板为每个条目记录 `sequence_id: u64`，`Blackboard::set` 每次成功写入都会递增全局序号
-  （类型不匹配失败时不变）。`Blackboard::sequence_id(&str) -> Option<u64>` 查询当前序号，条目不存在返回 `None`。
-- **复制条目**：`Blackboard::copy_entry(source, target) -> Result<bool, BlackboardError>`：
-  - 源不存在返回 `Ok(false)`；
-  - 目标已存在但类型不同返回 `TypeMismatch` 且不修改目标；
-  - 成功时保留源条目的完整 Rust 类型与值（值视图内部不可变，共享 `Arc` 安全），并分配新的 `sequence_id`。
-- **删除任意条目**：`Blackboard::unset(key) -> bool`，不关心类型；返回条目此前是否存在。
-- `Blackboard` 新增 `Clone`（条目值不可变，克隆后各自独立演进序号）。
-- 现有 `get`/`set`/`remove`/`snapshot` 行为不变；`snapshot` 不暴露序号。
+- **Write sequence number**: the blackboard records a `sequence_id: u64` for each entry; every successful write via `Blackboard::set` increments the global sequence
+  (unchanged when a write fails due to a type mismatch). `Blackboard::sequence_id(&str) -> Option<u64>` queries the current sequence number; returns `None` if the entry does not exist.
+- **Copy entry**: `Blackboard::copy_entry(source, target) -> Result<bool, BlackboardError>`:
+  - returns `Ok(false)` when the source does not exist;
+  - returns `TypeMismatch` if the target exists with a different type, leaving the target unchanged;
+  - on success, preserves the source entry's full Rust type and value (the value view is internally immutable, so sharing `Arc` is safe), and assigns a new `sequence_id`.
+- **Delete any entry**: `Blackboard::unset(key) -> bool`, regardless of type; returns whether the entry previously existed.
+- `Blackboard` now implements `Clone` (entry values are immutable; clones advance their sequence numbers independently).
+- Existing `get`/`set`/`remove`/`snapshot` behavior is unchanged; `snapshot` does not expose sequence numbers.
 
-## 节点语义
+## Node Semantics
 
 ### SetBlackboard
 
-- `output_key` 支持字面量条目名或 `{key}` 指针（指针指向保存“目标条目名”的字符串黑板块目）。
-- `value`：
-  - `{source_key}`：把源条目连同类型复制到目标（任意自定义类型均可）；源不存在返回 `NodeError`；
-    目标类型冲突返回 `NodeError`（来源 `BlackboardError::TypeMismatch`）。
-  - 字面量：
-    - 目标不存在：创建 `String` 条目写入字面量；
-    - 目标已存在：按目标当前类型解析字面量（支持 `bool`、各宽度整数、`f32`/`f64`、`String` 的 `PortValue` 转换规则）；
-      解析失败或目标为自定义类型时返回 `NodeError` 且不修改目标。
-- 成功写入后发出 `ObserverEvent::BlackboardChanged(BlackboardChangeKind::Written)`。
-- 组合器：`set_blackboard(output_key, value)`。
+- `output_key` accepts a literal entry name or a `{key}` pointer (the pointer refers to a string blackboard entry holding the "target entry name").
+- `value`:
+  - `{source_key}`: copies the source entry, including its type, to the target (any custom type works); a missing source returns `NodeError`;
+    a target type conflict returns `NodeError` (source `BlackboardError::TypeMismatch`).
+  - Literal:
+    - target does not exist: creates a `String` entry and writes the literal;
+    - target already exists: parses the literal according to the target's current type (supporting `bool`, integers of each width, `f32`/`f64`, and `String` per `PortValue` conversion rules);
+      a parse failure or a custom-typed target returns `NodeError` without modifying the target.
+- Emits `ObserverEvent::BlackboardChanged(BlackboardChangeKind::Written)` after a successful write.
+- Combinator: `set_blackboard(output_key, value)`.
 
 ### UnsetBlackboard
 
-- `key` 支持字面量条目名或 `{key_var}` 指针。
-- 条目存在时删除并发出 `BlackboardChanged(Removed)`；不存在也返回 `Success`（不发事件）。
-- 组合器：`unset_blackboard(key)`。
+- `key` accepts a literal entry name or a `{key_var}` pointer.
+- Deletes the entry if it exists and emits `BlackboardChanged(Removed)`; if it does not exist, still returns `Success` (no event).
+- Combinator: `unset_blackboard(key)`.
 
 ### WasEntryUpdated
 
-- `entry` 为条目名（`{key}` / `=` 指针会去掉包装后作为条目名解析，与上游 `entry_str` 处理一致）。
-- tick 行为：
-  - 条目不存在 → `Failure`（保留上次序号）；
-  - 条目存在且当前序号 != 上次记录序号 → 更新记录并返回 `Success`；
-  - 序号相同 → `Failure`。
-- 初始记录序号为 0，因此条目在首次 tick 前已存在时，首次 tick 返回 `Success`（与上游 `sequence_id` 语义一致）。
-- 组合器：`was_entry_updated(entry)`。
+- `entry` is the entry name (`{key}` / `=` pointers have their wrapper stripped and are parsed as the entry name, consistent with upstream `entry_str` handling).
+- Tick behavior:
+  - entry does not exist → `Failure` (keeps the last sequence number);
+  - entry exists and current sequence != last recorded sequence → updates the record and returns `Success`;
+  - same sequence → `Failure`.
+- The initial recorded sequence is 0, so if the entry already exists before the first tick, the first tick returns `Success` (consistent with upstream `sequence_id` semantics).
+- Combinator: `was_entry_updated(entry)`.
 
 ### SkipUnlessUpdated / WaitValueUpdate
 
-共享 `EntryUpdatedDecorator` 逻辑，区别仅是“条目未更新/不存在”时的返回值：
+Both share `EntryUpdatedDecorator` logic; the only difference is the return value when the entry is not updated / does not exist:
 
-| 节点 | 未更新时返回 |
+| Node | Return when not updated |
 |---|---|
 | `SkipUnlessUpdated` | `Skipped` |
 | `WaitValueUpdate` | `Running` |
 
-- 条目更新时 tick 子节点并返回其结果，同时记录当前序号。
-- 若子节点返回 `Running`，后续 tick 直接续跑子节点（`still_executing_child`），期间不再检查条目；
-  子节点完成后，下一次 tick 才重新检查条目更新（运行期间发生的更新会在此时被消费）。
-- `halt` 清除续跑标记并 halt 子节点。
-- 组合器：`skip_unless_updated(entry)`、`wait_value_update(entry)`。
+- When the entry is updated, ticks the child and returns its result, also recording the current sequence.
+- If the child returns `Running`, subsequent ticks directly resume the child (`still_executing_child`) without rechecking the entry;
+  after the child completes, the next tick checks for entry updates again (updates that occurred during execution are consumed then).
+- `halt` clears the resume flag and halts the child.
+- Combinators: `skip_unless_updated(entry)`, `wait_value_update(entry)`.
 
-## 与上游差异
+## Differences from Upstream
 
-- `SetBlackboard` 的 `value`/`output_key` 在类型化模型下按字符串解析；字面量只支持内建 `PortValue` 类型，
-  自定义类型请使用 `{source_key}` 指针复制。
-- 不依赖 `BT::Any` 的动态转换；写入仍受黑板类型锁约束。
-- `sequence_id` 是黑板级全局递增计数器（不暴露给 API 之外的底层条目信息）。
-- 本实现额外向观察者发送 `BlackboardChanged` 事件（上游无对应观察者事件模型）。
+- In the typed model, `SetBlackboard`'s `value`/`output_key` are parsed as strings; literals support only built-in `PortValue` types.
+  For custom types, use a `{source_key}` pointer copy.
+- No dynamic conversion via `BT::Any`; writes are still subject to blackboard type locks.
+- `sequence_id` is a blackboard-wide globally incrementing counter (no underlying per-entry information is exposed beyond the API).
+- This implementation additionally sends `BlackboardChanged` events to observers (upstream has no corresponding observer event model).
 
-## 测试
+## Tests
 
-- `crates/playact2/tests/blackboard_dynamic.rs`（5 个）：序号递增/类型错误不递增、自定义类型复制、缺失源/类型冲突、自复制刷新序号、任意类型 unset。
-- `crates/playact2/tests/builtin_blackboard_actions.rs`（14 个）：注册与 manifest、SetBlackboard 指针复制/缺失/类型冲突/字面量创建与类型转换/解析错误/自定义类型/指针 output_key/观察者事件、
-  UnsetBlackboard 字面量与指针删除/事件、WasEntryUpdated 首更新与后续变化/删除重建/指针 entry、SkipUnlessUpdated 跳过/更新/续跑/运行中更新消费/halt、WaitValueUpdate 等待/更新/续跑。
+- `crates/playact2/tests/blackboard_dynamic.rs` (5): sequence increments / no increment on type error, custom type copy, missing source / type conflict, self-copy refreshes the sequence, unset of any type.
+- `crates/playact2/tests/builtin_blackboard_actions.rs` (14): registration and manifest, SetBlackboard pointer copy / missing / type conflict / literal creation and type conversion / parse errors / custom types / pointer output_key / observer events,
+  UnsetBlackboard literal and pointer deletion / events, WasEntryUpdated first update and subsequent changes / delete-and-recreate / pointer entry, SkipUnlessUpdated skip / update / resume / consuming updates during execution / halt, WaitValueUpdate wait / update / resume.

@@ -1,4 +1,4 @@
-//! 可中断 sleep 的唤醒信号（供 `Tree::sleep` / `emit_wake_up_signal` 使用）。
+//! Wake-up signal for interruptible sleep (used by `Tree::sleep` / `emit_wake_up_signal`).
 
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
@@ -26,7 +26,7 @@ impl WakeUpSignal {
         Self::default()
     }
 
-    /// 发出唤醒信号；若当前无人等待，下一次 `wait_timeout` 会立即返回 `true`。
+    /// Emits a wake-up signal; if nobody is waiting, the next `wait_timeout` returns `true` immediately.
     pub fn emit(&self) {
         let (lock, condvar) = &*self.inner;
         let mut state = lock.lock().unwrap_or_else(|err| err.into_inner());
@@ -35,7 +35,7 @@ impl WakeUpSignal {
         condvar.notify_all();
     }
 
-    /// 等待信号或超时；返回 `true` 表示收到信号，`false` 表示超时。
+    /// Waits for a signal or timeout; returns `true` if a signal was received, `false` on timeout.
     pub fn wait_timeout(&self, timeout: Duration) -> bool {
         let (lock, condvar) = &*self.inner;
         let mut state = lock.lock().unwrap_or_else(|err| err.into_inner());

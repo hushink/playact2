@@ -1,4 +1,4 @@
-//! 异步扩展点：`Executor`、`Task`、`CancelToken`、`ThreadExecutor`、`ManualExecutor`、`AsyncActionNode`。
+//! Async extension points: `Executor`, `Task`, `CancelToken`, `ThreadExecutor`, `ManualExecutor`, `AsyncActionNode`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +9,7 @@ use crate::api::manifest::NodeKind;
 use crate::api::node::{Node, NodeContext};
 use crate::api::status::Status;
 
-/// 协作式取消令牌。
+/// Cooperative cancellation token.
 #[derive(Debug, Clone)]
 pub struct CancelToken {
     flag: Arc<AtomicBool>,
@@ -22,12 +22,12 @@ impl CancelToken {
         }
     }
 
-    /// 请求取消。
+    /// Requests cancellation.
     pub fn cancel(&self) {
         self.flag.store(true, Ordering::Release);
     }
 
-    /// 是否已请求取消。
+    /// Whether cancellation has been requested.
     pub fn is_cancelled(&self) -> bool {
         self.flag.load(Ordering::Acquire)
     }
@@ -39,24 +39,24 @@ impl Default for CancelToken {
     }
 }
 
-/// 后台任务句柄。
+/// Background task handle.
 pub trait Task: Send + Sync {
-    /// 请求取消（协作式，不强制中断）。
+    /// Requests cancellation (cooperative, not a forced interruption).
     fn cancel(&self);
-    /// 任务是否已结束。
+    /// Whether the task has finished.
     fn is_finished(&self) -> bool;
 }
 
-/// 执行器抽象：把任务派发到后台执行。
+/// Executor abstraction: dispatches tasks for background execution.
 pub trait Executor: Send + Sync {
-    /// 派发任务；任务会拿到一个取消令牌用于协作式取消。
+    /// Spawns a task; the task receives a cancellation token for cooperative cancellation.
     fn spawn(
         &self,
         task: Box<dyn FnOnce(CancelToken) + Send + 'static>,
     ) -> Result<Box<dyn Task>, NodeError>;
 }
 
-/// 基于 `std::thread` 的默认执行器。
+/// Default executor based on `std::thread`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ThreadExecutor;
 
@@ -102,7 +102,7 @@ impl Executor for ThreadExecutor {
         std::thread::Builder::new()
             .name("playact2-executor".to_string())
             .spawn(move || {
-                // 用 guard 保证任务 panic 展开时也标记结束。
+                // Use a guard so the task is marked finished even if it unwinds on panic.
                 let _guard = FinishGuard(finished_for_thread);
                 task(task_token);
             })
@@ -122,8 +122,8 @@ struct ManualExecutorState {
     finished: HashSet<usize>,
 }
 
-/// 手动执行的测试执行器：任务入队后由测试调用 `run_next` / `run_all` 同步运行。
-/// Clone 共享同一队列与任务状态。
+/// Manual test executor: tasks are enqueued and run synchronously by the test via `run_next` / `run_all`.
+/// Clones share the same queue and task state.
 #[derive(Default, Clone)]
 pub struct ManualExecutor {
     inner: Arc<Mutex<ManualExecutorState>>,
@@ -142,13 +142,13 @@ impl ManualExecutor {
         Self::default()
     }
 
-    /// 队列中尚未运行的任务数。
+    /// Number of tasks in the queue that have not run yet.
     pub fn pending(&self) -> usize {
         let state = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         state.queue.len()
     }
 
-    /// 运行队列中的下一个任务；队列为空返回 `false`。
+    /// Runs the next task in the queue; returns `false` if the queue is empty.
     pub fn run_next(&self) -> bool {
         let (id, task, token) = {
             let mut state = self.inner.lock().unwrap_or_else(|err| err.into_inner());
@@ -177,7 +177,7 @@ impl ManualExecutor {
         true
     }
 
-    /// 依次运行队列中的全部任务，返回运行数量（任务中新派发的任务也会被运行）。
+    /// Runs all tasks in the queue in order and returns the number run (tasks spawned by running tasks are also run).
     pub fn run_all(&self) -> usize {
         let mut count = 0;
         while self.run_next() {
@@ -230,29 +230,30 @@ impl std::fmt::Debug for ManualTask {
     }
 }
 
-/// 异步动作节点由引擎适配层包装为普通 `Node`：
+/// An async action node is wrapped as a regular `Node` by the engine adapter layer:
 ///
-/// - 首次 tick 调用 [`AsyncActionNode::start`] 发起后台工作；
-/// - 后续 tick 调用 [`AsyncActionNode::poll`] 返回 `Running` / `Success` / `Failure`；
-/// - halt 时调用 [`AsyncActionNode::cancel`]。
+/// - the first tick calls [`AsyncActionNode::start`] to start background work;
+/// - subsequent ticks call [`AsyncActionNode::poll`], returning `Running` / `Success` / `Failure`;
+/// - halting calls [`AsyncActionNode::cancel`].
 pub trait AsyncActionNode: Send + 'static {
-    /// 启动异步工作（通常通过 `ctx.executor()`）。
+    /// Starts asynchronous work (usually via `ctx.executor()`).
     fn start(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError>;
 
-    /// 轮询异步工作是否完成。
+    /// Polls whether the asynchronous work is complete.
     fn poll(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError>;
 
-    /// 请求取消异步工作。
+    /// Requests cancellation of the asynchronous work.
     fn cancel(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError>;
 }
 
-/// 把 [`AsyncActionNode`] 适配为普通 [`Node`] 的公开包装器。
+/// Public wrapper that adapts an [`AsyncActionNode`] into a regular [`Node`].
 ///
-/// - 首次 tick 调用 `start`，随后调用 `poll`；
-/// - `poll` 返回 `Running` 时保持启动状态，后续 tick 直接 `poll`；
-/// - `poll` 返回完成状态（`Success`/`Failure`/`Skipped`）或错误时清除启动状态，
-///   下一次 tick 视为新激活并重新 `start`；
-/// - `halt` 清除启动状态并调用 `cancel`（取消错误会原样返回，状态仍已重置）。
+/// - The first tick calls `start`, then `poll`;
+/// - While `poll` returns `Running`, the started state is kept and subsequent ticks call `poll` directly;
+/// - When `poll` returns a terminal state (`Success`/`Failure`/`Skipped`) or an error, the started state
+///   is cleared, and the next tick is treated as a new activation and calls `start` again;
+/// - `halt` clears the started state and calls `cancel` (cancellation errors are returned as-is, with
+///   the state already reset).
 pub struct AsyncNodeAdapter<N: AsyncActionNode> {
     inner: N,
     started: bool,

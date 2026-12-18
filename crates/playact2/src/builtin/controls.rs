@@ -1,5 +1,5 @@
-//! 控制流节点：Sequence、Fallback、ReactiveSequence、ReactiveFallback、Parallel、
-//! IfThenElse、WhileDoElse（语义对照 BehaviorTree.CPP 4.11.2）。
+//! Control-flow nodes: Sequence, Fallback, ReactiveSequence, ReactiveFallback, Parallel,
+//! IfThenElse, WhileDoElse (semantics aligned with BehaviorTree.CPP 4.11.2).
 
 use std::array;
 use std::collections::HashSet;
@@ -23,8 +23,8 @@ impl Sequence {
         Self::default()
     }
 
-    /// 启用上游 `AsyncSequence` 的逐 tick 让出语义：子节点本次从空闲开始一次性完成后，
-    /// 若后面还有子节点则先返回 `Running`，下一次 tick 再继续。
+    /// Enables the upstream `AsyncSequence` per-tick yield semantics: after a child completes in one go from idle,
+    /// if more children remain, returns `Running` first and continues on the next tick.
     pub fn with_async(mut self, asynchronous: bool) -> Self {
         self.asynchronous = asynchronous;
         self
@@ -112,8 +112,8 @@ impl Fallback {
         Self::default()
     }
 
-    /// 启用上游 `AsyncFallback` 的逐 tick 让出语义：子节点本次从空闲开始一次性失败后，
-    /// 若后面还有子节点则先返回 `Running`，下一次 tick 再继续。
+    /// Enables the upstream `AsyncFallback` per-tick yield semantics: after a child fails in one go from idle,
+    /// if more children remain, returns `Running` first and continues on the next tick.
     pub fn with_async(mut self, asynchronous: bool) -> Self {
         self.asynchronous = asynchronous;
         self
@@ -330,7 +330,7 @@ impl Default for Parallel {
 }
 
 impl Parallel {
-    /// `success_count` 与 `failure_count` 采用上游 Python 风格负索引语义（-1 等价于子节点数）。
+    /// `success_count` and `failure_count` use the upstream Python-style negative index semantics (-1 equals the number of children).
     pub fn new(success_count: i32, failure_count: i32) -> Self {
         Self {
             success_threshold: Input::new(Key::new("success_count")).with_default(success_count),
@@ -600,8 +600,8 @@ impl Node for WhileDoElse {
     }
 }
 
-/// 前 N-1 个子节点按 Sequence 执行，任一失败时停止并执行最后一个 catch 子节点；
-/// 无论 catch 结果如何，整体返回 Failure。
+/// Executes the first N-1 children as a Sequence; on the first failure, stops and runs the final catch child;
+/// regardless of the catch result, the overall result is Failure.
 #[derive(Debug)]
 pub struct TryCatch {
     pub(crate) catch_on_halt: Input<bool>,
@@ -777,7 +777,7 @@ impl Node for TryCatch {
     }
 }
 
-/// 等待全部子节点完成；失败数达到阈值时返回 `Failure`，否则 `Success`。
+/// Waits for all children to finish; returns `Failure` if the failure count reaches the threshold, otherwise `Success`.
 #[derive(Debug)]
 pub struct ParallelAll {
     pub(crate) max_failures: Input<i32>,
@@ -792,7 +792,7 @@ impl Default for ParallelAll {
 }
 
 impl ParallelAll {
-    /// `max_failures` 采用上游 Python 风格负索引语义（-1 等价于全部子节点都失败）。
+    /// `max_failures` uses the upstream Python-style negative index semantics (-1 means all children must fail).
     pub fn new(max_failures: i32) -> Self {
         Self {
             max_failures: Input::new(Key::new("max_failures")).with_default(max_failures),
@@ -880,7 +880,7 @@ impl Node for ParallelAll {
     }
 }
 
-/// 带记忆的顺序节点：失败后保留当前子节点索引，下次 tick 从失败处继续。
+/// Sequence node with memory: retains the current child index after a failure and resumes from it on the next tick.
 #[derive(Debug, Default)]
 pub struct SequenceWithMemory {
     current_child_idx: usize,
@@ -981,7 +981,7 @@ impl<const N: usize> Default for SwitchBase<N> {
     }
 }
 
-/// 上游字符串相等规则：先精确比较，再按整数比较，最后按实数近似比较（f32 epsilon）。
+/// Upstream string equality rule: exact match first, then integer comparison, then approximate real-number comparison (f32 epsilon).
 fn strings_equal(left: &str, right: &str) -> bool {
     if left == right {
         return true;
@@ -1103,10 +1103,10 @@ switch_node!(Switch4, 4);
 switch_node!(Switch5, 5);
 switch_node!(Switch6, 6);
 
-/// `Finally`：子节点 0 为主块，子节点 1 为清理块；主块结束（含异常）后必定执行清理块。
+/// `Finally`: child 0 is the main block and child 1 is the cleanup block; the cleanup block always runs after the main block finishes (including on error).
 ///
-/// 清理块返回 `Failure` 或出错会覆盖主块结果；主块错误会延迟到清理块完成后重新抛出。
-/// 同步引擎中 `halt_timeout_msec` 端口仅做校验，halt 时清理块只 tick 一次（不阻塞等待）。
+/// A `Failure` result or error from the cleanup block overrides the main block's result; a main-block error is re-thrown after cleanup completes.
+/// In the synchronous engine, the `halt_timeout_msec` port is only validated; on halt, the cleanup block is ticked once (without blocking/waiting).
 #[derive(Debug)]
 pub struct Finally {
     in_cleanup: bool,

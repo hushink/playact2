@@ -1,4 +1,4 @@
-//! 从 BT.CPP 兼容 JSON 加载 `TestNode` / 节点类型替换规则。
+//! Loads `TestNode` / node-type substitution rules from BT.CPP-compatible JSON.
 
 use std::collections::HashMap;
 use std::sync::Arc;

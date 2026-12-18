@@ -1,22 +1,24 @@
 # playact2-logger
 
-`playact2` 的可选日志、审计、统计与离线回放 crate，提供 JSON Lines 日志器、统计观察者，以及与 BehaviorTree.CPP v4 对齐的 `StdCoutLogger`、`MinitraceLogger`、`FileLogger2`（`.btlog`）和可选 SQLite 日志器。
+English | [简体中文](README.zh-CN.md)
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [日志器设计文档](https://github.com/hushink/playact2/blob/main/docs/design/logger.md)
+Optional logging, auditing, statistics, and offline replay crate for `playact2`, providing a JSON Lines logger, a statistics observer, and BehaviorTree.CPP v4-aligned `StdCoutLogger`, `MinitraceLogger`, `FileLogger2` (`.btlog`), and an optional SQLite logger.
 
-## 安装与快速开始
+[Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [Logger Design Document](https://github.com/hushink/playact2/blob/main/docs/design/logger.md)
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用；SQLite 后端由可选 feature `sqlite` 启用：
+## Installation and Quick Start
+
+Prerequisites: Rust 1.95 or newer (edition 2024). Currently referenced via path dependencies; the SQLite backend is enabled by the optional `sqlite` feature:
 
 ```toml
 [dependencies]
 playact2 = { path = "path/to/playact2/crates/playact2" }
 playact2-logger = { path = "path/to/playact2/crates/playact2-logger" }
-# 启用 SqliteLogger：
+# Enable SqliteLogger:
 # playact2-logger = { path = "path/to/playact2/crates/playact2-logger", features = ["sqlite"] }
 ```
 
-写入 JSON Lines 日志、读取统计并离线重建状态：
+Write a JSON Lines log, read statistics, and reconstruct state offline:
 
 ```rust
 use playact2::{NodeState, TreeBuilder, always_success, seq, set_blackboard};
@@ -60,22 +62,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-在仓库根目录运行示例（写完临时日志后清理）：
+Run the example from the repository root (writes a temporary log and cleans it up afterward):
 
 ```bash
 cargo run -p playact2-logger --example jsonl_and_stats
 ```
 
-## 能力概览
+## Capabilities Overview
 
-- **`JsonlLogger`**：JSON Lines 事件日志；`to_file`、`append_file`、`to_rotating_file`、`to_rotating_file_with_backups`、`stdout` 与任意 `Write + Send` 目标；轮转文件使用 `<path>.lock` 跨进程互斥。
-- **审计与时间**：`set_enabled`、`enable_transition_to_idle`、`set_timestamp_type`（`TimestampType::{Absolute, Relative}`）、`set_audit_metadata`/`with_audit_metadata`；审计行 `AuditLogLine` 与 `read_audit_jsonl`/`read_audit_jsonl_file`。
-- **读回与统计**：`read_jsonl`/`read_jsonl_file`、`LogReplay`/`LogReplayState`；`StatisticsObserver` 记录节点/树统计（`current_status`、`last_result`、`transitions_count`、`last_timestamp`），支持按路径/`NodeId` 查询与 `reset_statistics`。
-- **上游对齐后端**：`StdCoutLogger`、`MinitraceLogger`（Chrome Trace JSON）、`FileLogger2` + `read_btlog`/`read_btlog_file`（`.btlog` 协议 1 二进制格式）；feature `sqlite` 提供 `SqliteLogger`（SQLite 会话/节点/转换表、追加会话、`additional_callback`、`exec_sql_statement`）。
-- **自定义值编码**：`LogValueCodec` / `JsonLogValueCodec<T>` 配合 `with_value_codec`/`with_json_value_codec` 记录自定义黑板类型。
+- **`JsonlLogger`**: JSON Lines event logging; `to_file`, `append_file`, `to_rotating_file`, `to_rotating_file_with_backups`, `stdout`, and any `Write + Send` target; rotating files use `<path>.lock` for cross-process mutual exclusion.
+- **Auditing and time**: `set_enabled`, `enable_transition_to_idle`, `set_timestamp_type` (`TimestampType::{Absolute, Relative}`), `set_audit_metadata`/`with_audit_metadata`; audit lines `AuditLogLine` and `read_audit_jsonl`/`read_audit_jsonl_file`.
+- **Readback and statistics**: `read_jsonl`/`read_jsonl_file`, `LogReplay`/`LogReplayState`; `StatisticsObserver` records node/tree statistics (`current_status`, `last_result`, `transitions_count`, `last_timestamp`), supports queries by path/`NodeId`, and provides `reset_statistics`.
+- **Upstream-aligned backends**: `StdCoutLogger`, `MinitraceLogger` (Chrome Trace JSON), `FileLogger2` + `read_btlog`/`read_btlog_file` (`.btlog` protocol 1 binary format); the `sqlite` feature provides `SqliteLogger` (SQLite session/node/transition tables, append sessions, `additional_callback`, `exec_sql_statement`).
+- **Custom value encoding**: `LogValueCodec` / `JsonLogValueCodec<T>` with `with_value_codec`/`with_json_value_codec` to log custom blackboard types.
 
-## 相关文档与许可
+## Related Documentation and License
 
-使用与审计配置见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)第 14 节，日志格式与 API 说明见[日志器设计文档](https://github.com/hushink/playact2/blob/main/docs/design/logger.md)。
+See Section 14 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md) for usage and audit configuration, and the [Logger Design Document](https://github.com/hushink/playact2/blob/main/docs/design/logger.md) for log formats and API details.
 
-Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。
+Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).

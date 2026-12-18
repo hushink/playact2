@@ -1,7 +1,7 @@
-//! 与 BehaviorTree.CPP v4.11.2 官方 examples 的交叉验证。
+//! Cross-validation against the official BehaviorTree.CPP v4.11.2 examples.
 //!
-//! 每个测试引用上游示例文件与本案例的适配点；详细结果见
-//! `docs/design/upstream-examples-cross-validation.md`。
+//! Each test references its upstream example file and the adaptation points for this case; detailed results in
+//! `docs/design/upstream-examples-cross-validation.md`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -51,8 +51,8 @@ fn format_blackboard_value(ctx: &dyn NodeContext, raw: &str) -> Result<String, N
     )))
 }
 
-/// 上游 DummyNodes::SaySomething 的交叉验证适配器：
-/// 支持字符串字面量与黑板指针（数字按上游 `std::to_string(double)` 的 6 位小数风格输出）。
+/// Cross-validation adapter for upstream DummyNodes::SaySomething:
+/// supports string literals and blackboard pointers (numbers are formatted with the upstream `std::to_string(double)` 6-decimal style).
 fn register_say_something(factory: &mut Factory, name: &'static str, log: Arc<Mutex<Vec<String>>>) {
     factory
         .register_simple_action_with_ports(
@@ -202,7 +202,7 @@ fn upstream_t02_basic_ports() {
 }
 
 // ---------------------------------------------------------------------------
-// t03_generic_ports.cpp（端口类型转换适配器）
+// t03_generic_ports.cpp (port type conversion adapter)
 // ---------------------------------------------------------------------------
 #[derive(Debug, Clone, PartialEq)]
 struct Position2D {
@@ -242,7 +242,7 @@ const TARGET_PORTS: &[PortManifest] = &[PortManifest::convertible::<String>(
 
 #[test]
 fn upstream_t03_generic_ports() {
-    // 与上游 XML 相同；PrintTarget 适配器按上游 convertFromString 处理黑板字符串。
+    // Same as the upstream XML; the PrintTarget adapter handles blackboard strings like upstream convertFromString.
     let xml = r#"
  <root BTCPP_format="4" >
      <BehaviorTree ID="MainTree">
@@ -430,7 +430,7 @@ fn upstream_t04_reactive_sequence() {
 }
 
 // ---------------------------------------------------------------------------
-// t06_subtree_port_remapping.cpp（适配：Script 直接写键改为带 Output 端口的节点）
+// t06_subtree_port_remapping.cpp (adaptation: direct Script key writes changed to nodes with Output ports)
 // ---------------------------------------------------------------------------
 const RESULT_PORTS: &[PortManifest] =
     &[PortManifest::new::<String>("result", PortDirection::Output)];
@@ -569,7 +569,7 @@ fn upstream_t07_load_multiple_xml() {
 }
 
 // ---------------------------------------------------------------------------
-// t09_scripting.cpp（通过 with_anonymous_trees 支持无 ID 的 BehaviorTree）
+// t09_scripting.cpp (supports ID-less BehaviorTree via with_anonymous_trees)
 // ---------------------------------------------------------------------------
 #[test]
 fn upstream_t09_scripting() {
@@ -714,7 +714,7 @@ fn upstream_t10_observer() {
 }
 
 // ---------------------------------------------------------------------------
-// t15_nodes_mocking.cpp（适配：SubTree 路径前缀通配符）
+// t15_nodes_mocking.cpp (adaptation: SubTree path prefix wildcards)
 // ---------------------------------------------------------------------------
 #[test]
 fn upstream_t15_nodes_mocking() {
@@ -771,7 +771,7 @@ fn upstream_t15_nodes_mocking() {
     );
 
     let substituted_log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    // 复用已注册的 SaySomething 无法切换日志目标，因此为替换后的树重新注册到新工厂。
+    // Reusing the registered SaySomething cannot switch log targets, so register the substituted tree on a new factory.
     let mut substituted_factory = Factory::new();
     substituted_factory.register_builtins().unwrap();
     substituted_factory.register_script_nodes(None).unwrap();
@@ -806,8 +806,8 @@ fn upstream_t15_nodes_mocking() {
         )
         .unwrap();
 
-    // 适配点：上游路径通配 `mysub/action_*` 与 `=` 自动创建变量改为 playact2 的
-    // `*mysub*/action_*` 与 `:=`（见交叉验证报告）。
+    // Adaptation points: upstream path wildcard `mysub/action_*` and `=` auto-creation changed to playact2's
+    // `*mysub*/action_*` and `:=` (see the cross-validation report).
     let json = r#"{
       "TestNodeConfigs": {
         "NewMessage": {

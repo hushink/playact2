@@ -1,16 +1,16 @@
-//! 自定义黑板值的 JSONL 日志编码扩展点。
+//! Extension point for JSONL log encoding of custom blackboard values.
 
 use std::marker::PhantomData;
 
 use playact2::ValueView;
 use serde::Serialize;
 
-/// 将黑板值编码为日志中的 JSON 表示；不识别该类型时返回 `None`。
+/// Encodes a blackboard value into its JSON representation in the log; returns `None` if the type is not recognized.
 pub trait LogValueCodec: Send + Sync {
     fn encode(&self, view: &ValueView) -> Option<serde_json::Value>;
 }
 
-/// 基于 serde JSON 的通用 [`LogValueCodec`]。
+/// Generic serde JSON-based [`LogValueCodec`].
 pub struct JsonLogValueCodec<T>(PhantomData<T>);
 
 impl<T> JsonLogValueCodec<T> {

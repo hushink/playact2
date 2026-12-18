@@ -1,4 +1,4 @@
-//! 人类可读的控制台状态转换日志（对应上游 `StdCoutLogger`）。
+//! Human-readable console state-transition log (corresponds to upstream `StdCoutLogger`).
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -8,7 +8,7 @@ use playact2::{EventMeta, NodeState, Observer, ObserverEvent, TreeSnapshot};
 
 use crate::{LogNodeState, TimestampType};
 
-/// 将状态转换打印为可读文本的观察者。
+/// Observer that prints state transitions as readable text.
 pub struct StdCoutLogger {
     writer: Box<dyn Write + Send>,
     started: Instant,

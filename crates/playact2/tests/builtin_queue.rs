@@ -288,7 +288,7 @@ fn consume_queue_pauses_on_running_child_and_resumes() {
     assert_eq!(*values.lock().unwrap(), vec![1]);
 
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
-    // 第二轮：子节点续跑完成（仍读到 1），随后同一 tick 内继续消费 2。
+    // Second round: the child resumes and completes (still observing 1), then consumption continues with 2 in the same tick.
     assert_eq!(*values.lock().unwrap(), vec![1, 1, 2]);
     assert_eq!(ticks.load(Ordering::SeqCst), 3);
     assert!(queue.lock().unwrap().is_empty());

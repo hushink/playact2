@@ -1,12 +1,14 @@
 # playact2-xml
 
-BT.CPP v4 兼容的 XML 加载器与写出器，用于读取、校验和生成 `playact2` 行为树定义。
+English | [简体中文](README.zh-CN.md)
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [XML 设计文档](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.md) · [上游示例交叉验证](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.md)
+BT.CPP v4-compatible XML loader and writer for reading, validating, and generating `playact2` behavior tree definitions.
 
-## 安装与快速开始
+[Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [XML Design Document](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.md) · [Upstream Example Cross-Validation](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.md)
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用：
+## Installation and Quick Start
+
+Prerequisites: Rust 1.95 or newer (edition 2024). Currently referenced via path dependencies:
 
 ```toml
 [dependencies]
@@ -14,7 +16,7 @@ playact2 = { path = "path/to/playact2/crates/playact2" }
 playact2-xml = { path = "path/to/playact2/crates/playact2-xml" }
 ```
 
-加载多树 XML、注册子树、实例化并 tick，然后带默认命名空间写出：
+Load a multi-tree XML document, register subtrees, instantiate and tick, then write it out with a default namespace:
 
 ```rust
 use playact2::{Factory, Key, NodeState};
@@ -53,24 +55,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-在仓库根目录运行示例：
+Run the examples from the repository root:
 
 ```bash
 cargo run -p playact2-xml --example load_tree
 cargo run -p playact2-xml --example subtree_usage
 ```
 
-## 能力概览
+## Capabilities Overview
 
-- **`XmlLoader`**：读取 `BTCPP_format="4"` XML，支持默认与带前缀的命名空间、`<include>` 与自定义 `IncludeResolver`、可插拔文档校验 `XmlValidator`、忽略 `_description`/`_fullpath`/`_uid` 等元数据属性。
-- **子树**：`<SubTree>` 端口重映射、嵌套子树递归展开与复合重映射、循环引用检测、严格必填端口校验与子树默认端口重映射。
-- **模型与元数据**：解析 `<TreeNodesModel>` 的节点、端口与 `MetadataFields`；提供 `load_models`/`load_models_file`、多树文档 `load_document`/`load_document_file`。
-- **上游兼容 opt-in**：`with_anonymous_trees()`（无 ID 行为树自动命名）、`with_main_tree(id)`、`with_runtime_subtrees()`（未定义子树保留为运行期 `SubTreeRef`）。默认行为保持严格。
-- **脚本条件 opt-in**：`with_script_conditions()` 配合 `playact2-script` 的 `ScriptConditionCompiler`，把 `_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onSuccess`/`_onFailure`/`_onHalted`/`_post` 编译为 Guard/Hook。
-- **`XmlWriter`**：`write_xml`、`XmlWriter` 与 `write_nodes_model_xml`；支持子树边界提取/去重/改名、`TreeNodesModel` 与 `MetadataFields` 写出、可选默认 `xmlns` 与转义。
+- **`XmlLoader`**: Reads `BTCPP_format="4"` XML, supporting default and prefixed namespaces, `<include>` with a custom `IncludeResolver`, pluggable document validation via `XmlValidator`, and ignoring metadata attributes such as `_description`/`_fullpath`/`_uid`.
+- **Subtrees**: `<SubTree>` port remapping, recursive expansion and compound remapping of nested subtrees, cycle detection, strict required-port validation, and subtree default port remapping.
+- **Models and metadata**: Parses nodes, ports, and `MetadataFields` from `<TreeNodesModel>`; provides `load_models`/`load_models_file` and multi-tree documents via `load_document`/`load_document_file`.
+- **Upstream-compatibility opt-ins**: `with_anonymous_trees()` (automatically names behavior trees without an ID), `with_main_tree(id)`, `with_runtime_subtrees()` (leaves undefined subtrees as runtime `SubTreeRef`s). Default behavior remains strict.
+- **Script condition opt-in**: `with_script_conditions()` works with `playact2-script`'s `ScriptConditionCompiler` to compile `_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onSuccess`/`_onFailure`/`_onHalted`/`_post` into Guards/Hooks.
+- **`XmlWriter`**: `write_xml`, `XmlWriter`, and `write_nodes_model_xml`; supports subtree boundary extraction/deduplication/renaming, writing `TreeNodesModel` and `MetadataFields`, optional default `xmlns`, and escaping.
 
-## 相关文档与许可
+## Related Documentation and License
 
-使用方式见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.md)第 9、11 节；与上游 v4.11.2 官方示例的行为差异见[交叉验证报告](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.md)。
+See Sections 9 and 11 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md) for usage, and the [Cross-Validation Report](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.md) for behavioral differences from the upstream v4.11.2 official examples.
 
-Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。
+Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).

@@ -1,6 +1,6 @@
-//! playact2 的 JSON / YAML / TOML / RON 树定义加载器与写出器。
+//! JSON / YAML / TOML / RON tree-definition loader and writer for playact2.
 //!
-//! 统一配置结构（各格式字段一致）：
+//! Unified config structure (same fields across formats):
 //! ```json
 //! {
 //!   "id": "Main",
@@ -12,12 +12,12 @@
 //!   }
 //! }
 //! ```
-//! - `type` 对应 `NodeDefKind::Node { registration_name }`；`subtree` 对应
-//!   `NodeDefKind::SubTreeRef { tree_id }`（两者必须且只能出现一个）。
-//! - `name` 可选（`NodeDef::instance_name`）；`ports` 为字符串到字符串的映射（保留顺序）；
-//!   `children` 可选。
-//! - 端口值必须为字符串；保留属性（`_failureIf` 等）作为普通端口键写入 `ports` 即可。
-//! - 可通过 [`ConfigLoader::with_validator`] 注入 [`ConfigValidator`]，在解析前校验原始文本。
+//! - `type` maps to `NodeDefKind::Node { registration_name }`; `subtree` maps to
+//!   `NodeDefKind::SubTreeRef { tree_id }` (exactly one of the two must be present).
+//! - `name` is optional (`NodeDef::instance_name`); `ports` is a string-to-string map (order preserved);
+//!   `children` is optional.
+//! - Port values must be strings; reserved attributes (`_failureIf`, etc.) are simply written to `ports` as ordinary port keys.
+//! - Inject a [`ConfigValidator`] via [`ConfigLoader::with_validator`] to validate raw text before parsing.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -34,7 +34,7 @@ use serde::de::{Error as DeError, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// 支持的配置文件格式。
+/// Supported config file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigFormat {
     Json,
@@ -44,7 +44,7 @@ pub enum ConfigFormat {
 }
 
 impl ConfigFormat {
-    /// 根据小写扩展名推断格式（`json` / `yaml` / `yml` / `toml` / `ron`）。
+    /// Infers the format from a lowercase extension (`json` / `yaml` / `yml` / `toml` / `ron`).
     pub fn from_extension(extension: &str) -> Option<Self> {
         match extension.to_ascii_lowercase().as_str() {
             "json" => Some(Self::Json),
@@ -85,7 +85,7 @@ impl ConfigFormat {
     }
 }
 
-/// 保留端口顺序的 `port -> value` 映射。
+/// A `port -> value` map that preserves port order.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct PortMap(Vec<(String, String)>);
 
@@ -760,12 +760,12 @@ fn render_config(format: ConfigFormat, config: &TreeConfig) -> Result<String, Lo
     }
 }
 
-/// 可插拔配置文本校验器：在解析前对原始配置文本调用（可接入 JSON Schema 等外部校验）。
+/// Pluggable config text validator: called on raw config text before parsing (can integrate JSON Schema or other external validators).
 pub trait ConfigValidator: Send + Sync {
     fn validate(&self, text: &str) -> Result<(), LoaderError>;
 }
 
-/// 配置加载器：实现 `TreeLoader<Source = str>` 与按文件加载。
+/// Config loader: implements `TreeLoader<Source = str>` and file-based loading.
 #[derive(Clone)]
 pub struct ConfigLoader {
     format: ConfigFormat,
@@ -793,7 +793,7 @@ impl ConfigLoader {
         self.format
     }
 
-    /// 绑定配置文本校验器；在解析前调用，返回错误时中止加载。
+    /// Binds a config text validator; called before parsing, and aborts loading on error.
     pub fn with_validator<V>(mut self, validator: V) -> Self
     where
         V: ConfigValidator + 'static,
@@ -802,7 +802,7 @@ impl ConfigLoader {
         self
     }
 
-    /// 解析文本为 `TreeDefinition`（要求文档不含 `subtrees`）。
+    /// Parses text into a `TreeDefinition` (the document must not contain `subtrees`).
     pub fn load_text(&self, text: &str) -> Result<TreeDefinition, LoaderError> {
         let document = self.load_document(text)?;
         if !document.subtrees.is_empty() {
@@ -814,7 +814,7 @@ impl ConfigLoader {
         Ok(document.main)
     }
 
-    /// 解析文本为多树文档（主树 + 可选子树定义）。
+    /// Parses text into a multi-tree document (main tree + optional subtree definitions).
     pub fn load_document(&self, text: &str) -> Result<TreeDocument, LoaderError> {
         if text.len() > MAX_CONFIG_BYTES {
             return Err(LoaderError::new(format!(
@@ -828,7 +828,7 @@ impl ConfigLoader {
         config_to_document(config)
     }
 
-    /// 读取文件并解析为 `TreeDefinition`（不检查扩展名，使用构造时指定的格式）。
+    /// Reads a file and parses it into a `TreeDefinition` (does not check the extension; uses the format given at construction).
     pub fn load_file(&self, path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
         let path = path.as_ref();
         let text = fs::read_to_string(path).map_err(|err| {
@@ -837,7 +837,7 @@ impl ConfigLoader {
         self.load_text(&text)
     }
 
-    /// 读取文件并解析为多树文档（不检查扩展名，使用构造时指定的格式）。
+    /// Reads a file and parses it into a multi-tree document (does not check the extension; uses the format given at construction).
     pub fn load_document_file(&self, path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
         let path = path.as_ref();
         let text = fs::read_to_string(path).map_err(|err| {
@@ -855,7 +855,7 @@ impl TreeLoader for ConfigLoader {
     }
 }
 
-/// 配置写出器：把 `TreeDefinition` 序列化为指定格式。
+/// Config writer: serializes a `TreeDefinition` into the specified format.
 #[derive(Debug, Clone, Copy)]
 pub struct ConfigWriter {
     format: ConfigFormat,
@@ -870,13 +870,13 @@ impl ConfigWriter {
         self.format
     }
 
-    /// 序列化为文本。
+    /// Serializes to text.
     pub fn write(&self, def: &TreeDefinition) -> Result<String, LoaderError> {
         let config = def_to_tree_config(def, Vec::new())?;
         render_config(self.format, &config)
     }
 
-    /// 序列化多树文档为文本（包含 `subtrees` 列表）。
+    /// Serializes a multi-tree document to text (including the `subtrees` list).
     pub fn write_document(&self, document: &TreeDocument) -> Result<String, LoaderError> {
         let mut ids = HashSet::from([document.main.id.clone()]);
         let mut subtrees = Vec::with_capacity(document.subtrees.len());
@@ -893,7 +893,7 @@ impl ConfigWriter {
         render_config(self.format, &config)
     }
 
-    /// 序列化并写入文件。
+    /// Serializes and writes to a file.
     pub fn write_file(
         &self,
         def: &TreeDefinition,
@@ -905,7 +905,7 @@ impl ConfigWriter {
             .map_err(|err| LoaderError::new(format!("failed to write '{}': {err}", path.display())))
     }
 
-    /// 序列化多树文档并写入文件。
+    /// Serializes a multi-tree document and writes it to a file.
     pub fn write_document_file(
         &self,
         document: &TreeDocument,
@@ -918,28 +918,28 @@ impl ConfigWriter {
     }
 }
 
-/// 按扩展名推断格式并读取文件。
+/// Infers the format from the extension and reads the file.
 pub fn load_tree_file(path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
     let path = path.as_ref();
     let format = ConfigFormat::from_path(path)?;
     ConfigLoader::new(format).load_file(path)
 }
 
-/// 按目标扩展名推断格式并写出文件。
+/// Infers the format from the target extension and writes the file.
 pub fn write_tree_file(def: &TreeDefinition, path: impl AsRef<Path>) -> Result<(), LoaderError> {
     let path = path.as_ref();
     let format = ConfigFormat::from_path(path)?;
     ConfigWriter::new(format).write_file(def, path)
 }
 
-/// 按扩展名推断格式并读取多树文档文件。
+/// Infers the format from the extension and reads a multi-tree document file.
 pub fn load_tree_document_file(path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
     let path = path.as_ref();
     let format = ConfigFormat::from_path(path)?;
     ConfigLoader::new(format).load_document_file(path)
 }
 
-/// 按目标扩展名推断格式并写出多树文档文件。
+/// Infers the format from the target extension and writes a multi-tree document file.
 pub fn write_tree_document_file(
     document: &TreeDocument,
     path: impl AsRef<Path>,

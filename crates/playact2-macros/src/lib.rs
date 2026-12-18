@@ -1,4 +1,4 @@
-//! playact2 过程宏：`#[derive(BTNode)]` 节点端口声明、manifest 与 `Default` 生成。
+//! playact2 procedural macro: `#[derive(BTNode)]` node port declarations, manifest, and `Default` generation.
 
 use proc_macro::TokenStream;
 use quote::quote;
@@ -8,10 +8,10 @@ use syn::{
     Type, parse_macro_input,
 };
 
-/// 为节点结构体派生 `NodeManifest` 与 `Default`。
+/// Derives `NodeManifest` and `Default` for a node struct.
 ///
-/// 容器属性：`#[node(name = "...", kind = "action|condition|control|decorator", description = "...")]`
-/// 端口字段：`#[port(input|output|inout, required = false, default = "...", description = "...", convertible)]`
+/// Container attribute: `#[node(name = "...", kind = "action|condition|control|decorator", description = "...")]`
+/// Port field: `#[port(input|output|inout, required = false, default = "...", description = "...", convertible)]`
 #[proc_macro_derive(BTNode, attributes(node, port))]
 pub fn derive_bt_node(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

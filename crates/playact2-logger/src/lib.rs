@@ -1,9 +1,9 @@
-//! playact2 可选日志器与统计观察者。
+//! Optional loggers and statistics observer for playact2.
 //!
-//! - [`JsonlLogger`]：把 `ObserverEvent` 逐条写成 JSON Lines（每行一条 `LogLine`），
-//!   可写入任意 `Write + Send` 目标（文件、stdout、测试缓冲）。
-//! - [`StatisticsObserver`]：统计树 tick 次数与各节点状态转换/错误次数，
-//!   通过可 Clone 的 [`StatisticsHandle`] 在安装进 `Tree` 后查询。
+//! - [`JsonlLogger`]: writes each `ObserverEvent` as JSON Lines (one `LogLine` per line)
+//!   to any `Write + Send` target (file, stdout, test buffer).
+//! - [`StatisticsObserver`]: counts tree ticks and per-node state transitions/errors,
+//!   queryable after installation into `Tree` through a cloneable [`StatisticsHandle`].
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -40,17 +40,17 @@ pub use replay::{
 pub use sqlite::{SqliteExtraContext, SqliteLogError, SqliteLogger};
 
 // ---------------------------------------------------------------------------
-// JSON Lines 事件日志
+// JSON Lines event log
 // ---------------------------------------------------------------------------
 
-/// 一行日志（`elapsed_us` 为自 logger 创建以来的微秒数）。
+/// One log line (`elapsed_us` is microseconds since the logger was created).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogLine {
     pub elapsed_us: u64,
     pub event: LogEvent,
 }
 
-/// 线上日志事件（与核心 `ObserverEvent` 一一对应）。
+/// Wire log event (one-to-one with core `ObserverEvent`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LogEvent {
@@ -77,7 +77,7 @@ pub enum LogEvent {
     },
 }
 
-/// 日志中的节点状态枚举。
+/// Node state enum in the log.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogNodeState {
@@ -101,7 +101,7 @@ impl From<NodeState> for LogNodeState {
     }
 }
 
-/// 日志中的黑板变更。
+/// Blackboard change in the log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LogBlackboardChange {
@@ -109,7 +109,7 @@ pub enum LogBlackboardChange {
     Removed,
 }
 
-/// 黑板值的日志表示：始终带类型名；原始类型与字符串附带 JSON 值。
+/// Log representation of a blackboard value: always includes the type name; primitives and strings include a JSON value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogValue {
     pub type_name: String,
@@ -146,7 +146,7 @@ fn primitive_json(view: &ValueView) -> Option<serde_json::Value> {
 }
 
 impl LogEvent {
-    /// 将核心观察者事件转换为日志事件。
+    /// Converts a core observer event into a log event.
     pub fn from_event(event: &ObserverEvent) -> Self {
         Self::from_event_with(event, &[])
     }
@@ -226,7 +226,7 @@ fn open_file_writer(path: &Path, truncate: bool) -> io::Result<File> {
     OpenOptions::new().create(true).append(true).open(path)
 }
 
-/// 丢弃崩溃或部分写入留下的不完整尾行，避免后续追加把新记录粘在坏行后面。
+/// Truncates an incomplete trailing line left by a crash or partial write so later appends do not stick new records onto a corrupt line.
 fn repair_partial_trailing_line(path: &Path) -> io::Result<()> {
     let meta = match std::fs::metadata(path) {
         Ok(meta) => meta,
@@ -262,7 +262,7 @@ fn repair_partial_trailing_line(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// JSON Lines 日志观察者。
+/// JSON Lines log observer.
 pub struct JsonlLogger {
     writer: Box<dyn Write + Send>,
     started: Instant,
@@ -280,7 +280,7 @@ pub struct JsonlLogger {
 }
 
 impl JsonlLogger {
-    /// 写入任意 `Write + Send` 目标（每条事件立即 flush）。
+    /// Writes to any `Write + Send` target (flushes after every event).
     pub fn new<W: Write + Send + 'static>(writer: W) -> Self {
         Self {
             writer: Box::new(writer),
@@ -299,7 +299,7 @@ impl JsonlLogger {
         }
     }
 
-    /// 启用/禁用日志记录（禁用后忽略所有事件）。
+    /// Enables/disables logging (all events are ignored when disabled).
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
@@ -308,7 +308,7 @@ impl JsonlLogger {
         self.enabled
     }
 
-    /// 设置时间戳语义（默认 `Absolute`：自树创建起的引擎耗时）。
+    /// Sets timestamp semantics (defaults to `Absolute`: engine time since tree creation).
     pub fn set_timestamp_type(&mut self, timestamp_type: TimestampType) {
         self.timestamp_type = timestamp_type;
     }
@@ -317,7 +317,7 @@ impl JsonlLogger {
         self.timestamp_type
     }
 
-    /// 是否记录转换到 `Idle` 的状态事件（默认 `true`）。
+    /// Whether to log state transitions to `Idle` (defaults to `true`).
     pub fn enable_transition_to_idle(&mut self, enable: bool) {
         self.show_transition_to_idle = enable;
     }
@@ -326,7 +326,7 @@ impl JsonlLogger {
         self.show_transition_to_idle
     }
 
-    /// 是否在每行附带 `tick_duration_us` 等审计字段（默认 `false`，保持既有 JSONL 行格式）。
+    /// Whether to include audit fields such as `tick_duration_us` on each line (defaults to `false`, keeping the existing JSONL line format).
     pub fn set_audit_metadata(&mut self, audit_metadata: bool) {
         self.audit_metadata = audit_metadata;
     }
@@ -351,7 +351,7 @@ impl JsonlLogger {
         elapsed.as_micros().min(u64::MAX as u128) as u64
     }
 
-    /// 追加自定义黑板值编码器；按注册顺序调用，首个返回 `Some` 的 codec 生效。
+    /// Appends a custom blackboard value codec; codecs are called in registration order and the first one returning `Some` wins.
     pub fn with_value_codec<C>(mut self, codec: C) -> Self
     where
         C: LogValueCodec + 'static,
@@ -360,7 +360,7 @@ impl JsonlLogger {
         self
     }
 
-    /// 为类型 `T` 注册基于 serde JSON 的编码器。
+    /// Registers a serde JSON-based codec for type `T`.
     pub fn with_json_value_codec<T>(self) -> Self
     where
         T: Send + Sync + 'static + Serialize,
@@ -368,7 +368,7 @@ impl JsonlLogger {
         self.with_value_codec(JsonLogValueCodec::<T>::new())
     }
 
-    /// 写入文件（不存在则创建/覆盖）；通过 `<path>.lock` 文件做跨进程互斥。
+    /// Writes to a file (creating/overwriting it if absent); uses a `<path>.lock` file for cross-process mutual exclusion.
     pub fn to_file(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
         let lock_file = open_lock_file(path)?;
@@ -383,7 +383,7 @@ impl JsonlLogger {
         Ok(logger)
     }
 
-    /// 追加写入文件（不存在则创建），保留已有日志行；通过 `<path>.lock` 文件做跨进程互斥。
+    /// Appends to a file (creating it if absent), preserving existing log lines; uses a `<path>.lock` file for cross-process mutual exclusion.
     pub fn append_file(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
         let lock_file = open_lock_file(path)?;
@@ -398,16 +398,16 @@ impl JsonlLogger {
         Ok(logger)
     }
 
-    /// 写入按大小单备份轮转的文件（`max_bytes` 必须大于 0；等价于 `to_rotating_file_with_backups(..., 1)`）。
+    /// Writes to a file that rotates by size keeping a single backup (`max_bytes` must be greater than 0; equivalent to `to_rotating_file_with_backups(..., 1)`).
     pub fn to_rotating_file(path: impl AsRef<Path>, max_bytes: u64) -> io::Result<Self> {
         Self::to_rotating_file_with_backups(path, max_bytes, 1)
     }
 
-    /// 写入按大小轮转的文件（不存在则创建/覆盖；`max_bytes` 与 `max_backups` 必须大于 0）。
+    /// Writes to a file that rotates by size (creating/overwriting it if absent; `max_bytes` and `max_backups` must be greater than 0).
     ///
-    /// 当追加下一行会超过 `max_bytes` 且当前文件非空时轮转：最旧备份 `<path>.{max_backups}` 被删除，
-    /// `<path>.{i}` 依次改名到 `<path>.{i+1}`，当前文件改名为 `<path>.1`，再重建 `<path>` 写入该行；
-    /// 单行超过上限时仍单独写入空文件后下次轮转。
+    /// Rotates when appending the next line would exceed `max_bytes` and the current file is non-empty: the oldest backup `<path>.{max_backups}` is deleted,
+    /// `<path>.{i}` is renamed to `<path>.{i+1}` in order, the current file is renamed to `<path>.1`, then `<path>` is recreated and the line is written to it;
+    /// a single line over the limit is still written alone to an empty file and rotated on the next write.
     pub fn to_rotating_file_with_backups(
         path: impl AsRef<Path>,
         max_bytes: u64,
@@ -486,17 +486,17 @@ impl JsonlLogger {
         Ok(())
     }
 
-    /// 写入标准输出。
+    /// Writes to standard output.
     pub fn stdout() -> Self {
         Self::new(io::stdout())
     }
 
-    /// 最近一次写入/序列化错误（`Observer` 回调不能返回错误，因此在此记录）。
+    /// Most recent write/serialization error (`Observer` callbacks cannot return errors, so it is recorded here).
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
     }
 
-    /// 手动 flush 底层 writer。
+    /// Manually flushes the underlying writer.
     pub fn flush(&mut self) -> io::Result<()> {
         let lock_result = match &self.lock_file {
             Some(file) => file.lock(),
@@ -609,10 +609,10 @@ impl Observer for JsonlLogger {
 }
 
 // ---------------------------------------------------------------------------
-// 统计观察者
+// Statistics observer
 // ---------------------------------------------------------------------------
 
-/// 单个节点的累计统计。
+/// Cumulative statistics for a single node.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeStatistics {
     pub running: u64,
@@ -620,13 +620,13 @@ pub struct NodeStatistics {
     pub failure: u64,
     pub skipped: u64,
     pub errors: u64,
-    /// 最近一次状态转换后的状态（含 `Idle`）。
+    /// Status after the most recent state transition (including `Idle`).
     pub current_status: LogNodeState,
-    /// 最近一次终态结果（仅 `Success`/`Failure` 更新；初始为 `Idle`）。
+    /// Result of the most recent terminal state (updated only by `Success`/`Failure`; initially `Idle`).
     pub last_result: LogNodeState,
-    /// 状态转换次数（不含转换到 `Idle`）。
+    /// Number of state transitions (excluding transitions to `Idle`).
     pub transitions_count: u64,
-    /// 最近一次状态转换时的引擎时钟时间（自树创建起）。
+    /// Engine clock time at the most recent state transition (since tree creation).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_timestamp: Option<Duration>,
 }
@@ -652,7 +652,7 @@ impl NodeStatistics {
     }
 }
 
-/// 整棵树（及所有已出现节点）的累计统计。
+/// Cumulative statistics for the whole tree (and all nodes seen so far).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TreeStatistics {
     pub ticks_started: u64,
@@ -682,29 +682,29 @@ impl StatisticsState {
     }
 }
 
-/// 可跨线程查询统计的句柄（可 Clone）。
+/// Handle for querying statistics across threads (cloneable).
 #[derive(Clone)]
 pub struct StatisticsHandle {
     inner: Arc<Mutex<StatisticsState>>,
 }
 
 impl StatisticsHandle {
-    /// 当前统计快照。
+    /// Current statistics snapshot.
     pub fn stats(&self) -> TreeStatistics {
         self.inner.lock().unwrap().stats.clone()
     }
 
-    /// 当前统计快照（`stats()` 的别名）。
+    /// Current statistics snapshot (alias for `stats()`).
     pub fn statistics(&self) -> TreeStatistics {
         self.stats()
     }
 
-    /// 清零统计（保留节点路径映射）。
+    /// Resets statistics to zero (preserving node path mappings).
     pub fn reset(&self) {
         self.inner.lock().unwrap().reset();
     }
 
-    /// 清零统计（`reset()` 的别名）。
+    /// Resets statistics to zero (alias for `reset()`).
     pub fn reset_statistics(&self) {
         self.reset();
     }
@@ -737,7 +737,7 @@ impl StatisticsHandle {
     }
 }
 
-/// 统计观察者：累计树 tick 计数与节点状态转换/错误计数。
+/// Statistics observer: accumulates tree tick counts and node state-transition/error counts.
 #[derive(Clone)]
 pub struct StatisticsObserver {
     inner: Arc<Mutex<StatisticsState>>,
@@ -750,24 +750,24 @@ impl StatisticsObserver {
         }
     }
 
-    /// 获取可跨线程查询的句柄（安装进 `Tree` 后仍可查询）。
+    /// Gets a handle that can be queried across threads (still queryable after installation into `Tree`).
     pub fn handle(&self) -> StatisticsHandle {
         StatisticsHandle {
             inner: Arc::clone(&self.inner),
         }
     }
 
-    /// 当前统计快照。
+    /// Current statistics snapshot.
     pub fn stats(&self) -> TreeStatistics {
         self.inner.lock().unwrap().stats.clone()
     }
 
-    /// 当前统计快照（`stats()` 的别名）。
+    /// Current statistics snapshot (alias for `stats()`).
     pub fn statistics(&self) -> TreeStatistics {
         self.stats()
     }
 
-    /// 清零统计（保留节点路径映射）。
+    /// Resets statistics to zero (preserving node path mappings).
     pub fn reset_statistics(&self) {
         self.inner.lock().unwrap().reset();
     }
@@ -799,7 +799,7 @@ impl StatisticsObserver {
         self.inner.lock().unwrap().get_by_uid(uid)
     }
 
-    /// 消费观察者得到统计（若还有句柄存在则返回克隆）。
+    /// Consumes the observer to get statistics (returns a clone if handles still exist).
     pub fn into_stats(self) -> TreeStatistics {
         match Arc::try_unwrap(self.inner) {
             Ok(mutex) => mutex.into_inner().unwrap().stats,

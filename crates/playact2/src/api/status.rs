@@ -1,9 +1,9 @@
-//! 状态类型：节点返回值 `Status`、引擎状态 `NodeState`、子节点调用结果 `TickOutcome`。
+//! Status types: node return value `Status`, engine state `NodeState`, child call result `TickOutcome`.
 
-/// 节点 `tick()` 的返回值。
+/// Return value of a node's `tick()`.
 ///
-/// 不允许返回 `Idle`（引擎态）；包含 `Skipped` 是为了让复合节点像上游一样
-/// 向上传播"全部子节点被跳过"的结果。
+/// `Idle` (an engine state) cannot be returned; `Skipped` is included so composite nodes can propagate
+/// the "all children were skipped" result upward like upstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Status {
     Success,
@@ -12,7 +12,7 @@ pub enum Status {
     Skipped,
 }
 
-/// 引擎维护的节点状态，默认 `Idle`。
+/// Node state maintained by the engine, `Idle` by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum NodeState {
     #[default]
@@ -20,17 +20,17 @@ pub enum NodeState {
     Running,
     Success,
     Failure,
-    /// 由守卫短路触发；节点 `tick()` 本身不可能产生该状态。
+    /// Triggered by a guard short-circuit; a node's `tick()` itself can never produce this state.
     Skipped,
 }
 
 impl NodeState {
-    /// 与上游 `isStatusActive` 一致：非 Idle 且非 Skipped。
+    /// Matches upstream `isStatusActive`: neither Idle nor Skipped.
     pub const fn is_active(self) -> bool {
         !matches!(self, NodeState::Idle | NodeState::Skipped)
     }
 
-    /// 终态：Success 或 Failure。
+    /// Terminal states: Success or Failure.
     pub const fn is_completed(self) -> bool {
         matches!(self, NodeState::Success | NodeState::Failure)
     }
@@ -47,9 +47,9 @@ impl From<Status> for NodeState {
     }
 }
 
-/// 引擎调用子节点（`NodeContext::tick_child`）得到的结果。
+/// Result of the engine calling a child node (`NodeContext::tick_child`).
 ///
-/// 节点本身只能返回 [`Status`]；`Skipped` 仅由引擎的守卫短路产生。
+/// Nodes themselves can only return [`Status`]; `Skipped` is produced only by an engine guard short-circuit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TickOutcome {
     Running,
@@ -59,7 +59,7 @@ pub enum TickOutcome {
 }
 
 impl TickOutcome {
-    /// 映射到执行后的节点状态。
+    /// Maps to the node state after execution.
     pub const fn state(self) -> NodeState {
         match self {
             TickOutcome::Running => NodeState::Running,

@@ -1,70 +1,70 @@
-name: 功能请求
-description: 建议新的能力、节点支持或 API 改进
+name: Feature request
+description: Suggest a new capability, node support, or API improvement
 title: "[Feature]: "
 labels: ["type: feature", "status: needs triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        **提交前请确认**
-        - 已搜索现有 issue 与 Discussions，确认没有重复需求。
-        - 请先描述要解决的问题与使用场景，再给出建议方案。
+        **Before submitting**
+        - Search existing issues and Discussions to confirm this is not a duplicate request.
+        - Describe the problem and use case first, then the proposed solution.
 
   - type: textarea
     id: problem
     attributes:
-      label: 要解决的问题
-      description: 当前遇到的限制、缺失的工作流或希望支持的上游 BehaviorTree.CPP 能力。
+      label: Problem to solve
+      description: Current limitations, missing workflows, or upstream BehaviorTree.CPP capabilities you want supported.
     validations:
       required: true
 
   - type: textarea
     id: proposal
     attributes:
-      label: 建议的解决方案
-      description: 期望的 API、节点语义、XML/配置/脚本行为或文档变更；如有上游参考请注明版本与链接。
+      label: Proposed solution
+      description: Expected API, node semantics, XML/config/script behavior, or documentation changes; if referencing upstream, include version and links.
     validations:
       required: true
 
   - type: textarea
     id: upstream
     attributes:
-      label: 上游 BehaviorTree.CPP 参考（可选）
-      description: 对应的 v4 节点名、行为文档或上游测试链接；没有可留空。
+      label: Upstream BehaviorTree.CPP reference (optional)
+      description: Corresponding v4 node name, behavior docs, or upstream test links; leave empty if none.
     validations:
       required: false
 
   - type: textarea
     id: alternatives
     attributes:
-      label: 备选方案
-      description: 考虑过的替代设计、临时变通方法或其他工具的做法。
+      label: Alternatives considered
+      description: Alternative designs, temporary workarounds, or approaches used by other tools.
     validations:
       required: false
 
   - type: dropdown
     id: crate
     attributes:
-      label: 涉及范围
-      description: 需求主要涉及哪个 crate 或模块？可多选。
+      label: Scope
+      description: Which crates or modules does this mainly involve? Multiple selections are allowed.
       multiple: true
       options:
-        - playact2（核心 API / 运行时 / 内置节点）
+        - playact2 (core API / runtime / built-in nodes)
         - playact2-macros
         - playact2-xml
         - playact2-config
         - playact2-script
         - playact2-monitor
         - playact2-logger
-        - 文档 / 示例 / CI
-        - 不确定 / 多个 crate
+        - Documentation / examples / CI
+        - Not sure / multiple crates
     validations:
       required: false
 
   - type: checkboxes
     id: checks
     attributes:
-      label: 检查清单
+      label: Checklist
       options:
-        - label: 我搜索了现有 issue 与 Discussions，确认没有重复需求。
+        - label: I searched existing issues and Discussions and confirmed this is not a duplicate request.
           required: true

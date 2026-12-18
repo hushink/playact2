@@ -1,4 +1,4 @@
-//! 录制事件的离线回放与状态重建。
+//! Offline replay and state reconstruction of recorded events.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -77,32 +77,32 @@ fn write_json_file_atomic(path: &Path, contents: &str) -> io::Result<()> {
     result
 }
 
-/// 回放中累计的节点错误。
+/// Node errors accumulated during replay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayNodeError {
     pub node: u32,
     pub message: String,
 }
 
-/// 应用一段事件序列后的重建状态。
+/// State reconstructed after applying a sequence of events.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReplayState {
-    /// 最近一次 `TreeTickStarted` / `TreeTickFinished` 的 tick 序号。
+    /// Tick sequence of the most recent `TreeTickStarted` / `TreeTickFinished`.
     pub tick_sequence: u64,
-    /// 最近一次 `TreeTickFinished` 的根节点状态。
+    /// Root state of the most recent `TreeTickFinished`.
     pub root_state: Option<MonitorNodeState>,
-    /// 每个节点最近的状态。
+    /// Most recent state of each node.
     pub nodes: BTreeMap<u32, MonitorNodeState>,
-    /// 黑板当前值（`Written` 覆盖，`Removed` 删除）。
+    /// Current blackboard values (`Written` overwrites, `Removed` deletes).
     pub blackboard: BTreeMap<String, MonitorValue>,
-    /// 按发生顺序记录的所有节点错误。
+    /// All node errors recorded in occurrence order.
     pub errors: Vec<ReplayNodeError>,
-    /// 已应用的事件数量。
+    /// Number of applied events.
     pub events_applied: usize,
 }
 
 impl ReplayState {
-    /// 应用单个事件并更新重建状态。
+    /// Applies a single event and updates the reconstructed state.
     pub fn apply(&mut self, event: &MonitorEvent) {
         match event {
             MonitorEvent::NodeStateChanged { node, new, .. } => {
@@ -136,7 +136,7 @@ impl ReplayState {
         self.events_applied += 1;
     }
 
-    /// 从事件序列完整重建状态。
+    /// Fully reconstructs state from a sequence of events.
     pub fn from_events(events: &[MonitorEvent]) -> Self {
         let mut state = Self::default();
         for event in events {
@@ -146,7 +146,7 @@ impl ReplayState {
     }
 }
 
-/// 带时间戳/tick 耗时的录制事件记录。
+/// Recorded event record with timestamp/tick duration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RecordedMonitorEvent {
     pub elapsed_us: u64,
@@ -155,7 +155,7 @@ pub struct RecordedMonitorEvent {
     pub event: MonitorEvent,
 }
 
-/// 控制面操作的审计动作。
+/// Audit action of a control-plane operation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ControlAuditAction {
@@ -196,14 +196,14 @@ pub enum ControlAuditAction {
     StopRecording,
 }
 
-/// 带时间戳的控制面审计记录。
+/// Timestamped control-plane audit record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ControlAuditRecord {
     pub elapsed_us: u64,
     pub action: ControlAuditAction,
 }
 
-/// 完整审计录制文档：初始树/黑板快照 + 带时间戳事件 + 控制命令审计。
+/// Full audit recording document: initial tree/blackboard snapshots + timestamped events + control command audits.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AuditRecording {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,7 +242,7 @@ impl AuditRecording {
     }
 }
 
-/// 审计回放状态（包含初始树/黑板快照与控制审计）。
+/// Audit replay state (including initial tree/blackboard snapshots and control audits).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AuditReplayState {
     pub tree: Option<MonitorTreeSnapshot>,
@@ -322,7 +322,7 @@ impl AuditReplayState {
     }
 }
 
-/// 审计录制回放会话。
+/// Audit recording replay session.
 #[derive(Debug, Clone)]
 pub struct AuditReplay {
     recording: AuditRecording,
@@ -426,7 +426,7 @@ impl AuditReplay {
     }
 }
 
-/// 逐事件回放会话：维护游标与应用到游标处的 `ReplayState`。
+/// Event-by-event replay session: maintains a cursor and the `ReplayState` applied up to the cursor.
 #[derive(Debug, Clone, Default)]
 pub struct Replay {
     events: Vec<MonitorEvent>,
@@ -435,7 +435,7 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// 以给定事件序列创建游标位于开头（未应用任何事件）的回放会话。
+    /// Creates a replay session over the given event sequence with the cursor at the start (no events applied).
     pub fn new(events: Vec<MonitorEvent>) -> Self {
         Self {
             events,
@@ -444,12 +444,12 @@ impl Replay {
         }
     }
 
-    /// 从事件切片拷贝创建回放会话。
+    /// Creates a replay session by copying a slice of events.
     pub fn from_slice(events: &[MonitorEvent]) -> Self {
         Self::new(events.to_vec())
     }
 
-    /// 从 JSON 文本（`MonitorEvent` 数组）创建回放会话；解析失败返回 `InvalidData`。
+    /// Creates a replay session from JSON text (an array of `MonitorEvent`); returns `InvalidData` on parse failure.
     pub fn from_json(json: &str) -> Result<Self, io::Error> {
         let events: Vec<MonitorEvent> = serde_json::from_str(json).map_err(|err| {
             io::Error::new(
@@ -460,62 +460,62 @@ impl Replay {
         Ok(Self::new(events))
     }
 
-    /// 将事件列表序列化为 JSON 数组文本。
+    /// Serializes the event list into JSON array text.
     pub fn to_json(&self) -> Result<String, io::Error> {
         serde_json::to_string(&self.events)
             .map_err(|err| io::Error::other(format!("failed to serialize recording: {err}")))
     }
 
-    /// 从 JSON 文件读取录制事件创建回放会话。
+    /// Creates a replay session by reading recorded events from a JSON file.
     pub fn from_json_file(path: impl AsRef<Path>) -> Result<Self, io::Error> {
         let text = read_json_file_bounded(path.as_ref())?;
         Self::from_json(&text)
     }
 
-    /// 将当前事件列表写入 JSON 文件（通过同目录临时文件原子替换）。
+    /// Writes the current event list to a JSON file (atomic replace via a temp file in the same directory).
     pub fn to_json_file(&self, path: impl AsRef<Path>) -> Result<(), io::Error> {
         let path = path.as_ref();
         write_json_file_atomic(path, &self.to_json()?)
     }
 
-    /// 事件总数。
+    /// Total number of events.
     pub fn event_count(&self) -> usize {
         self.events.len()
     }
 
-    /// 完整事件列表。
+    /// Full event list.
     pub fn events(&self) -> &[MonitorEvent] {
         &self.events
     }
 
-    /// 已应用的事件数量（0..=event_count）。
+    /// Number of applied events (0..=event_count).
     pub fn cursor(&self) -> usize {
         self.cursor
     }
 
-    /// 当前重建状态。
+    /// Current reconstructed state.
     pub fn state(&self) -> &ReplayState {
         &self.state
     }
 
-    /// 最近一个已应用事件；尚未应用任何事件时为 `None`。
+    /// Most recently applied event; `None` if no event has been applied yet.
     pub fn current_event(&self) -> Option<&MonitorEvent> {
         self.cursor
             .checked_sub(1)
             .and_then(|index| self.events.get(index))
     }
 
-    /// 下一个待应用事件；已到末尾时为 `None`。
+    /// Next event to apply; `None` when at the end.
     pub fn next_event(&self) -> Option<&MonitorEvent> {
         self.events.get(self.cursor)
     }
 
-    /// 是否已应用全部事件。
+    /// Whether all events have been applied.
     pub fn is_finished(&self) -> bool {
         self.cursor == self.events.len()
     }
 
-    /// 应用下一个事件并返回它；没有更多事件时返回 `None` 且状态不变。
+    /// Applies and returns the next event; returns `None` and leaves state unchanged when there are no more events.
     pub fn step(&mut self) -> Option<&MonitorEvent> {
         if self.cursor >= self.events.len() {
             return None;
@@ -526,20 +526,20 @@ impl Replay {
         Some(&self.events[index])
     }
 
-    /// 应用剩余全部事件。
+    /// Applies all remaining events.
     pub fn finish(&mut self) -> &ReplayState {
         while self.step().is_some() {}
         &self.state
     }
 
-    /// 回到开头清空重建状态。
+    /// Returns to the beginning and clears the reconstructed state.
     pub fn rewind(&mut self) {
         self.cursor = 0;
         self.state = ReplayState::default();
     }
 
-    /// 跳转到已应用 `applied_events` 个事件的位置并重建状态；
-    /// 越界时返回 `false` 且不改变当前状态。
+    /// Seeks to the position after `applied_events` events and reconstructs state;
+    /// returns `false` and leaves current state unchanged if out of bounds.
     pub fn seek(&mut self, applied_events: usize) -> bool {
         if applied_events > self.events.len() {
             return false;

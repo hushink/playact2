@@ -95,7 +95,7 @@ fn adapter_starts_once_polls_until_completed_and_restarts_next_activation() {
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(shared.counts(), (1, 3, 0));
 
-    // 完成后再次 tick 是一次新激活，会重新 start。
+    // Ticking again after completion starts a new activation and calls start again.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(shared.counts(), (2, 4, 0));
 }

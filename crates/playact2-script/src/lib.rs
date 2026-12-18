@@ -1,14 +1,14 @@
-//! playact2-script：脚本表达式引擎（解析/求值/黑板适配）与 `Script` / `ScriptCondition` 节点。
+//! playact2-script: script expression engine (parsing/evaluation/blackboard adapter) and `Script` / `ScriptCondition` nodes.
 //!
-//! 语法参考 BehaviorTree.CPP v4 脚本语言并做了类型安全化收敛：
-//! - 字面量：整数（十进制/`0x` 十六进制）、浮点（含指数）、`true`/`false`（求值为 `1`/`0`）、单/双引号字符串（支持 `\\ \' \" \n \r \t \0`、`\xNN` 与 `\u{...}` 转义）；
-//! - 语句以 `;` 分隔，最后一条语句的值作为结果；
-//! - 赋值：`:=` 创建/更新变量，`=` 与 `+= -= *= /= %= &= |= ^=` 要求变量已存在；
-//! - 运算：`+ - * / %`、位运算 `& | ^`（仅整数）、比较 `== != < <= > >=`、逻辑 `&& || !`、三元 `?:`、字符串拼接 `..`；
-//! - 内置函数：`abs(x)`、`min(a,b)`、`max(a,b)`、`int(x)`、`double(x)`、`string(x)`；
-//! - 注释：`//` 行注释与 `/* ... */` 块注释（未闭合块注释报解析错误）；
-//! - 变量类型不可变（与黑板条目类型保持一致）；数值字符串在算术/比较中按数字解析；
-//! - 安全限制：嵌套深度 128、运算符数 256。
+//! Syntax follows the BehaviorTree.CPP v4 script language with type-safety tightening:
+//! - Literals: integers (decimal/`0x` hex), floats (including exponents), `true`/`false` (evaluate to `1`/`0`), single/double-quoted strings (supporting `\\ \' \" \n \r \t \0`, `\xNN`, and `\u{...}` escapes);
+//! - Statements are separated by `;`; the last statement's value is the result;
+//! - Assignment: `:=` creates/updates a variable, while `=` and `+= -= *= /= %= &= |= ^=` require the variable to already exist;
+//! - Operators: `+ - * / %`, bitwise `& | ^` (integers only), comparisons `== != < <= > >=`, logical `&& || !`, ternary `?:`, string concatenation `..`;
+//! - Built-in functions: `abs(x)`, `min(a,b)`, `max(a,b)`, `int(x)`, `double(x)`, `string(x)`;
+//! - Comments: `//` line comments and `/* ... */` block comments (unclosed block comments produce a parse error);
+//! - Variable types are immutable (consistent with blackboard entry types); numeric strings are parsed as numbers in arithmetic/comparisons;
+//! - Safety limits: nesting depth 128, operator count 256.
 
 mod conditions;
 mod enums;
@@ -35,7 +35,7 @@ pub use parser::{Script, validate_script};
 pub use test_node::{TestNode, TestNodeConfig};
 pub use value::ScriptValue;
 
-/// 解析脚本（`Script::parse` 的便捷函数）。
+/// Parses a script (convenience function for `Script::parse`).
 pub fn parse_script(source: &str) -> Result<Script, ScriptError> {
     Script::parse(source)
 }

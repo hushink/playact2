@@ -1,4 +1,4 @@
-//! 脚本词法分析与递归下降解析。
+//! Script lexing and recursive-descent parsing.
 
 use crate::ScriptError;
 
@@ -10,14 +10,14 @@ const MAX_STATEMENTS: usize = 256;
 const MAX_ARGS: usize = 64;
 const MAX_STRING_BYTES: usize = 64 * 1024;
 
-/// 已解析的脚本程序（可重复求值）。
+/// Parsed script program (can be evaluated repeatedly).
 #[derive(Debug, Clone)]
 pub struct Script {
     pub(crate) statements: Vec<Expr>,
 }
 
 impl Script {
-    /// 解析脚本源码；语法错误或超过复杂度限制（嵌套深度 128、运算符数 256）时返回错误。
+    /// Parses script source; returns an error on syntax errors or exceeding complexity limits (nesting depth 128, operator count 256).
     pub fn parse(source: &str) -> Result<Self, ScriptError> {
         if source.len() > MAX_SOURCE_BYTES {
             return Err(ScriptError::parse(format!(
@@ -31,7 +31,7 @@ impl Script {
     }
 }
 
-/// 解析并校验脚本（不执行）。
+/// Parses and validates a script (without executing it).
 pub fn validate_script(source: &str) -> Result<(), ScriptError> {
     Script::parse(source).map(|_| ())
 }

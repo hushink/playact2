@@ -1,24 +1,24 @@
-//! 脚本变量环境抽象与基于黑板（`Blackboard`）的适配器。
+//! Script variable environment abstraction and an adapter backed by a playact2 `Blackboard`.
 
 use playact2::{Blackboard, BlackboardChange, BlackboardError, Key, ValueView};
 
 use crate::{ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
-/// 脚本变量环境：按名称读写变量（对应黑板块/枚举表等宿主容器）。
+/// Script variable environment: reads and writes variables by name (backed by host containers such as blackboards/enum tables).
 pub trait ScriptEnv {
-    /// 读取变量；不存在返回 `Ok(None)`。
+    /// Reads a variable; returns `Ok(None)` if it does not exist.
     fn get(&self, name: &str) -> Result<Option<ScriptValue>, ScriptError>;
 
-    /// 写入变量；已存在且类型不兼容时返回错误。
+    /// Writes a variable; returns an error if it already exists with an incompatible type.
     fn set(&mut self, name: &str, value: &ScriptValue) -> Result<(), ScriptError>;
 
-    /// 查找枚举常量值（变量不存在时使用）；默认无枚举表。
+    /// Looks up an enum constant value (used when the variable does not exist); no enum table by default.
     fn get_enum(&self, _name: &str) -> Option<i64> {
         None
     }
 
-    /// 调用环境自定义函数；返回 `None` 表示不存在（继续报告 unknown function）。
-    /// 内置函数（`abs`/`min`/`max`/`int`/`double`/`string`）优先，未知函数名才回退到本方法。
+    /// Calls an environment custom function; returning `None` means it does not exist (continues with unknown function reporting).
+    /// Built-in functions (`abs`/`min`/`max`/`int`/`double`/`string`) take precedence; only unknown function names fall back to this method.
     fn call_function(
         &mut self,
         _name: &str,
@@ -28,11 +28,11 @@ pub trait ScriptEnv {
     }
 }
 
-/// 以 playact2 类型化黑板作为脚本变量环境。
+/// Uses the playact2 typed blackboard as the script variable environment.
 ///
-/// 读取时支持 `bool`、各宽度整数、`f32`/`f64` 与 `String`；写入时保留已有条目的
-/// 原生类型（例如 `i32` 仍写回 `i32`，越界报错），新条目按 `i64`/`f64`/`String` 创建；
-/// 不支持自定义类型（读写均返回错误）。可选携带 [`ScriptEnums`] 作为只读常量表。
+/// Reads support `bool`, integers of all widths, `f32`/`f64`, and `String`; writes preserve the native type of existing entries
+/// (e.g. `i32` is written back as `i32`, erroring on overflow), while new entries are created as `i64`/`f64`/`String`;
+/// custom types are unsupported (reads and writes return an error). Optionally carries a [`ScriptEnums`] as a read-only constant table.
 pub struct BlackboardEnv<'a> {
     blackboard: &'a mut Blackboard,
     enums: Option<&'a ScriptEnums>,
@@ -50,7 +50,7 @@ impl<'a> BlackboardEnv<'a> {
         }
     }
 
-    /// 携带枚举常量表的黑板环境。
+    /// Blackboard environment carrying an enum constant table.
     pub fn with_enums(blackboard: &'a mut Blackboard, enums: &'a ScriptEnums) -> Self {
         Self {
             blackboard,
@@ -60,13 +60,13 @@ impl<'a> BlackboardEnv<'a> {
         }
     }
 
-    /// 绑定共享自定义函数表（内置函数名优先）。
+    /// Binds a shared custom function table (built-in function names take precedence).
     pub fn with_functions(mut self, functions: std::sync::Arc<ScriptFunctions>) -> Self {
         self.functions = Some(functions);
         self
     }
 
-    /// 取出并清空本次环境求值期间记录的黑板写入变更。
+    /// Takes and clears the blackboard write changes recorded during this environment evaluation.
     pub fn take_changes(&mut self) -> Vec<BlackboardChange> {
         std::mem::take(&mut self.changes)
     }

@@ -274,7 +274,7 @@ async fn pause_step_resume_and_online_blackboard_edit() {
     ));
     assert_eq!(host.ticks.load(Ordering::SeqCst), 0);
 
-    // 单步：恰好一次 tick
+    // Step: exactly one tick
     send_message(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, 1).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -282,7 +282,7 @@ async fn pause_step_resume_and_online_blackboard_edit() {
     let blackboard = get_blackboard(&mut ws).await;
     assert_eq!(counter_value(&blackboard), Some(1));
 
-    // 暂停期间在线修改黑板（类型推断为 u64）
+    // Online blackboard edit while paused (type inferred as u64)
     send_message(
         &mut ws,
         ClientMessage::SetBlackboard {
@@ -314,7 +314,7 @@ async fn pause_step_resume_and_online_blackboard_edit() {
     assert_eq!(counter_value(&blackboard), Some(100));
     assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
 
-    // 编辑失败：新 key 未指定类型
+    // Edit failure: new key without a specified type
     send_message(
         &mut ws,
         ClientMessage::SetBlackboard {
@@ -347,7 +347,7 @@ async fn pause_step_resume_and_online_blackboard_edit() {
         _ => unreachable!(),
     }
 
-    // 恢复运行
+    // Resume running
     send_message(&mut ws, ClientMessage::Resume).await;
     wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: false, .. })
@@ -355,7 +355,7 @@ async fn pause_step_resume_and_online_blackboard_edit() {
     .await;
     wait_ticks(&host.ticks, 3).await;
 
-    // 再次暂停后 tick 停止
+    // After pausing again, ticking stops
     send_message(&mut ws, ClientMessage::Pause).await;
     wait_message(&mut ws, |message| {
         matches!(message, ServerMessage::ControlState { paused: true, .. })
@@ -434,7 +434,7 @@ async fn breakpoint_pauses_and_notifies() {
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), 1);
 
-    // 删除断点后继续运行
+    // Continue running after removing the breakpoint
     send_message(&mut ws, ClientMessage::RemoveBreakpoint { id: "bp".into() }).await;
     wait_message(&mut ws, |message| {
         matches!(
@@ -615,13 +615,13 @@ async fn node_before_tick_breakpoint_pauses_and_steps() {
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks);
 
-    // 单步恰好完成一次 tick，随后仍在 tick 边界暂停。
+    // Stepping completes exactly one tick, then pauses again at the tick boundary.
     send_message(&mut ws, ClientMessage::Step).await;
     wait_ticks(&host.ticks, paused_ticks + 1).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(host.ticks.load(Ordering::SeqCst), paused_ticks + 1);
 
-    // 恢复后下一次 tick 再次命中节点断点（在节点执行前暂停）。
+    // After resuming, the next tick hits the node breakpoint again (pausing before the node executes).
     send_message(&mut ws, ClientMessage::Resume).await;
     wait_message(&mut ws, |message| {
         matches!(

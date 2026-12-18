@@ -1,6 +1,6 @@
-//! 脚本节点示例：Script / ScriptCondition、枚举表与共享黑板写入。
+//! Script node example: Script / ScriptCondition, enum table, and shared-blackboard writes.
 //!
-//! 运行：`cargo run -p playact2-script --example script_nodes`
+//! Run: `cargo run -p playact2-script --example script_nodes`
 
 use std::sync::Arc;
 

@@ -1,4 +1,4 @@
-//! 可共享的宿主自定义函数表（供 `BlackboardEnv` 与脚本节点使用）。
+//! Shareable host custom function table (for `BlackboardEnv` and script nodes).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -8,7 +8,7 @@ use crate::{ScriptError, ScriptValue};
 
 type ScriptFunction = Arc<dyn Fn(&[ScriptValue]) -> Result<ScriptValue, ScriptError> + Send + Sync>;
 
-/// 共享函数表；内置函数名优先，未知函数名才查表调用（同名重复注册覆盖旧函数）。
+/// Shared function table; built-in function names take precedence, and only unknown function names consult the table (re-registering the same name overwrites the old function).
 #[derive(Clone, Default)]
 pub struct ScriptFunctions {
     functions: HashMap<String, ScriptFunction>,
@@ -27,7 +27,7 @@ impl ScriptFunctions {
         Self::default()
     }
 
-    /// 注册（或替换）一个自定义函数。
+    /// Registers (or replaces) a custom function.
     pub fn with_function<F>(mut self, name: impl Into<String>, function: F) -> Self
     where
         F: Fn(&[ScriptValue]) -> Result<ScriptValue, ScriptError> + Send + Sync + 'static,

@@ -1,4 +1,4 @@
-//! 自定义黑板值的监控 JSON 编解码扩展点。
+//! Extension point for monitor JSON encoding/decoding of custom blackboard values.
 
 use std::marker::PhantomData;
 
@@ -7,15 +7,15 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// 自定义类型在监控协议中的 JSON 编解码扩展点。
+/// Extension point for JSON encoding/decoding of custom types in the monitor protocol.
 pub trait MonitorValueCodec: Send + Sync {
-    /// 线上 `value_type` 标识（在线 `set_blackboard` 的 `value_type` 与此匹配）。
+    /// Wire `value_type` identifier (matches the `value_type` of online `set_blackboard`).
     fn type_name(&self) -> &str;
-    /// 将 `view` 编码为 JSON；不识别该类型时返回 `None`。
+    /// Encodes `view` as JSON; returns `None` if the type is not recognized.
     fn encode(&self, view: &ValueView) -> Option<Value>;
-    /// 通过 `Tree::set_blackboard` 写入（通知树上观察者）。
+    /// Writes through `Tree::set_blackboard` (notifies observers on the tree).
     fn set_blackboard(&self, tree: &mut Tree, key: &str, value: &Value) -> Result<(), String>;
-    /// 通过 `Blackboard::set` 写入并返回应广播的观察者事件（hook/无观察者回退路径）。
+    /// Writes through `Blackboard::set` and returns the observer event to broadcast (hook path / no-observer fallback).
     fn set_in_blackboard(
         &self,
         blackboard: &mut Blackboard,
@@ -24,7 +24,7 @@ pub trait MonitorValueCodec: Send + Sync {
     ) -> Result<ObserverEvent, String>;
 }
 
-/// 基于 serde JSON 的通用 [`MonitorValueCodec`]；类型名为 `std::any::type_name::<T>()`。
+/// Generic serde JSON-based [`MonitorValueCodec`]; the type name is `std::any::type_name::<T>()`.
 pub struct JsonValueCodec<T>(PhantomData<T>);
 
 impl<T> JsonValueCodec<T> {

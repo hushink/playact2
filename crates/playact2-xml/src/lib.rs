@@ -1,23 +1,23 @@
-//! playact2 的 BehaviorTree.CPP v4 兼容 XML 加载器与写出器。
+//! BehaviorTree.CPP v4-compatible XML loader and writer for playact2.
 //!
-//! 读取 `<root BTCPP_format="4" main_tree_to_execute="...">` 文档：
-//! - `<BehaviorTree ID="...">` 树定义（可多个）；
-//! - `<include path="..."/>` 递归包含（默认相对被包含文件所在目录解析，循环包含自动跳过；
-//!   可通过 [`XmlLoader::with_include_resolver`] 注入自定义 [`IncludeResolver`]）；
-//! - 可插拔文档校验：通过 [`XmlLoader::with_validator`] 注入 [`XmlValidator`]，在解析前对根文档
-//!   与每个被包含文档调用；
-//! - `<SubTree ID="..." .../>` 子树展开：端口重映射（`{name}` 指针替换与字面量替换）、
-//!   嵌套子树组合、递归子树检测；展开后生成 `SubTree` 节点包裹子树根；
-//! - `<TreeNodesModel>` 元数据解析为 `TreeDefinition.models`（Action/Condition/Control/Decorator/SubTree
-//!   及 input/output/inout 端口声明；`MetadataFields` 忽略）；
-//! - `_autoremap` 在共享黑板模型下保持恒等映射，并跳过 `SubTree` 模型默认端口重映射；
-//! - 默认拒绝 `_failureIf` 等前后置条件脚本属性；通过 [`XmlLoader::with_script_conditions`]
-//!   启用后，这些保留属性按规范顺序保存在节点 `ports` 中，供 `Factory` + `ConditionCompiler` 编译。
-//! - `SubTree` 模型必填端口校验默认关闭；[`XmlLoader::with_strict_subtree_ports`] 启用缺失时报错。
+//! Reads `<root BTCPP_format="4" main_tree_to_execute="...">` documents:
+//! - `<BehaviorTree ID="...">` tree definitions (multiple allowed);
+//! - `<include path="..."/>` recursive inclusion (defaults to resolving relative to the including file's directory; cyclic includes are skipped automatically;
+//!   inject a custom [`IncludeResolver`] via [`XmlLoader::with_include_resolver`]);
+//! - Pluggable document validation: inject an [`XmlValidator`] via [`XmlLoader::with_validator`], called on the root document
+//!   and every included document before parsing;
+//! - `<SubTree ID="..." .../>` subtree expansion: port remapping (`{name}` pointer substitution and literal substitution),
+//!   nested subtree composition, recursive subtree detection; expansion produces a `SubTree` node wrapping the subtree root;
+//! - `<TreeNodesModel>` metadata parsed into `TreeDefinition.models` (Action/Condition/Control/Decorator/SubTree
+//!   and input/output/inout port declarations; `MetadataFields` ignored);
+//! - `_autoremap` keeps identity mapping under the shared-blackboard model and skips default SubTree model port remapping;
+//! - Rejects pre/post-condition script attributes such as `_failureIf` by default; when enabled via [`XmlLoader::with_script_conditions`],
+//!   these reserved attributes are stored in node `ports` in canonical order for compilation by `Factory` + `ConditionCompiler`.
+//! - SubTree model required-port validation is off by default; [`XmlLoader::with_strict_subtree_ports`] enables errors on missing ports.
 //!
-//! 写出（[`XmlWriter`] / [`write_xml`]）：把 `TreeDefinition` 序列化为 BT.CPP v4 兼容 XML，
-//! 展开后的 `SubTree` 边界会被提取为独立的 `<BehaviorTree>` 定义（同 ID 不同内容自动改名，
-//! 相同内容去重），以便再次加载往返。
+//! Writing ([`XmlWriter`] / [`write_xml`]): serializes a `TreeDefinition` into BT.CPP v4-compatible XML;
+//! expanded `SubTree` boundaries are extracted as standalone `<BehaviorTree>` definitions (auto-renamed on ID collisions with different content,
+//! deduplicated for identical content) so they can be loaded back in a round trip.
 
 mod writer;
 
@@ -36,24 +36,24 @@ use playact2::{
     TreeDocument, TreeLoader, is_condition_attribute,
 };
 
-/// `<include path="...">` 解析结果。
+/// Result of resolving `<include path="...">`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedInclude {
-    /// 用于循环/重复包含去重的规范标识（相同标识只加载一次）。
+    /// Canonical identifier used to deduplicate cyclic/repeated includes (each identifier is loaded only once).
     pub canonical_id: String,
-    /// 被包含文档的 XML 文本。
+    /// XML text of the included document.
     pub xml: String,
-    /// 解析该文档内嵌套 `<include>` 时传入的基准目录。
+    /// Base directory passed when resolving nested `<include>` elements in that document.
     pub base_dir: Option<PathBuf>,
 }
 
-/// `<include>` 内容解析器抽象（可替换默认的文件系统解析，以支持虚拟路径/远程加载）。
+/// `<include>` content resolver abstraction (can replace the default filesystem resolution to support virtual paths/remote loading).
 pub trait IncludeResolver: Send + Sync {
-    /// 解析 `path`（相对 `base_dir`）；错误由调用方直接作为 `LoaderError` 返回。
+    /// Resolves `path` (relative to `base_dir`); errors are returned directly to the caller as `LoaderError`.
     fn resolve(&self, path: &str, base_dir: Option<&Path>) -> Result<ResolvedInclude, LoaderError>;
 }
 
-/// 可插拔 XML 文档校验器：在解析前对根文档与每个被包含文档调用（可接入 XSD/Schematron 等外部校验）。
+/// Pluggable XML document validator: called on the root document and every included document before parsing (can integrate XSD/Schematron or other external validators).
 pub trait XmlValidator: Send + Sync {
     fn validate(&self, xml: &str) -> Result<(), LoaderError>;
 }
@@ -128,7 +128,7 @@ fn resolve_filesystem_include(
     })
 }
 
-/// BehaviorTree.CPP v4 兼容 XML 加载器。
+/// BehaviorTree.CPP v4-compatible XML loader.
 #[derive(Clone, Default)]
 pub struct XmlLoader {
     base_dir: Option<PathBuf>,
@@ -161,7 +161,7 @@ impl XmlLoader {
         Self::default()
     }
 
-    /// 为文本加载（[`TreeLoader::load`]）设置解析 `<include>` 的基准目录。
+    /// Sets the base directory for resolving `<include>` when loading from text ([`TreeLoader::load`]).
     pub fn with_base_dir(dir: impl Into<PathBuf>) -> Self {
         Self {
             base_dir: Some(dir.into()),
@@ -169,8 +169,8 @@ impl XmlLoader {
         }
     }
 
-    /// 使用自定义 `<include>` 解析器（替代默认文件系统解析）；解析器接收的 `base_dir`
-    /// 来自顶层 `with_base_dir`/`load_file` 或上一层 `ResolvedInclude::base_dir`。
+    /// Uses a custom `<include>` resolver (replacing default filesystem resolution); the `base_dir` passed to the resolver
+    /// comes from the top-level `with_base_dir`/`load_file` or the previous level's `ResolvedInclude::base_dir`.
     pub fn with_include_resolver<R>(mut self, resolver: R) -> Self
     where
         R: IncludeResolver + 'static,
@@ -179,7 +179,7 @@ impl XmlLoader {
         self
     }
 
-    /// 绑定 XML 文档校验器；在解析前对根文档与每个被包含文档调用，返回错误时中止加载。
+    /// Binds an XML document validator; called on the root document and every included document before parsing, aborting loading on error.
     pub fn with_validator<V>(mut self, validator: V) -> Self
     where
         V: XmlValidator + 'static,
@@ -188,37 +188,37 @@ impl XmlLoader {
         self
     }
 
-    /// 启用前后置条件脚本属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、
-    /// `_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）的解析。
+    /// Enables parsing of pre/post-condition script attributes (`_failureIf`, `_successIf`, `_skipIf`, `_while`, `_onlyIf`,
+    /// `_onStart`, `_onSuccess`, `_onFailure`, `_onHalted`, `_post`).
     ///
-    /// 默认关闭并沿用原有报错行为；启用后属性按规范顺序写入节点 `ports`，需配合
-    /// `Factory::set_condition_compiler` 在实例化时编译。
+    /// Off by default, preserving the existing error behavior; when enabled, attributes are written to node `ports` in canonical order and must be paired with
+    /// `Factory::set_condition_compiler` to compile at instantiation time.
     pub fn with_script_conditions(mut self) -> Self {
         self.script_conditions = true;
         self
     }
 
-    /// 启用 `SubTree` 模型必填端口校验：非 `_autoremap` 的 `<SubTree>` 使用时，模型声明中
-    /// 没有 `default` 且未显式重映射的端口会报错。默认关闭以保持既有的宽松（共享黑板）行为。
+    /// Enables required-port validation for `SubTree` models: when a non-`_autoremap` `<SubTree>` is used, model-declared ports
+    /// without a `default` and not explicitly remapped produce an error. Off by default to preserve the existing permissive (shared-blackboard) behavior.
     pub fn with_strict_subtree_ports(mut self) -> Self {
         self.strict_subtree_ports = true;
         self
     }
 
-    /// 允许 `<BehaviorTree>` 省略 `ID`：按上游规则自动生成 `BehaviorTree_0`、`BehaviorTree_1`…。
+    /// Allows `<BehaviorTree>` to omit `ID`: auto-generates `BehaviorTree_0`, `BehaviorTree_1`, ... following upstream rules.
     pub fn with_anonymous_trees(mut self) -> Self {
         self.allow_anonymous_trees = true;
         self
     }
 
-    /// 保留未定义的 `<SubTree>` 为 `NodeDefKind::SubTreeRef`，供 `Factory::register_tree_definition`
-    /// 在实例化期解析（对应上游分文件注册多棵树的用法）。
+    /// Keeps undefined `<SubTree>` as `NodeDefKind::SubTreeRef` for resolution at instantiation time by `Factory::register_tree_definition`
+    /// (corresponding to the upstream usage of registering multiple trees across files).
     pub fn with_runtime_subtrees(mut self) -> Self {
         self.runtime_subtrees = true;
         self
     }
 
-    /// 当 XML 未指定 `main_tree_to_execute` 时使用的默认主树 ID。
+    /// Default main tree ID used when the XML does not specify `main_tree_to_execute`.
     pub fn with_main_tree(mut self, id: impl Into<String>) -> Self {
         self.default_main_tree = Some(id.into());
         self
@@ -251,7 +251,7 @@ impl XmlLoader {
         main.or_else(|| self.default_main_tree.clone())
     }
 
-    /// 从文件加载；`<include>` 相对各自所在文件目录解析。
+    /// Loads from a file; each `<include>` is resolved relative to the directory of the file that contains it.
     pub fn load_file(&self, path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
         let (canonical, text) = read_source_file(path.as_ref())?;
         let base_dir = canonical.parent().map(Path::to_path_buf);
@@ -262,7 +262,7 @@ impl XmlLoader {
         ctx.finish(main)
     }
 
-    /// 从文本加载多树文档：主树 + 文档中其余 `<BehaviorTree>` 定义（子树均已展开）。
+    /// Loads a multi-tree document from text: the main tree + the remaining `<BehaviorTree>` definitions in the document (all subtrees expanded).
     pub fn load_document(&self, xml: &str) -> Result<TreeDocument, LoaderError> {
         let mut ctx = self.context(self.base_dir.clone())?;
         let main = ctx.parse_document(xml, true)?;
@@ -270,7 +270,7 @@ impl XmlLoader {
         ctx.finish_document(main)
     }
 
-    /// 从文件加载多树文档；`<include>` 相对各自所在文件目录解析。
+    /// Loads a multi-tree document from a file; each `<include>` is resolved relative to the directory of the file that contains it.
     pub fn load_document_file(&self, path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
         let (canonical, text) = read_source_file(path.as_ref())?;
         let base_dir = canonical.parent().map(Path::to_path_buf);
@@ -289,14 +289,14 @@ impl XmlLoader {
         ctx.finish(main)
     }
 
-    /// 仅提取文档（或仅模型文档）中的所有 `TreeNodesModel` 模型，不要求定义行为树。
+    /// Extracts all `TreeNodesModel` models from a document (or model-only document) without requiring behavior tree definitions.
     pub fn load_models(&self, xml: &str) -> Result<Vec<NodeModel>, LoaderError> {
         let mut ctx = self.context(self.base_dir.clone())?;
         ctx.parse_document(xml, true)?;
         Ok(ctx.models)
     }
 
-    /// 从文件加载并仅提取 `TreeNodesModel` 模型；`<include>` 相对各自所在文件目录解析。
+    /// Loads a file and extracts only `TreeNodesModel` models; each `<include>` is resolved relative to the directory of the file that contains it.
     pub fn load_models_file(&self, path: impl AsRef<Path>) -> Result<Vec<NodeModel>, LoaderError> {
         let (canonical, text) = read_source_file(path.as_ref())?;
         let base_dir = canonical.parent().map(Path::to_path_buf);
@@ -660,7 +660,7 @@ impl ParseContext {
         };
         self.include_count += 1;
         if !self.visited.insert(resolved.canonical_id) {
-            // 已加载过的文档（包括循环包含）直接跳过。
+            // Documents already loaded (including cyclic includes) are skipped.
             return Ok(());
         }
         let previous_base = self.base_dir.clone();
@@ -957,7 +957,7 @@ fn parse_node(
                     tree_id = Some(attr.value().to_string());
                 }
                 "_autoremap" => {
-                    // 共享黑板模型下保持恒等映射；同时让模型默认端口不覆盖同名父键。
+                    // Keep identity mapping under the shared-blackboard model; also prevents model default ports from overriding parent keys of the same name.
                     ports.push(PortValueDef {
                         port: "_autoremap".into(),
                         value: attr.value().to_string(),
@@ -973,7 +973,7 @@ fn parse_node(
                     });
                 }
                 "_description" | "_fullpath" | "_uid" => {
-                    // 上游元数据属性，忽略。
+                    // Upstream metadata attributes; ignored.
                 }
                 name if name.starts_with('_') => {
                     return Err(unsupported_reserved_attribute(name));
@@ -1020,7 +1020,7 @@ fn parse_node(
                 });
             }
             "_description" | "_fullpath" | "_uid" => {
-                // 上游元数据属性，忽略。
+                // Upstream metadata attributes; ignored.
             }
             name if name.starts_with('_') => {
                 return Err(unsupported_reserved_attribute(name));

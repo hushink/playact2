@@ -76,14 +76,14 @@ fn node_before_tick_breakpoint_pauses_before_node_and_steps() {
     assert!(monitor.control_state().paused);
     assert_eq!(node_ticks.load(Ordering::SeqCst), 0);
 
-    // 单步越过节点断点：节点执行一次，随后在下一个 tick 边界暂停。
+    // Stepping past a node breakpoint: the node executes once, then pauses at the next tick boundary.
     monitor.step();
     wait_until(|| node_ticks.load(Ordering::SeqCst) == 1);
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(node_ticks.load(Ordering::SeqCst), 1);
     assert!(monitor.control_state().paused);
 
-    // 删除断点并恢复：后续 tick 不再暂停。
+    // Remove the breakpoint and resume: subsequent ticks no longer pause.
     assert!(monitor.remove_breakpoint("bp"));
     monitor.resume();
     wait_until(|| node_ticks.load(Ordering::SeqCst) >= 3);

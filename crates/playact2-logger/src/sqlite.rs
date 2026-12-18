@@ -1,4 +1,4 @@
-//! 可选 SQLite 持久化日志器（对应上游 `SqliteLogger`，需要 `sqlite` feature）。
+//! Optional SQLite persistent logger (corresponds to upstream `SqliteLogger`; requires the `sqlite` feature).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use playact2::{EventMeta, NodeId, NodeState, Observer, ObserverEvent, TreeSnapshot};
 use rusqlite::{Connection, TransactionBehavior, params};
 
-/// SQLite 日志器错误。
+/// SQLite logger error.
 #[derive(Debug)]
 pub enum SqliteLogError {
     Io(std::io::Error),
@@ -52,7 +52,7 @@ impl From<rusqlite::Error> for SqliteLogError {
     }
 }
 
-/// `additional_callback` 收到的状态转换上下文。
+/// State-transition context passed to `additional_callback`.
 pub struct SqliteExtraContext<'a> {
     pub timestamp_us: u64,
     pub node: NodeId,
@@ -91,7 +91,7 @@ fn state_byte(state: NodeState) -> i64 {
     }
 }
 
-/// SQLite 日志观察者。
+/// SQLite log observer.
 pub struct SqliteLogger {
     conn: Connection,
     session_id: i64,
@@ -107,7 +107,7 @@ pub struct SqliteLogger {
 }
 
 impl SqliteLogger {
-    /// 打开/创建 `.db3` 或 `.btdb` 文件；`append = false` 时覆盖已有文件。
+    /// Opens/creates a `.db3` or `.btdb` file; when `append = false`, overwrites an existing file.
     pub fn to_file(
         path: impl AsRef<Path>,
         xml_tree: impl Into<String>,
@@ -206,7 +206,7 @@ impl SqliteLogger {
         Ok(())
     }
 
-    /// 在当前 SQLite 连接上执行任意 SQL 语句。
+    /// Executes any SQL statement on the current SQLite connection.
     pub fn exec_sql_statement(&self, sql: &str) -> Result<(), SqliteLogError> {
         self.conn.execute_batch(sql)?;
         Ok(())

@@ -1,4 +1,4 @@
-//! 强类型端口：`Input<T>` / `Output<T>` / `InOut<T>`，以及端口文本转换能力 `PortValue`。
+//! Strongly typed ports: `Input<T>` / `Output<T>` / `InOut<T>`, and the port text conversion capability `PortValue`.
 
 use std::fmt;
 
@@ -8,7 +8,7 @@ use crate::api::node::NodeContext;
 use crate::api::observer::{BlackboardChange, ObserverEvent};
 use crate::api::value::ValueView;
 
-/// 端口方向。
+/// Port direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PortDirection {
     Input,
@@ -26,12 +26,12 @@ impl fmt::Display for PortDirection {
     }
 }
 
-/// 端口类型的文本转换能力（供外部格式加载器使用）。
+/// Text conversion capability for port types (used by external format loaders).
 pub trait PortValue: Sized + Send + Sync + 'static {
-    /// 从文本解析。
+    /// Parses from text.
     fn from_port_str(text: &str) -> Result<Self, String>;
 
-    /// 转为文本。
+    /// Converts to text.
     fn to_port_str(&self) -> Result<String, String>;
 }
 
@@ -46,7 +46,7 @@ impl PortValue for String {
 }
 
 impl PortValue for bool {
-    /// 与上游 `convertFromString<bool>` 一致：接受 `0/1`、`true/TRUE/True`、`false/FALSE/False`。
+    /// Matches upstream `convertFromString<bool>`: accepts `0/1`, `true/TRUE/True`, `false/FALSE/False`.
     fn from_port_str(text: &str) -> Result<Self, String> {
         match text {
             "1" | "true" | "TRUE" | "True" => Ok(true),
@@ -80,9 +80,9 @@ impl_port_value_via_parse!(
     i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64
 );
 
-/// 强类型输入端口。
+/// Strongly typed input port.
 ///
-/// `get()` 的返回类型由 `T` 唯一确定，写错类型会编译失败：
+/// The return type of `get()` is uniquely determined by `T`; using the wrong type fails to compile:
 ///
 /// ```compile_fail
 /// use playact2::{Input, Key, NodeContext};
@@ -92,7 +92,7 @@ impl_port_value_via_parse!(
 /// }
 /// ```
 ///
-/// 绑定黑板的 key 必须是同类型 `Key<T>`，否则编译失败：
+/// The blackboard key bound to the port must be a `Key<T>` of the same type, otherwise it fails to compile:
 ///
 /// ```compile_fail
 /// use playact2::{Input, Key};
@@ -100,7 +100,7 @@ impl_port_value_via_parse!(
 /// let _ = Input::<u32>::new(Key::<f64>::new("x"));
 /// ```
 ///
-/// `#[derive(BTNode)]` 的内置类型默认值字面量在编译期校验，非法默认值无法编译：
+/// Default value literals for built-in types in `#[derive(BTNode)]` are checked at compile time; invalid defaults fail to compile:
 ///
 /// ```compile_fail
 /// use playact2::*;
@@ -119,7 +119,7 @@ pub struct Input<T: Clone + Send + Sync + 'static> {
 }
 
 impl<T: Clone + Send + Sync + 'static> Input<T> {
-    /// 创建必填输入端口（无默认值）。
+    /// Creates a required input port (no default value).
     pub fn new(key: Key<T>) -> Self {
         Self {
             key,
@@ -129,20 +129,20 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
         }
     }
 
-    /// 设为可选端口。
+    /// Marks the port as optional.
     pub fn optional(mut self) -> Self {
         self.required = false;
         self
     }
 
-    /// 设置默认值（黑板无值时使用）。
+    /// Sets the default value (used when the blackboard has no value).
     pub fn with_default(mut self, value: T) -> Self {
         self.default = Some(value);
         self.default_error = None;
         self
     }
 
-    /// 用解析结果设置默认值；解析失败时保留错误并在读取时报告，而不是 panic。
+    /// Sets the default value from a parse result; on parse failure, retains the error and reports it on read instead of panicking.
     pub fn with_default_result(mut self, result: Result<T, String>) -> Self {
         match result {
             Ok(value) => {
@@ -179,24 +179,24 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
         })
     }
 
-    /// 重新绑定黑板 key（保留 required/default 配置）。
+    /// Rebinds the blackboard key (keeping the required/default configuration).
     pub fn set_key(&mut self, key: Key<T>) {
         self.key = key;
     }
 
-    /// 设置默认值。
+    /// Sets the default value.
     pub fn set_default(&mut self, value: T) {
         self.default = Some(value);
         self.default_error = None;
     }
 
-    /// 清除默认值（用于必填端口重映射到黑板指针时避免静默回退）。
+    /// Clears the default value (used when a required port is remapped to a blackboard pointer to avoid silent fallback).
     pub(crate) fn clear_default(&mut self) {
         self.default = None;
         self.default_error = None;
     }
 
-    /// 读取值：黑板有值→值；否则默认值；否则 `PortError::MissingValue`。
+    /// Reads the value: blackboard value if present, otherwise the default value, otherwise `PortError::MissingValue`.
     pub fn get(&self, ctx: &dyn NodeContext) -> Result<T, Error> {
         if let Some(value) = ctx.blackboard().get(&self.key)? {
             return Ok(value);
@@ -213,7 +213,7 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
         .into())
     }
 
-    /// 读取可选值：有值/默认值→`Some`；无值且可选→`None`；无值且必填→`MissingRequired`。
+    /// Reads an optional value: value/default -> `Some`; absent and optional -> `None`; absent and required -> `MissingRequired`.
     pub fn get_optional(&self, ctx: &dyn NodeContext) -> Result<Option<T>, Error> {
         if let Some(value) = ctx.blackboard().get(&self.key)? {
             return Ok(Some(value));
@@ -245,14 +245,14 @@ impl<T: Clone + Send + Sync + 'static> fmt::Debug for Input<T> {
     }
 }
 
-/// 强类型输出端口。
+/// Strongly typed output port.
 pub struct Output<T: Clone + Send + Sync + 'static> {
     key: Key<T>,
     required: bool,
 }
 
 impl<T: Clone + Send + Sync + 'static> Output<T> {
-    /// 创建必填输出端口。
+    /// Creates a required output port.
     pub fn new(key: Key<T>) -> Self {
         Self {
             key,
@@ -260,7 +260,7 @@ impl<T: Clone + Send + Sync + 'static> Output<T> {
         }
     }
 
-    /// 设为可选端口。
+    /// Marks the port as optional.
     pub fn optional(mut self) -> Self {
         self.required = false;
         self
@@ -274,12 +274,12 @@ impl<T: Clone + Send + Sync + 'static> Output<T> {
         self.required
     }
 
-    /// 重新绑定黑板 key。
+    /// Rebinds the blackboard key.
     pub fn set_key(&mut self, key: Key<T>) {
         self.key = key;
     }
 
-    /// 写入黑板并发出 `BlackboardChanged(Written)` 观察者事件。
+    /// Writes to the blackboard and emits a `BlackboardChanged(Written)` observer event.
     pub fn set(&self, ctx: &mut dyn NodeContext, value: T) -> Result<(), Error> {
         ctx.blackboard_mut().set(&self.key, value.clone())?;
         ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::written(
@@ -299,14 +299,14 @@ impl<T: Clone + Send + Sync + 'static> fmt::Debug for Output<T> {
     }
 }
 
-/// 强类型双向端口（可读可写）。
+/// Strongly typed bidirectional port (readable and writable).
 pub struct InOut<T: Clone + Send + Sync + 'static> {
     input: Input<T>,
     output: Output<T>,
 }
 
 impl<T: Clone + Send + Sync + 'static> InOut<T> {
-    /// 创建必填双向端口。
+    /// Creates a required bidirectional port.
     pub fn new(key: Key<T>) -> Self {
         let output_key = key.clone();
         Self {
@@ -315,20 +315,20 @@ impl<T: Clone + Send + Sync + 'static> InOut<T> {
         }
     }
 
-    /// 设为可选端口。
+    /// Marks the port as optional.
     pub fn optional(mut self) -> Self {
         self.input = self.input.optional();
         self.output = self.output.optional();
         self
     }
 
-    /// 设置默认值（黑板无值时读取使用）。
+    /// Sets the default value (used for reads when the blackboard has no value).
     pub fn with_default(mut self, value: T) -> Self {
         self.input = self.input.with_default(value);
         self
     }
 
-    /// 用解析结果设置默认值；解析失败时在读取时报告错误。
+    /// Sets the default value from a parse result; on parse failure, the error is reported on read.
     pub fn with_default_result(mut self, result: Result<T, String>) -> Self {
         self.input = self.input.with_default_result(result);
         self
@@ -346,13 +346,13 @@ impl<T: Clone + Send + Sync + 'static> InOut<T> {
         self.input.default_value()
     }
 
-    /// 重新绑定黑板 key。
+    /// Rebinds the blackboard key.
     pub fn set_key(&mut self, key: Key<T>) {
         self.input.set_key(key.clone());
         self.output.set_key(key);
     }
 
-    /// 设置默认值。
+    /// Sets the default value.
     pub fn set_default(&mut self, value: T) {
         self.input.set_default(value);
     }
@@ -365,7 +365,7 @@ impl<T: Clone + Send + Sync + 'static> InOut<T> {
         self.input.get_optional(ctx)
     }
 
-    /// 写入黑板并发出观察者事件。
+    /// Writes to the blackboard and emits an observer event.
     pub fn set(&self, ctx: &mut dyn NodeContext, value: T) -> Result<(), Error> {
         self.output.set(ctx, value)
     }
