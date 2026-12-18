@@ -1,7 +1,7 @@
-//! 子树（SubTree）使用示例：XML 多树文档 + `<SubTree>` 端口重映射 +
-//! `TreeDocument::register_subtrees` + 树快照中的子树边界。
+//! SubTree usage example: XML multi-tree document + `<SubTree>` port remapping +
+//! `TreeDocument::register_subtrees` + subtree boundaries in the tree snapshot.
 //!
-//! 运行：`cargo run -p playact2-xml --example subtree_usage`
+//! Run: `cargo run -p playact2-xml --example subtree_usage`
 
 use std::sync::{Arc, Mutex};
 
@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut factory = Factory::new();
     factory.register_builtins()?;
-    // 注册文档中的子树定义（供运行期 SubTreeRef 或按 ID 实例化使用）。
+    // Register subtree definitions from the document (for runtime SubTreeRef or instantiation by ID).
     document.register_subtrees(&mut factory)?;
     assert!(factory.tree_definition("Recon").is_some());
     assert!(factory.tree_definition("Assault").is_some());
@@ -100,8 +100,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .get(&Key::<String>::new("assault_report"))?
     );
 
-    // 子树在展开后仍保留 SubTree 包装节点边界（例如 Sequence/Recon、Sequence/Assault），
-    // 便于路径/监控/统计按子树观察。
+    // After expansion, subtrees still keep a SubTree wrapper node boundary (e.g. Sequence/Recon, Sequence/Assault),
+    // so paths/monitoring/statistics can observe each subtree.
     println!("tree nodes:");
     for node in tree.tree_snapshot().nodes {
         println!("  {} ({:?}) -> {:?}", node.full_path, node.kind, node.state);

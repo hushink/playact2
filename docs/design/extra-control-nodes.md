@@ -1,79 +1,81 @@
-# 扩展控制节点
+# Extended Control Nodes
 
-补充 BehaviorTree.CPP v4 中常用的三个控制节点族，全部实现 `NodeManifest` / `FromPortValues` 并加入
-`Factory::register_builtins`（可通过 XML 直接实例化）：
+English | [简体中文](extra-control-nodes.zh-CN.md)
 
-| 节点 | 注册名 | 端口 | 说明 |
+Supplements three commonly used BehaviorTree.CPP v4 control node families; all implement `NodeManifest` / `FromPortValues` and are added to
+`Factory::register_builtins` (can be instantiated directly from XML):
+
+| Node | Registered name | Ports | Description |
 |---|---|---|---|
-| `ParallelAll` | `ParallelAll` | `max_failures: i32`（默认 `1`） | 等待全部子节点完成后再判定成功/失败 |
-| `Switch2`..`Switch6` | `Switch2`..`Switch6` | `variable: String`、`case_1`..`case_N: String`（均可选） | 按变量值选择 `N` 个 case 子节点之一，最后一个子节点为 default |
-| `SequenceWithMemory` | `SequenceWithMemory`（别名 `SequenceStar`） | 无 | 失败后保留当前子节点索引的顺序节点 |
+| `ParallelAll` | `ParallelAll` | `max_failures: i32` (default `1`) | Waits for all children to complete before deciding success/failure |
+| `Switch2`..`Switch6` | `Switch2`..`Switch6` | `variable: String`, `case_1`..`case_N: String` (all optional) | Selects one of `N` case children by variable value; the last child is default |
+| `SequenceWithMemory` | `SequenceWithMemory` (alias `SequenceStar`) | none | Sequence node that preserves the current child index after failure |
 
 ## ParallelAll
 
-- 每次 tick 只推进尚未完成的子节点；`Success`/`Failure` 记入已完成集合，`Failure` 额外累计失败数。
-- 当所有子节点本轮均返回 `Skipped` 时返回 `Skipped`。
-- 当 `本轮 skipped 子节点数 + 已完成数 >= 子节点数`：清零内部状态、`reset_children`，失败数达到阈值返回 `Failure`，否则 `Success`。
-- `max_failures` 支持 Python 风格负索引：负值 `k` 等价于阈值 `max(children + k + 1, 0)`（`-1` 表示全部子节点都失败才失败）。
-- 子节点数小于阈值时 tick 返回 `NodeError`（与上游 “Can never fail” 语义一致）。
-- `halt` 清零状态并复位全部子节点。
-- 组合器：`parallel_all(max_failures)`。
+- Each tick advances only children that are not yet complete; `Success`/`Failure` are recorded in the completed set, and `Failure` additionally increments the failure count.
+- When all children return `Skipped` in this round, returns `Skipped`.
+- When `skipped children this round + completed count >= child count`: clears internal state, `reset_children`, returns `Failure` if the failure count reaches the threshold, otherwise `Success`.
+- `max_failures` supports Python-style negative indexing: a negative value `k` is equivalent to the threshold `max(children + k + 1, 0)` (`-1` means failure only when all children fail).
+- If the child count is less than the threshold, tick returns `NodeError` (consistent with upstream's "Can never fail" semantics).
+- `halt` clears state and resets all children.
+- Combinator: `parallel_all(max_failures)`.
 
 ## Switch2 .. Switch6
 
-- 子节点数量必须为 `N + 1`（`N` 个 case + 1 个 default），构建期由 `validate_children` 校验。
-- 端口均为可选的 `Input<String>`（带文本转换器，`required = false`）：
-  - `variable`：与各 case 比较的变量；支持 `{blackboard_key}` 指针或字面量默认值。缺省/未设置时走 default 子节点。
-  - `case_1` .. `case_N`：各分支的匹配值（同样支持指针或字面量）。
-  - 类型安全取舍：只接受字符串值（`Blackboard` 中应存 `String`）；不会像上游 `Any` 那样把任意黑板块目静默转成字符串。
-- 字符串比较规则与上游 `CheckStringEquality` 一致：先精确相等，其次双方均能完整解析为整数时按整数比较（`"01" == "1"`），再其次双方均能完整解析为浮点时按 `|a - b| <= f32::EPSILON` 比较（`"5" == "5.0"`）；`"5abc"`、`"5 "` 等带尾随/空白字符的值不会匹配数字 case。
-- 每次 tick 重新读取变量并重新选择分支；若上次运行的子节点与本次匹配分支不同，先 `halt_child` 旧分支。
-- 匹配分支返回 `Running` 时记录运行中分支；完成（含 `Skipped`）后复位全部子节点并返回该结果。
-- `halt` 清除运行中分支并复位全部子节点。
+- Child count must be `N + 1` (`N` cases + 1 default), validated at build time by `validate_children`.
+- All ports are optional `Input<String>` (with text converter, `required = false`):
+  - `variable`: the variable compared against each case; supports a `{blackboard_key}` pointer or a literal default value. If missing/unset, goes to the default child.
+  - `case_1` .. `case_N`: match value of each branch (also supports pointer or literal).
+  - Type-safety tradeoff: only string values are accepted (the `Blackboard` should store `String`); unlike upstream `Any`, arbitrary blackboard entries are not silently converted to strings.
+- String comparison rules match upstream `CheckStringEquality`: exact equality first; next, if both sides parse fully as integers, compare as integers (`"01" == "1"`); next, if both sides parse fully as floats, compare with `|a - b| <= f32::EPSILON` (`"5" == "5.0"`); values with trailing/whitespace characters such as `"5abc"` and `"5 "` do not match numeric cases.
+- Each tick re-reads the variable and re-selects the branch; if the previously running child differs from the branch matched this time, `halt_child` the old branch first.
+- If the matched branch returns `Running`, records the running branch; after it completes (including `Skipped`), resets all children and returns that result.
+- `halt` clears the running branch and resets all children.
 
 ## SequenceWithMemory
 
-- 与 `Sequence` 相同按顺序 tick 子节点，但遇到 `Failure` 时不重置 `current_child_idx`：下次 tick 直接从失败的子节点（或后续索引）继续。
-- 失败时 halt 当前索引到末尾的子节点；不重置已完成的索引。
-- 全部子节点 `Success` 后复位全部子节点与索引并返回 `Success`；全部 `Skipped` 返回 `Skipped`。
-- `halt` 只复位子节点与内部 active 标记，保留 `current_child_idx`（与上游一致）；下次 tick 仍从记忆位置继续。
-- 组合器：`sequence_with_memory()`。
+- Ticks children in order like `Sequence`, but on `Failure` does not reset `current_child_idx`: the next tick continues directly from the failed child (or a later index).
+- On failure, halts children from the current index to the end; completed indices are not reset.
+- After all children return `Success`, resets all children and the index and returns `Success`; all `Skipped` returns `Skipped`.
+- `halt` only resets children and the internal active flag, preserving `current_child_idx` (consistent with upstream); the next tick still continues from the remembered position.
+- Combinator: `sequence_with_memory()`.
 
 ## ManualSelector
 
-对应上游 `controls/manual_node.h` 的无头实现（库不依赖 ncurses TUI）；加入 `Factory::register_builtins`，可按 XML/配置实例化。
+Headless implementation corresponding to upstream `controls/manual_node.h` (the library does not depend on a ncurses TUI); added to `Factory::register_builtins`, instantiable from XML/config.
 
-| 端口 | 方向 | 类型 | 默认值 | 说明 |
+| Port | Direction | Type | Default | Description |
 |---|---|---|---|---|
-| `repeat_last_selection` | Input | `bool` | `false` | 为真且已有上次选择时复用上次选择，不重新读取 `selection`；支持 `{key}` 指针 |
-| `selection` | Input | `String` | 可选（缺失时报错） | 子节点索引（非负整数），或 `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`；也支持 `{key}` 指针读取黑板中的 `String` 或整数（按非负索引解析） |
+| `repeat_last_selection` | Input | `bool` | `false` | When true and a previous selection exists, reuses the last selection without re-reading `selection`; supports `{key}` pointer |
+| `selection` | Input | `String` | optional (error if missing) | Child index (non-negative integer), or `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`; also supports a `{key}` pointer to read a `String` or integer from the blackboard (parsed as non-negative index) |
 
-- 每次 tick 选定 `Child(index)` 时 tick 对应子节点并返回其结果；尚未完成时选中另一个子节点会先 halt 之前运行中的子节点。
-- 选择 `Status` 时直接返回该状态（若之前有运行中子节点会先 halt）。
-- `repeat_last_selection=true` 时复用上次选择（首次 tick 读取并记录）；`halt` 中止运行中子节点但保留上次选择。
-- 缺失 `selection`、非法文本、负数/越界索引、黑板键缺失或不支持类型返回 `NodeError`。
-- 允许 0 个子节点（仅能通过 `Status` 选择返回状态）；Rust 构建器：`manual_selector(repeat_last_selection, selection)` 或 `ManualSelector::new(..).with_selection(..)` / `.with_selection_key(..)`。
+- Each tick, when `Child(index)` is selected, ticks the corresponding child and returns its result; if the previous child is still running when another child is selected, halts the previously running child first.
+- Selecting a `Status` returns that status directly (halting any previously running child first).
+- With `repeat_last_selection=true`, reuses the last selection (read and recorded on the first tick); `halt` aborts the running child but preserves the last selection.
+- Missing `selection`, invalid text, negative/out-of-range index, missing blackboard key, or unsupported type returns `NodeError`.
+- 0 children are allowed (only `Status` selection can return a status); Rust builders: `manual_selector(repeat_last_selection, selection)` or `ManualSelector::new(..).with_selection(..)` / `.with_selection_key(..)`.
 
 ## AsyncSequence / AsyncFallback
 
-- 对应上游以 `make_async` 注册的 `SequenceNode`/`FallbackNode`，加入 `register_builtins`，共享 `Sequence`/`Fallback` 的 manifest 端口（无）与节点类型。
-- 逐 tick 让出语义与上游一致：
-  - `AsyncSequence`：子节点本次 tick 从空闲状态开始并一次性返回 `Success`，若后面还有子节点，则先返回 `Running`（下一次 tick 继续后续子节点）；
-  - `AsyncFallback`：子节点本次 tick 从空闲状态开始并一次性返回 `Failure`，若后面还有子节点，则先返回 `Running`；
-  - 子节点此前处于 `Running`、本次 tick 才完成（`Success`/`Failure`）时不额外让出，继续处理后续子节点；
-  - `Skipped` 不触发让出；`halt` 复位让出状态与子节点。
-- Rust 构建器：`Sequence::new().with_async(true)` / `Fallback::new().with_async(true)`。
+- Correspond to upstream `SequenceNode`/`FallbackNode` registered with `make_async`; added to `register_builtins`, sharing `Sequence`/`Fallback`'s manifest ports (none) and node type.
+- Per-tick yielding semantics match upstream:
+  - `AsyncSequence`: if a child starts this tick from an idle state and returns `Success` in one go, and there are further children, returns `Running` first (the next tick continues with subsequent children);
+  - `AsyncFallback`: if a child starts this tick from an idle state and returns `Failure` in one go, and there are further children, returns `Running` first;
+  - if a child was already `Running` and only completes this tick (`Success`/`Failure`), no extra yield occurs and subsequent children continue in the same tick;
+  - `Skipped` does not trigger a yield; `halt` resets yield state and children.
+- Rust builders: `Sequence::new().with_async(true)` / `Fallback::new().with_async(true)`.
 
-## 与上游差异
+## Differences from Upstream
 
-- `SwitchN` 端口为强类型 `String`，不引入 `ScriptingEnumsRegistry` 枚举表；因此 case 值不解析枚举名。
-- `ParallelAll` 内部状态与上游同步 tick 行为一致；不涉及异步线程。
-- 不新增 `NodeKind` 变体，三者均为 `NodeKind::Control`。
+- `SwitchN` ports are strongly typed `String`, with no `ScriptingEnumsRegistry` enum table; therefore case values do not parse enum names.
+- `ParallelAll` internal state is consistent with upstream synchronous tick behavior; no async threads involved.
+- No new `NodeKind` variants; all three are `NodeKind::Control`.
 
-## 测试
+## Tests
 
-`crates/playact2/tests/builtin_extra_controls.rs` 覆盖：注册与 manifest 端口、`ParallelAll` 阈值/负索引/不可达阈值/跳过、`Switch2` 匹配/默认/数值字符串相等/运行中切换分支/切换时 halt/子节点数校验、`Switch3` 及 `Switch4`..`Switch6` 构造、`SequenceWithMemory` 失败续跑/跳过/跨 halt 记忆。
-`crates/playact2/tests/builtin_async_aliases.rs`（3 个）：`AsyncSequence`/`AsyncFallback` 注册与 manifest、`AsyncSequence` 逐个子节点让出、`AsyncFallback` 首个失败子节点后让出、已运行子节点完成时不额外让出。
-`crates/playact2/tests/builtin_manual_selector.rs`（4 个）：`ManualSelector` 注册与 manifest 端口、字面量选择子节点、`{key}` 指针选择与 `repeat_last_selection`、状态选择/缺失选择/越界索引错误。
-`crates/playact2/tests/builtin_builder_helpers.rs`（3 个）：`manual_selector`、`async_sequence`/`async_fallback`、`switch2`/`switch3` 构建器辅助函数。
-`crates/playact2/tests/builtin_sequence_star_alias.rs` 覆盖：`SequenceStar` 作为 `SequenceWithMemory` 的兼容别名注册（manifest 与基本实例化执行）。
+`crates/playact2/tests/builtin_extra_controls.rs` covers: registration and manifest ports, `ParallelAll` threshold / negative index / unreachable threshold / skip, `Switch2` match / default / numeric string equality / switching branches while running / halt on switch / child count validation, `Switch3` and construction of `Switch4`..`Switch6`, `SequenceWithMemory` failure resume / skip / memory across halt.
+`crates/playact2/tests/builtin_async_aliases.rs` (3): `AsyncSequence`/`AsyncFallback` registration and manifest, `AsyncSequence` yielding per child, `AsyncFallback` yielding after the first failing child, no extra yield when an already-running child completes.
+`crates/playact2/tests/builtin_manual_selector.rs` (4): `ManualSelector` registration and manifest ports, literal child selection, `{key}` pointer selection and `repeat_last_selection`, status selection / missing selection / out-of-range index errors.
+`crates/playact2/tests/builtin_builder_helpers.rs` (3): `manual_selector`, `async_sequence`/`async_fallback`, `switch2`/`switch3` builder helper functions.
+`crates/playact2/tests/builtin_sequence_star_alias.rs` covers: `SequenceStar` registered as a compatibility alias for `SequenceWithMemory` (manifest and basic instantiation execution).

@@ -1,19 +1,21 @@
 # playact2
 
-类型安全的行为树引擎核心 crate，借鉴 BehaviorTree.CPP v4 的运行语义，提供抽象契约、运行时、内置节点与 `BTNode` 宏重导出。
+English | [简体中文](README.zh-CN.md)
 
-[仓库总览](../../README.md) · [使用指南](../../docs/usage.md) · [核心抽象契约](../../docs/design/milestone-1-abstractions.md)
+A type-safe behavior tree engine core crate that draws on the runtime semantics of BehaviorTree.CPP v4 and provides abstraction contracts, a runtime, built-in nodes, and a `BTNode` macro re-export.
 
-## 安装与快速开始
+[Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md) · [Core Abstraction Contracts](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.md)
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前尚未发布到 crates.io，通过路径依赖引用（在仓库根目录内可写 `path = "crates/playact2"`）：
+## Installation and Quick Start
+
+Prerequisites: Rust 1.95 or newer (edition 2024). It is not yet published to crates.io, so reference it via a path dependency (inside the repository root you can write `path = "crates/playact2"`):
 
 ```toml
 [dependencies]
 playact2 = { path = "path/to/playact2/crates/playact2" }
 ```
 
-最小可运行程序：
+Minimal runnable program:
 
 ```rust
 use playact2::*;
@@ -57,48 +59,48 @@ fn main() -> Result<(), Error> {
 }
 ```
 
-在仓库根目录运行现成示例并查看输出：
+Run a ready-made example from the repository root and view its output:
 
 ```bash
 cargo run -p playact2 --example quick_start
 ```
 
-预期输出：
+Expected output:
 
 ```text
 tick result: Success
 done = Some(true)
 ```
 
-## 能力概览
+## Capabilities Overview
 
-- **核心契约 `playact2::api`**：`Node`、`NodeContext`、`Observer`、`Guard`/`Hook`、`Clock`、`Executor`、`Blackboard`、`Factory`、`TreeLoader`；`Key<T>` 类型化黑板键与 `Input<T>` / `Output<T>` / `InOut<T>` 强类型端口；`Status` 与引擎态 `NodeState` 分离。
-- **运行时**：arena + `NodeId`；`TreeBuilder`/`Tree` 支持 `tick_once`、`tick_until_complete`、`halt`、`halt_node`、`tick_seq`；注入 `Clock`（`ManualClock`）、`Executor`（`ThreadExecutor`/`ManualExecutor`）与 `Observer`；事件元数据（时间戳、tick 耗时）、观察者运行期增删、运行期 Guard/Hook 注入、逐节点状态订阅、tick monitor、快照与访问器、黑板备份恢复、可中断 `sleep`/`WakeUpSignal`。
-- **自定义节点与注册**：`#[derive(BTNode)]`（由 `playact2-macros` 提供并经本 crate 重导出）、闭包节点 `register_simple_action`/`register_simple_condition`/`register_simple_decorator` 及带端口的 `*_with_ports` + `SimplePorts`、`register_ports`、`Factory::instantiate_tree_with`、节点替换与注销。
-- **内置节点**：
-  - 组合：`Sequence`、`Fallback`、`ReactiveSequence`、`ReactiveFallback`、`Parallel`、`ParallelAll`、`IfThenElse`、`WhileDoElse`、`Switch2`..`Switch6`、`SequenceWithMemory`（别名 `SequenceStar`）、`TryCatch`、`Finally`、`ManualSelector`、`AsyncSequence`/`AsyncFallback`、`SubTree`；
-  - 装饰与循环：`Inverter`、`ForceSuccess`、`ForceFailure`、`Repeat`、`RetryUntilSuccessful`、`RunOnce`、`KeepRunningUntilFailure`、`Timeout`、`Delay`、`SkipUnlessUpdated`、`WaitValueUpdate`、`LoopInt`/`LoopBool`/`LoopDouble`/`LoopString`；
-  - 动作、黑板与队列：`AlwaysSuccess`、`AlwaysFailure`、`Sleep`、`SetBlackboard`、`UnsetBlackboard`、`WasEntryUpdated`、`SharedQueue`、`PopFromQueue`、`QueueSize`、`ConsumeQueue`。
-- **异步与决策/执行分离**：`AsyncNodeAdapter` 将 `AsyncActionNode` 适配为普通节点；`CancelToken`、`Task`、`Executor`、`ThreadExecutor`、`ManualExecutor` 支持后台任务与测试期确定性执行。
-- **子树与运行期解析**：`SubTree`、`Factory::register_tree_definition`、`NodeDefKind::SubTreeRef`，可选端口重映射与严格端口校验。
+- **Core contracts `playact2::api`**: `Node`, `NodeContext`, `Observer`, `Guard`/`Hook`, `Clock`, `Executor`, `Blackboard`, `Factory`, `TreeLoader`; typed blackboard keys `Key<T>` and strongly typed ports `Input<T>` / `Output<T>` / `InOut<T>`; `Status` is separate from the engine-level `NodeState`.
+- **Runtime**: arena + `NodeId`; `TreeBuilder`/`Tree` support `tick_once`, `tick_until_complete`, `halt`, `halt_node`, `tick_seq`; injectable `Clock` (`ManualClock`), `Executor` (`ThreadExecutor`/`ManualExecutor`), and `Observer`; event metadata (timestamps, tick duration), adding and removing observers at runtime, runtime Guard/Hook injection, per-node status subscriptions, tick monitor, snapshots and accessors, blackboard backup and restore, interruptible `sleep`/`WakeUpSignal`.
+- **Custom nodes and registration**: `#[derive(BTNode)]` (provided by `playact2-macros` and re-exported by this crate); closure nodes `register_simple_action`/`register_simple_condition`/`register_simple_decorator` and the port-enabled `*_with_ports` + `SimplePorts`; `register_ports`, `Factory::instantiate_tree_with`, node replacement and unregistration.
+- **Built-in nodes**:
+  - Composites: `Sequence`, `Fallback`, `ReactiveSequence`, `ReactiveFallback`, `Parallel`, `ParallelAll`, `IfThenElse`, `WhileDoElse`, `Switch2`..`Switch6`, `SequenceWithMemory` (alias `SequenceStar`), `TryCatch`, `Finally`, `ManualSelector`, `AsyncSequence`/`AsyncFallback`, `SubTree`;
+  - Decorators and loops: `Inverter`, `ForceSuccess`, `ForceFailure`, `Repeat`, `RetryUntilSuccessful`, `RunOnce`, `KeepRunningUntilFailure`, `Timeout`, `Delay`, `SkipUnlessUpdated`, `WaitValueUpdate`, `LoopInt`/`LoopBool`/`LoopDouble`/`LoopString`;
+  - Actions, blackboard, and queues: `AlwaysSuccess`, `AlwaysFailure`, `Sleep`, `SetBlackboard`, `UnsetBlackboard`, `WasEntryUpdated`, `SharedQueue`, `PopFromQueue`, `QueueSize`, `ConsumeQueue`.
+- **Async and decision/execution separation**: `AsyncNodeAdapter` adapts `AsyncActionNode` into an ordinary node; `CancelToken`, `Task`, `Executor`, `ThreadExecutor`, and `ManualExecutor` support background tasks and deterministic execution in tests.
+- **Subtrees and runtime resolution**: `SubTree`, `Factory::register_tree_definition`, `NodeDefKind::SubTreeRef`, optional port remapping, and strict port validation.
 
-## 示例
+## Examples
 
-| 命令 | 内容 |
+| Command | Description |
 |---|---|
-| `cargo run -p playact2 --example quick_start` | 派生自定义节点、黑板输入输出、`seq()` |
-| `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针 |
+| `cargo run -p playact2 --example quick_start` | Deriving a custom node, blackboard input/output, `seq()` |
+| `cargo run -p playact2 --example simple_nodes` | Closure nodes, `SimplePorts`, `{key}` pointers |
 | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
-| `cargo run -p playact2 --example runtime_features` | 注入时钟、观察者、运行期 Guard/Hook、快照/备份恢复、可中断 sleep |
-| `cargo run -p playact2 --example battle_commander` | 游戏战斗指挥案例：`ReactiveFallback` 优先级 AI 与回合制战斗 |
-| `cargo run -p playact2 --example decision_execution_split` | 决策/执行分离：长时/延迟任务、抢占与协作式取消 |
+| `cargo run -p playact2 --example runtime_features` | Injected clock, observers, runtime Guard/Hook, snapshot/backup restore, interruptible sleep |
+| `cargo run -p playact2 --example battle_commander` | Game battle command case: `ReactiveFallback` priority AI and turn-based combat |
+| `cargo run -p playact2 --example decision_execution_split` | Decision/execution separation: long-running/delayed tasks, preemption, and cooperative cancellation |
 
-## 文档
+## Documentation
 
-- [使用指南](../../docs/usage.md)：自定义节点、运行时、组合/装饰/Loop/子树、XML/配置、脚本、监控、日志、案例与 FAQ。
-- 设计文档：[核心抽象](../../docs/design/milestone-1-abstractions.md)、[高级内置节点](../../docs/design/advanced-nodes.md)、[扩展控制节点](../../docs/design/extra-control-nodes.md)、[Finally](../../docs/design/finally.md)、[Loop 节点](../../docs/design/loop-nodes.md)、[队列节点](../../docs/design/queue-nodes.md)、[黑板动作](../../docs/design/blackboard-actions.md)、[前后置条件](../../docs/design/conditions.md)、[Async 适配器](../../docs/design/async-adapter.md)、[运行期注入](../../docs/design/runtime-injection.md)、[SubTreeRef](../../docs/design/subtree-runtime.md)、[TestNode](../../docs/design/test-node.md)。
+- [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md): custom nodes, runtime, composites/decorators/Loop/subtrees, XML/config, scripts, monitoring, logging, cases, and FAQ.
+- Design documents: [Core Abstractions](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.md), [Advanced Built-in Nodes](https://github.com/hushink/playact2/blob/main/docs/design/advanced-nodes.md), [Extra Control Nodes](https://github.com/hushink/playact2/blob/main/docs/design/extra-control-nodes.md), [Finally](https://github.com/hushink/playact2/blob/main/docs/design/finally.md), [Loop Nodes](https://github.com/hushink/playact2/blob/main/docs/design/loop-nodes.md), [Queue Nodes](https://github.com/hushink/playact2/blob/main/docs/design/queue-nodes.md), [Blackboard Actions](https://github.com/hushink/playact2/blob/main/docs/design/blackboard-actions.md), [Pre/Post Conditions](https://github.com/hushink/playact2/blob/main/docs/design/conditions.md), [Async Adapter](https://github.com/hushink/playact2/blob/main/docs/design/async-adapter.md), [Runtime Injection](https://github.com/hushink/playact2/blob/main/docs/design/runtime-injection.md), [SubTreeRef](https://github.com/hushink/playact2/blob/main/docs/design/subtree-runtime.md), [TestNode](https://github.com/hushink/playact2/blob/main/docs/design/test-node.md).
 
-## 兼容性与许可
+## Compatibility and License
 
-支持 Rust 1.95 及以上（edition 2024），核心无第三方依赖。Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
+Supports Rust 1.95 and above (edition 2024); the core has no third-party dependencies. Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).

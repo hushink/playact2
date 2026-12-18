@@ -186,7 +186,7 @@ fn factory_register_builder_and_replace() {
         .unwrap();
     assert_eq!(factory.build("Built").unwrap().kind(), NodeKind::Action);
 
-    // 默认重名报错
+    // Duplicate names fail by default
     let err = factory
         .register_builder(manifest, || Ok(Box::new(ReplacementCondition)))
         .unwrap_err();
@@ -197,7 +197,7 @@ fn factory_register_builder_and_replace() {
         }
     );
 
-    // 显式替换
+    // Explicit replacement
     factory
         .register_builder_with(
             manifest,

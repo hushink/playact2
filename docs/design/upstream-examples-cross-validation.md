@@ -1,67 +1,52 @@
-# 与 BehaviorTree.CPP v4.11.2 官方示例交叉验证
+# Cross-Validation Against Official BehaviorTree.CPP v4.11.2 Examples
 
-对照上游 tag [`4.11.2`](https://github.com/BehaviorTree/BehaviorTree.CPP/tree/4a4d1ca18c2fba690e950ec2ef0a883c49162346/examples)
-的 `examples/t*.cpp`，在 `crates/playact2-xml/tests/upstream_examples.rs` 中复现了 10 个代表性使用案例的
-XML、节点行为与预期输出；所有测试可离线重复运行：
+English | [简体中文](upstream-examples-cross-validation.zh-CN.md)
+
+Against upstream tag [`4.11.2`](https://github.com/BehaviorTree/BehaviorTree.CPP/tree/4a4d1ca18c2fba690e950ec2ef0a883c49162346/examples)
+`examples/t*.cpp`, `crates/playact2-xml/tests/upstream_examples.rs` reproduces the XML, node behavior, and expected output of
+10 representative usage cases; all tests can be re-run offline:
 
 ```bash
 cargo test -p playact2-xml --test upstream_examples
 ```
 
-## 1. 用例结果总览
+## 1. Summary of Case Results
 
-| 上游示例 | playact2 测试 | 结果 | XML/语义适配 |
+| Upstream example | playact2 test | Result | XML/semantic adaptation |
 |---|---|---|---|
-| `t01_build_your_first_tree.cpp` | `upstream_t01_build_your_first_tree` | ✅ 通过 | XML 原样；自定义动作/条件用闭包注册；校验完整执行顺序与日志 |
-| `t02_basic_ports.cpp` | `upstream_t02_basic_ports` | ✅ 通过 | XML 原样；`SaySomething`/`SaySomething2`/`ThinkWhatToSay` 输出端口写入与 `{the_answer}` 指针 |
-| `t03_generic_ports.cpp` | `upstream_t03_generic_ports` | ✅ 通过（适配） | 自定义 `Position2D` 输出/输入指针与 Script 写入；字符串到自定义类型转换由 `PrintTarget` 适配器完成；Script 新变量改用 `:=` |
-| `t04_reactive_sequence.cpp` | `upstream_t04_reactive_sequence` | ✅ 通过 | XML 原样；验证 `Sequence` 只执行一次 `BatteryOK`，`ReactiveSequence` 每个 tick 都执行，日志顺序一致 |
-| `t06_subtree_port_remapping.cpp` | `upstream_t06_subtree_port_remapping` | ✅ 通过（适配） | SubTree 端口 `target`/`result` 重映射通过；Script 直接写子树键改为带 Output 端口的 `SetResult`；新变量改用 `:=` |
-| `t07_load_multiple_xml.cpp` | `upstream_t07_load_multiple_xml` | ✅ 通过（opt-in） | 三个 XML 原样；`XmlLoader::with_runtime_subtrees()` + `Factory::register_tree_definition` 实现分文件注册与按 ID 实例化 |
-| `t09_scripting.cpp` | `upstream_t09_scripting` | ✅ 通过（opt-in + XML 转义） | `XmlLoader::with_anonymous_trees()` 支持无 ID `<BehaviorTree>`；`&&` 按 XML 规范转义为 `&amp;&amp;`；枚举/Precondition/输出与上游 4 行一致 |
-| `t10_observer.cpp` | `upstream_t10_observer` | ✅ 通过（opt-in） | `with_main_tree("MainTree")`；`StatisticsObserver` 统计路径/UID 查询、`apply_visitor` 与预期一致（按 playact2 完整路径查询） |
-| `t15_nodes_mocking.cpp` | `upstream_t15_nodes_mocking` | ✅ 通过（适配） | `with_main_tree("MainTree")`；JSON 替换规则、`TestNode` 异步延迟/后置脚本、ManualClock 确定性推进；路径通配与赋值语法的适配见下 |
-| `t17_blackboard_backup.cpp` | `upstream_t17_blackboard_backup` | ✅ 通过（opt-in） | `with_main_tree("MainTree")`；`blackboard_backup`/`restore_blackboard` 两次 tick 日志完全一致；未包含上游 JSON 导出/导入 API |
+| `t01_build_your_first_tree.cpp` | `upstream_t01_build_your_first_tree` | ✅ Pass | XML unchanged; custom actions/conditions registered as closures; verifies complete execution order and logs |
+| `t02_basic_ports.cpp` | `upstream_t02_basic_ports` | ✅ Pass | XML unchanged; `SaySomething`/`SaySomething2`/`ThinkWhatToSay` output port writes and `{the_answer}` pointer |
+| `t03_generic_ports.cpp` | `upstream_t03_generic_ports` | ✅ Pass (adapted) | Custom `Position2D` output/input pointer and Script writes; string-to-custom-type conversion is handled by the `PrintTarget` adapter; new variables in Script use `:=` |
+| `t04_reactive_sequence.cpp` | `upstream_t04_reactive_sequence` | ✅ Pass | XML unchanged; verifies `Sequence` executes `BatteryOK` only once, `ReactiveSequence` executes it every tick, and log order matches |
+| `t06_subtree_port_remapping.cpp` | `upstream_t06_subtree_port_remapping` | ✅ Pass (adapted) | SubTree port `target`/`result` remapping passes; direct writes to subtree keys from Script are replaced with a `SetResult` node with an Output port; new variables use `:=` |
+| `t07_load_multiple_xml.cpp` | `upstream_t07_load_multiple_xml` | ✅ Pass (opt-in) | Three XML files unchanged; `XmlLoader::with_runtime_subtrees()` + `Factory::register_tree_definition` implement per-file registration and instantiation by ID |
+| `t09_scripting.cpp` | `upstream_t09_scripting` | ✅ Pass (opt-in + XML escaping) | `XmlLoader::with_anonymous_trees()` supports `<BehaviorTree>` without ID; `&&` is escaped as `&amp;&amp;` per XML rules; enums/Precondition/output match upstream's 4 lines |
+| `t10_observer.cpp` | `upstream_t10_observer` | ✅ Pass (opt-in) | `with_main_tree("MainTree")`; `StatisticsObserver` statistics path/UID queries and `apply_visitor` match expectations (queried by playact2 full paths) |
+| `t15_nodes_mocking.cpp` | `upstream_t15_nodes_mocking` | ✅ Pass (adapted) | `with_main_tree("MainTree")`; JSON substitution rules, `TestNode` async delay/post-script, deterministic advancement with ManualClock; path wildcard and assignment syntax adaptations described below |
+| `t17_blackboard_backup.cpp` | `upstream_t17_blackboard_backup` | ✅ Pass (opt-in) | `with_main_tree("MainTree")`; `blackboard_backup`/`restore_blackboard` logs are identical across two ticks; does not include upstream JSON export/import APIs |
 
-## 2. 交叉验证过程中补齐的 XML 兼容选项
+## 2. XML Compatibility Options Added During Cross-Validation
 
-为在不破坏既有默认严格语义的前提下对齐上游用法，`XmlLoader` 新增三个 opt-in 开关：
+To align with upstream usage without breaking existing strict default semantics, `XmlLoader` adds three opt-in switches:
 
-- `with_anonymous_trees()`：`<BehaviorTree>` 省略 `ID` 时按上游规则自动命名 `BehaviorTree_0`、`BehaviorTree_1`…；
-- `with_main_tree(id)`：XML 未声明 `main_tree_to_execute` 时指定默认主树，便于 `load_document` 加载含多棵树但无主树属性的示例；
-- `with_runtime_subtrees()`：`<SubTree>` 引用未在当前文档定义时保留为 `NodeDefKind::SubTreeRef`，配合
-  `Factory::register_tree_definition` + `instantiate_tree` 在实例化期解析，对应上游分文件注册多棵树的写法。
+- `with_anonymous_trees()`: when `<BehaviorTree>` omits `ID`, names it automatically per upstream rules as `BehaviorTree_0`, `BehaviorTree_1`, …;
+- `with_main_tree(id)`: specifies a default main tree when the XML does not declare `main_tree_to_execute`, making it easier for `load_document` to load examples with multiple trees but no main-tree attribute;
+- `with_runtime_subtrees()`: when a `<SubTree>` reference is not defined in the current document, keeps it as `NodeDefKind::SubTreeRef`, to be resolved at instantiation time with `Factory::register_tree_definition` + `instantiate_tree`, corresponding to upstream's per-file registration of multiple trees.
 
-默认行为保持不变：无 ID、多树缺主树、未定义子树仍分别报错（现有测试约束）。
+Default behavior is unchanged: missing ID, multiple trees with no main tree, and undefined subtrees still report errors individually (constrained by existing tests).
 
-## 3. 发现的差异与已知边界
+## 3. Differences Found and Known Boundaries
 
-以下差异已在交叉验证测试中显式适配；如需与上游行为逐字节兼容，可在后续作为独立设计决策处理：
+The following differences are explicitly adapted in the cross-validation tests; if byte-for-byte compatibility with upstream behavior is required, they can be handled later as independent design decisions:
 
-1. **Script `=` 创建新变量**：上游部分示例使用 `move_goal='1;2;3'`、`OtherGoal='-1;3'` 或 TestNode
-   `post_script: "msg ='...'"` 直接写入新 key；playact2 脚本规范要求新变量用 `:=`（见
-   `crates/playact2-script/tests/script.rs` 既有断言），`=` 仅更新已存在条目。交叉验证中保持 `:=`。
-2. **子树黑板模型与 Script 直接键**：上游每个子树独立黑板 + 端口映射覆盖子树内 Script 裸键写入；playact2
-   采用单一共享黑板，XML 加载期展开 `<SubTree>` 并替换端口值中的 `{port}` 指针。`t06` 中把子树内
-   Script 写 `result` 改为带 `Output<String>` 端口的 `SetResult` 节点，验证端口重映射链路；Script 裸键
-   的子树重映射未实现（设计文档已注明共享黑板差异）。
-3. **泛型端口字符串转换**：上游 `getInput<CustomType>` 可在节点读取时把黑板字符串通过
-   `convertFromString<CustomType>` 转换；playact2 `Input<T>` 是强类型端口，要求黑板条目本身为 `T`。
-   `t03` 中使用 `PrintTarget` 适配器模拟字符串转换，同时验证 `Output<Position2D>` → `{GoalPosition}` →
-   `Input` 指针的强类型链路。
-4. **完整路径命名**：playact2 的 `fullPath()` 包含所有祖先节点（含匿名控制节点注册名），例如
-   `Sequence/mysub/Sequence/action_subA`；上游 `t15` 示例规则 `mysub/action_*` 与 `t10` 的
-   `getStatistics("last_action")` 依赖更短的路径表示。交叉验证中 `t10` 通过树快照按节点名取完整路径后查询
-   `get_statistics_by_path`，`t15` 使用等价通配 `*mysub*/action_*`，并保留对 `with_main_tree` 等的验证。
-5. **XML 严格性**：上游 `t09` 源码中 `if="A>-B && color != BLUE"` 含未转义 `&`；playact2 使用严格的
-   `roxmltree` 解析器，交叉验证 XML 按规范写作 `&amp;&amp;`。
-6. **未纳入本次交叉验证的上游 API**：`ExportTreeToJSON`/`ImportTreeFromJSON`（`t17` 只验证备份/恢复与
-   共享黑板行为）、动态插件加载、Groot2/ZeroMQ 示例（按既定架构由自有 WebSocket 协议替代）、自定义
-   `LoopPose` 模板注册（`t18`，核心 Loop/Queue 已由既有测试覆盖）。
+1. **Script `=` creating a new variable**: Some upstream examples use `move_goal='1;2;3'`, `OtherGoal='-1;3'`, or TestNode `post_script: "msg ='...'"` to write directly to a new key; the playact2 script specification requires new variables to use `:=` (see the existing assertions in `crates/playact2-script/tests/script.rs`), and `=` only updates existing entries. Cross-validation keeps `:=`.
+2. **Subtree blackboard model and direct Script keys**: Upstream gives each subtree an independent blackboard plus port mapping that overrides bare-key writes from Script inside the subtree; playact2 uses a single shared blackboard and expands `<SubTree>` at XML load time, replacing `{port}` pointers in port values. In `t06`, the Script inside the subtree that wrote `result` is changed to a `SetResult` node with an `Output<String>` port to verify the port remapping chain; subtree remapping of bare Script keys is not implemented (the shared blackboard difference is noted in the design docs).
+3. **Generic port string conversion**: Upstream `getInput<CustomType>` can convert a blackboard string via `convertFromString<CustomType>` when a node reads it; playact2 `Input<T>` is a strongly typed port and requires the blackboard entry itself to be `T`. In `t03`, a `PrintTarget` adapter simulates string conversion while also verifying the strongly typed chain `Output<Position2D>` → `{GoalPosition}` → `Input` pointer.
+4. **Full-path naming**: playact2's `fullPath()` includes all ancestor nodes (including anonymous control node registration names), e.g. `Sequence/mysub/Sequence/action_subA`; upstream `t15` example rules such as `mysub/action_*` and `t10`'s `getStatistics("last_action")` rely on shorter path representations. In cross-validation, `t10` obtains the full path by node name from the tree snapshot and then queries `get_statistics_by_path`, `t15` uses the equivalent wildcard `*mysub*/action_*`, and validation of `with_main_tree` and related options is preserved.
+5. **XML strictness**: The upstream `t09` source contains `if="A>-B && color != BLUE"` with an unescaped `&`; playact2 uses the strict `roxmltree` parser, so the cross-validation XML writes `&amp;&amp;` per the specification.
+6. **Upstream APIs not covered by this cross-validation**: `ExportTreeToJSON`/`ImportTreeFromJSON` (`t17` only verifies backup/restore and shared blackboard behavior), dynamic plugin loading, Groot2/ZeroMQ examples (replaced by the project's own WebSocket protocol per the established architecture), custom `LoopPose` template registration (`t18`; core Loop/Queue is already covered by existing tests).
 
-## 4. 结论
+## 4. Conclusion
 
-- 10 个上游官方示例的树结构与核心行为语义（顺序/反应式组合、黑板指针、SubTree 端口重映射、多文件注册、
-  脚本枚举/Precondition、TreeObserver 统计、TestNode 替换、黑板备份恢复）均通过交叉验证。
-- 需要适配的部分集中在：XML 解析严格性、脚本赋值 `:=`、共享黑板模型、强类型端口转换与完整路径约定；
-  这些均在测试注释与本报告中显式标注，未静默改变既有测试语义。
+- The tree structure and core behavior semantics of 10 official upstream examples (sequential/reactive composition, blackboard pointers, SubTree port remapping, multi-file registration, script enums/Precondition, TreeObserver statistics, TestNode substitution, blackboard backup/restore) all pass cross-validation.
+- The parts needing adaptation are concentrated in: XML parsing strictness, script assignment `:=`, the shared blackboard model, strongly typed port conversion, and full-path conventions; all of these are explicitly marked in test comments and this report, without silently changing existing test semantics.

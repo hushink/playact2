@@ -1,9 +1,9 @@
-//! 格式无关的树定义 IR 与加载器抽象。
+//! Format-agnostic tree definition IR and loader abstraction.
 
 use crate::api::error::LoaderError;
 use crate::api::registry::Factory;
 
-/// 多树文档：主树定义 + 可注册到 `Factory` 的子树定义列表。
+/// Multi-tree document: main tree definition + list of subtree definitions that can be registered with `Factory`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeDocument {
     pub main: TreeDefinition,
@@ -23,7 +23,7 @@ impl TreeDocument {
         self
     }
 
-    /// 把全部子树定义注册到 `Factory`（等价于逐个调用 `register_tree_definition`）。
+    /// Registers all subtree definitions with `Factory` (equivalent to calling `register_tree_definition` for each).
     pub fn register_subtrees(&self, factory: &mut Factory) -> Result<(), LoaderError> {
         for subtree in &self.subtrees {
             factory.register_tree_definition(subtree.clone())?;
@@ -32,14 +32,14 @@ impl TreeDocument {
     }
 }
 
-/// 行为树定义（格式无关）。
+/// Behavior tree definition (format-agnostic).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeDefinition {
     pub id: String,
     pub root: NodeDef,
-    /// 可选的 `TreeNodesModel` 元数据（Groot2 等工具使用的节点/端口声明）。
+    /// Optional `TreeNodesModel` metadata (node/port declarations used by tools such as Groot2).
     pub models: Vec<NodeModel>,
-    /// `<TreeNodesModel>` 中 `<MetadataFields>` 的原始属性字段（按模型 ID 归属，保序）。
+    /// Raw attribute fields from `<MetadataFields>` in `<TreeNodesModel>` (grouped by model ID, order preserved).
     pub model_metadata: Vec<ModelMetadata>,
 }
 
@@ -81,14 +81,14 @@ impl TreeDefinition {
     }
 }
 
-/// 节点模型的 `<MetadataFields>` 元数据：每个 `<Metadata>` 元素的属性扁平保序保存。
+/// Node model `<MetadataFields>` metadata: attributes of each `<Metadata>` element are stored flattened in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelMetadata {
     pub model_id: String,
     pub fields: Vec<(String, String)>,
 }
 
-/// `TreeNodesModel` 节点类别（对应 XML 元素标签）。
+/// `TreeNodesModel` node category (corresponds to XML element tags).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NodeModelKind {
     Action,
@@ -121,7 +121,7 @@ impl NodeModelKind {
     }
 }
 
-/// 模型端口方向（对应 XML 元素标签）。
+/// Model port direction (corresponds to XML element tags).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PortModelDirection {
     Input,
@@ -148,7 +148,7 @@ impl PortModelDirection {
     }
 }
 
-/// 模型中的端口声明。
+/// Port declaration in a model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortModel {
     pub direction: PortModelDirection,
@@ -185,7 +185,7 @@ impl PortModel {
     }
 }
 
-/// 模型中的节点声明。
+/// Node declaration in a model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeModel {
     pub kind: NodeModelKind,
@@ -215,7 +215,7 @@ impl NodeModel {
     }
 }
 
-/// 节点定义。
+/// Node definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeDef {
     pub kind: NodeDefKind,
@@ -225,7 +225,7 @@ pub struct NodeDef {
 }
 
 impl NodeDef {
-    /// 以注册名创建节点定义。
+    /// Creates a node definition from a registration name.
     pub fn new(registration_name: impl Into<String>) -> Self {
         Self {
             kind: NodeDefKind::Node {
@@ -237,7 +237,7 @@ impl NodeDef {
         }
     }
 
-    /// 创建子树引用节点定义。
+    /// Creates a subtree reference node definition.
     pub fn subtree_ref(tree_id: impl Into<String>) -> Self {
         Self {
             kind: NodeDefKind::SubTreeRef {
@@ -268,28 +268,28 @@ impl NodeDef {
     }
 }
 
-/// 节点定义的种类：普通节点或子树引用。
+/// Kind of node definition: a regular node or a subtree reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeDefKind {
     Node { registration_name: String },
     SubTreeRef { tree_id: String },
 }
 
-/// 端口名 → 原始字符串值。
+/// Port name -> raw string value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortValueDef {
     pub port: String,
     pub value: String,
 }
 
-/// 外部格式加载器：外部源 → [`TreeDefinition`]。
+/// External format loader: external source -> [`TreeDefinition`].
 pub trait TreeLoader {
     type Source: ?Sized;
 
     fn load(&self, source: &Self::Source) -> Result<TreeDefinition, LoaderError>;
 }
 
-/// 前置条件脚本属性种类（按上游求值顺序排列）。
+/// Precondition script attribute kinds (ordered by upstream evaluation order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PreconditionKind {
     FailureIf,
@@ -301,7 +301,7 @@ pub enum PreconditionKind {
 }
 
 impl PreconditionKind {
-    /// 全部种类（规范顺序：`_failureIf`, `_successIf`, `_skipIf`, `_while`, `_onlyIf`, `_onStart`）。
+    /// All kinds (canonical order: `_failureIf`, `_successIf`, `_skipIf`, `_while`, `_onlyIf`, `_onStart`).
     pub const ALL: [Self; 6] = [
         Self::FailureIf,
         Self::SuccessIf,
@@ -329,7 +329,7 @@ impl PreconditionKind {
     }
 }
 
-/// 后置条件脚本属性种类（按上游执行顺序排列）。
+/// Postcondition script attribute kinds (ordered by upstream execution order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PostconditionKind {
     OnSuccess,
@@ -339,7 +339,7 @@ pub enum PostconditionKind {
 }
 
 impl PostconditionKind {
-    /// 全部种类（规范顺序：`_onSuccess`, `_onFailure`, `_onHalted`, `_post`）。
+    /// All kinds (canonical order: `_onSuccess`, `_onFailure`, `_onHalted`, `_post`).
     pub const ALL: [Self; 4] = [Self::OnSuccess, Self::OnFailure, Self::OnHalted, Self::Post];
 
     pub const fn attribute_name(self) -> &'static str {
@@ -358,7 +358,7 @@ impl PostconditionKind {
     }
 }
 
-/// 是否为保留的前置/后置条件脚本属性名。
+/// Whether the name is a reserved precondition/postcondition script attribute.
 pub fn is_condition_attribute(name: &str) -> bool {
     PreconditionKind::from_attribute_name(name).is_some()
         || PostconditionKind::from_attribute_name(name).is_some()

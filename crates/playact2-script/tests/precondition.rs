@@ -191,11 +191,11 @@ fn precondition_rechecks_condition_only_after_child_completes() {
     assert_eq!(child_ticks.load(Ordering::SeqCst), 1);
 
     tree.blackboard_mut().set(&Key::<i32>::new("A"), 1).unwrap();
-    // 子节点运行中不重新求值条件，继续 ticking 子节点。
+    // The condition is not re-evaluated while the child is running; ticking continues on the child.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(child_ticks.load(Ordering::SeqCst), 2);
 
-    // 子节点完成后下一次 tick 重新求值条件（此时为 false）。
+    // After the child completes, the next tick re-evaluates the condition (now false).
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
     assert_eq!(child_ticks.load(Ordering::SeqCst), 2);
 }

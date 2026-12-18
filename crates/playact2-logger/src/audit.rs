@@ -1,4 +1,4 @@
-//! 审计日志的公共类型：时间戳类型与带耗时字段的审计日志行。
+//! Common audit-log types: timestamp type and audit log lines with optional duration fields.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -8,17 +8,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::{LogEvent, LogLine, LogReadError};
 
-/// 时间戳语义。
+/// Timestamp semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimestampType {
-    /// 自树创建起的引擎时钟微秒数。
+    /// Engine clock microseconds since tree creation.
     #[default]
     Absolute,
-    /// 相对日志器收到的第一条事件的时间（首条事件为 0）。
+    /// Time relative to the first event received by the logger (the first event is 0).
     Relative,
 }
 
-/// 带可选 tick 耗时的审计日志行。
+/// Audit log line with optional tick duration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuditLogLine {
     pub elapsed_us: u64,
@@ -36,7 +36,7 @@ impl AuditLogLine {
     }
 }
 
-/// 从任意 `BufRead` 读取审计日志行（兼容普通 JSONL 行，`tick_duration_us` 缺省为 `None`）。
+/// Reads audit log lines from any `BufRead` (compatible with regular JSONL lines; `tick_duration_us` defaults to `None`).
 pub fn read_audit_jsonl<R: BufRead>(reader: R) -> Result<Vec<AuditLogLine>, LogReadError> {
     let mut lines = Vec::new();
     for (index, line) in crate::replay::read_bounded_lines(reader)?
@@ -56,7 +56,7 @@ pub fn read_audit_jsonl<R: BufRead>(reader: R) -> Result<Vec<AuditLogLine>, LogR
     Ok(lines)
 }
 
-/// 读取审计日志文件。
+/// Reads an audit log file.
 pub fn read_audit_jsonl_file(path: impl AsRef<Path>) -> Result<Vec<AuditLogLine>, LogReadError> {
     let file = File::open(path.as_ref()).map_err(LogReadError::Io)?;
     read_audit_jsonl(BufReader::new(file))

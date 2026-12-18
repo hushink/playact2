@@ -78,7 +78,7 @@ fn queued_blackboard_edit_applies_behind_pending_halt_while_paused_at_hook() {
     assert!(monitor.control_state().paused);
     assert_eq!(host_ticks.load(Ordering::SeqCst), 0);
 
-    // Halt 在 hook 内不能立即应用，但排在它后面的在线黑板编辑仍应立即应用。
+    // Halt cannot be applied immediately inside the hook, but online blackboard edits queued after it must still apply immediately.
     monitor.queue_halt(Some("h1".into()), None);
     monitor.queue_blackboard_edit(Some("r1".into()), "edited", json!(55), Some("u32".into()));
     wait_until(|| {

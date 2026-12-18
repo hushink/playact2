@@ -1,4 +1,4 @@
-//! 叶子动作节点：AlwaysSuccess、AlwaysFailure、Sleep、SetBlackboard、UnsetBlackboard、WasEntryUpdated。
+//! Leaf action nodes: AlwaysSuccess, AlwaysFailure, Sleep, SetBlackboard, UnsetBlackboard, WasEntryUpdated.
 
 use std::time::{Duration, Instant};
 
@@ -84,6 +84,10 @@ impl Node for Sleep {
                 Ok(Status::Running)
             }
             Some(start) => {
+                if now < start {
+                    self.started_at = Some(now);
+                    return Ok(Status::Running);
+                }
                 if now.duration_since(start) >= Duration::from_millis(msec) {
                     self.started_at = None;
                     Ok(Status::Success)
@@ -110,10 +114,10 @@ enum ValueSource {
     Literal(String),
 }
 
-/// 把 `value` 写入（或复制到）`output_key` 指定的黑板条目。
+/// Writes `value` to (or copies it into) the `output_key` blackboard entry.
 ///
-/// `value` 为 `{source_key}` 时连同类型复制源条目；为字面量时写入目标条目：
-/// 目标不存在则创建 `String`，目标已存在则按目标当前类型解析（支持 `PortValue` 内建类型）。
+/// When `value` is `{source_key}`, copies the source entry along with its type; when it is a literal, writes it to the target entry:
+/// creates a `String` if the target does not exist, or parses the literal using the target's current type if it does (supports built-in `PortValue` types).
 #[derive(Debug)]
 pub struct SetBlackboard {
     output_key: Input<String>,
@@ -121,7 +125,7 @@ pub struct SetBlackboard {
 }
 
 impl SetBlackboard {
-    /// 以目标条目名和值（`{source_key}` 或字面量）创建节点。
+    /// Creates a node from an output entry name and a value (`{source_key}` or a literal).
     pub fn new(output_key: impl Into<String>, value: impl Into<String>) -> Self {
         let raw = value.into();
         let source = match resolve_port_pointer(&raw, "value") {
@@ -183,10 +187,14 @@ enum LiteralTarget {
     I16,
     I32,
     I64,
+    I128,
+    Isize,
     U8,
     U16,
     U32,
     U64,
+    U128,
+    Usize,
     F32,
     F64,
     String,
@@ -204,6 +212,10 @@ fn literal_target(view: &ValueView) -> LiteralTarget {
         LiteralTarget::I32
     } else if view.is::<i64>() {
         LiteralTarget::I64
+    } else if view.is::<i128>() {
+        LiteralTarget::I128
+    } else if view.is::<isize>() {
+        LiteralTarget::Isize
     } else if view.is::<u8>() {
         LiteralTarget::U8
     } else if view.is::<u16>() {
@@ -212,6 +224,10 @@ fn literal_target(view: &ValueView) -> LiteralTarget {
         LiteralTarget::U32
     } else if view.is::<u64>() {
         LiteralTarget::U64
+    } else if view.is::<u128>() {
+        LiteralTarget::U128
+    } else if view.is::<usize>() {
+        LiteralTarget::Usize
     } else if view.is::<f32>() {
         LiteralTarget::F32
     } else if view.is::<f64>() {
@@ -256,10 +272,14 @@ fn set_literal(ctx: &mut dyn NodeContext, target: &str, text: &str) -> Result<()
         Some(LiteralTarget::I16) => set_typed_literal::<i16>(ctx, target, text)?,
         Some(LiteralTarget::I32) => set_typed_literal::<i32>(ctx, target, text)?,
         Some(LiteralTarget::I64) => set_typed_literal::<i64>(ctx, target, text)?,
+        Some(LiteralTarget::I128) => set_typed_literal::<i128>(ctx, target, text)?,
+        Some(LiteralTarget::Isize) => set_typed_literal::<isize>(ctx, target, text)?,
         Some(LiteralTarget::U8) => set_typed_literal::<u8>(ctx, target, text)?,
         Some(LiteralTarget::U16) => set_typed_literal::<u16>(ctx, target, text)?,
         Some(LiteralTarget::U32) => set_typed_literal::<u32>(ctx, target, text)?,
         Some(LiteralTarget::U64) => set_typed_literal::<u64>(ctx, target, text)?,
+        Some(LiteralTarget::U128) => set_typed_literal::<u128>(ctx, target, text)?,
+        Some(LiteralTarget::Usize) => set_typed_literal::<usize>(ctx, target, text)?,
         Some(LiteralTarget::F32) => set_typed_literal::<f32>(ctx, target, text)?,
         Some(LiteralTarget::F64) => set_typed_literal::<f64>(ctx, target, text)?,
         Some(LiteralTarget::Custom(type_name)) => {
@@ -291,14 +311,14 @@ impl Node for SetBlackboard {
     }
 }
 
-/// 移除指定黑板条目；条目不存在也返回 `Success`。
+/// Removes the specified blackboard entry; returns `Success` even if the entry does not exist.
 #[derive(Debug)]
 pub struct UnsetBlackboard {
     key: Input<String>,
 }
 
 impl UnsetBlackboard {
-    /// 以条目名创建节点。
+    /// Creates a node from an entry name.
     pub fn new(key: impl Into<String>) -> Self {
         let mut input = Input::new(Key::new("key"));
         input.set_default(key.into());
@@ -337,7 +357,7 @@ impl Node for UnsetBlackboard {
     }
 }
 
-/// 当指定条目自上次本节点 tick 以来被写入过时返回 `Success`，否则（或条目不存在）返回 `Failure`。
+/// Returns `Success` if the entry has been written since this node's previous tick; otherwise (or if the entry does not exist) returns `Failure`.
 #[derive(Debug)]
 pub struct WasEntryUpdated {
     entry_key: String,

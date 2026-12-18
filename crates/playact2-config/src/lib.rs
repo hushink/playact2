@@ -1,6 +1,6 @@
-//! playact2 的 JSON / YAML / TOML / RON 树定义加载器与写出器。
+//! JSON / YAML / TOML / RON tree-definition loader and writer for playact2.
 //!
-//! 统一配置结构（各格式字段一致）：
+//! Unified config structure (same fields across formats):
 //! ```json
 //! {
 //!   "id": "Main",
@@ -12,12 +12,12 @@
 //!   }
 //! }
 //! ```
-//! - `type` 对应 `NodeDefKind::Node { registration_name }`；`subtree` 对应
-//!   `NodeDefKind::SubTreeRef { tree_id }`（两者必须且只能出现一个）。
-//! - `name` 可选（`NodeDef::instance_name`）；`ports` 为字符串到字符串的映射（保留顺序）；
-//!   `children` 可选。
-//! - 端口值必须为字符串；保留属性（`_failureIf` 等）作为普通端口键写入 `ports` 即可。
-//! - 可通过 [`ConfigLoader::with_validator`] 注入 [`ConfigValidator`]，在解析前校验原始文本。
+//! - `type` maps to `NodeDefKind::Node { registration_name }`; `subtree` maps to
+//!   `NodeDefKind::SubTreeRef { tree_id }` (exactly one of the two must be present).
+//! - `name` is optional (`NodeDef::instance_name`); `ports` is a string-to-string map (order preserved);
+//!   `children` is optional.
+//! - Port values must be strings; reserved attributes (`_failureIf`, etc.) are simply written to `ports` as ordinary port keys.
+//! - Inject a [`ConfigValidator`] via [`ConfigLoader::with_validator`] to validate raw text before parsing.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -34,7 +34,7 @@ use serde::de::{Error as DeError, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// 支持的配置文件格式。
+/// Supported config file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigFormat {
     Json,
@@ -44,7 +44,7 @@ pub enum ConfigFormat {
 }
 
 impl ConfigFormat {
-    /// 根据小写扩展名推断格式（`json` / `yaml` / `yml` / `toml` / `ron`）。
+    /// Infers the format from a lowercase extension (`json` / `yaml` / `yml` / `toml` / `ron`).
     pub fn from_extension(extension: &str) -> Option<Self> {
         match extension.to_ascii_lowercase().as_str() {
             "json" => Some(Self::Json),
@@ -85,7 +85,7 @@ impl ConfigFormat {
     }
 }
 
-/// 保留端口顺序的 `port -> value` 映射。
+/// A `port -> value` map that preserves port order.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct PortMap(Vec<(String, String)>);
 
@@ -257,7 +257,11 @@ fn port_values(ports: PortMap) -> Vec<PortValueDef> {
         .collect()
 }
 
+const MAX_CONFIG_BYTES: usize = 16 * 1024 * 1024;
+const MAX_TREE_DEPTH: usize = 256;
+
 fn validate_node_ports(ports: &[PortValueDef], path: &str) -> Result<(), LoaderError> {
+    let mut seen = HashSet::new();
     for port in ports {
         let name = &port.port;
         if name.is_empty() {
@@ -265,10 +269,13 @@ fn validate_node_ports(ports: &[PortValueDef], path: &str) -> Result<(), LoaderE
                 "node at {path}: port name must not be empty"
             )));
         }
+        if !seen.insert(name.as_str()) {
+            return Err(LoaderError::new(format!(
+                "node at {path}: duplicate port name '{name}'"
+            )));
+        }
         if matches!(name.as_str(), "name" | "xmlns")
-            || (name.starts_with('_')
-                && !is_condition_attribute(name)
-                && name != "_autoremap")
+            || (name.starts_with('_') && !is_condition_attribute(name) && name != "_autoremap")
         {
             return Err(LoaderError::new(format!(
                 "node at {path}: reserved port name '{name}'"
@@ -278,7 +285,12 @@ fn validate_node_ports(ports: &[PortValueDef], path: &str) -> Result<(), LoaderE
     Ok(())
 }
 
-fn node_to_def(node: NodeConfig, path: &str) -> Result<NodeDef, LoaderError> {
+fn node_to_def(node: NodeConfig, path: &str, depth: usize) -> Result<NodeDef, LoaderError> {
+    if depth > MAX_TREE_DEPTH {
+        return Err(LoaderError::new(format!(
+            "node at {path}: nesting depth exceeds maximum {MAX_TREE_DEPTH}"
+        )));
+    }
     match (node.node_type.is_empty(), node.subtree.is_empty()) {
         (false, true) => {
             let mut def = NodeDef::new(node.node_type);
@@ -286,8 +298,11 @@ fn node_to_def(node: NodeConfig, path: &str) -> Result<NodeDef, LoaderError> {
             def.ports = port_values(node.ports);
             validate_node_ports(&def.ports, path)?;
             for (index, child) in node.children.into_iter().enumerate() {
-                def.children
-                    .push(node_to_def(child, &format!("{path}.children[{index}]"))?);
+                def.children.push(node_to_def(
+                    child,
+                    &format!("{path}.children[{index}]"),
+                    depth + 1,
+                )?);
             }
             Ok(def)
         }
@@ -313,7 +328,13 @@ fn node_to_def(node: NodeConfig, path: &str) -> Result<NodeDef, LoaderError> {
     }
 }
 
-fn def_to_node(def: &NodeDef, path: &str) -> Result<NodeConfig, LoaderError> {
+fn def_to_node(def: &NodeDef, path: &str, depth: usize) -> Result<NodeConfig, LoaderError> {
+    if depth > MAX_TREE_DEPTH {
+        return Err(LoaderError::new(format!(
+            "node at {path}: nesting depth exceeds maximum {MAX_TREE_DEPTH}"
+        )));
+    }
+    validate_node_ports(&def.ports, path)?;
     let ports = PortMap(
         def.ports
             .iter()
@@ -323,9 +344,18 @@ fn def_to_node(def: &NodeDef, path: &str) -> Result<NodeConfig, LoaderError> {
     let name = def.instance_name.clone().unwrap_or_default();
     match &def.kind {
         NodeDefKind::Node { registration_name } => {
+            if registration_name.is_empty() {
+                return Err(LoaderError::new(format!(
+                    "node at {path}: node type must not be empty"
+                )));
+            }
             let mut children = Vec::with_capacity(def.children.len());
             for (index, child) in def.children.iter().enumerate() {
-                children.push(def_to_node(child, &format!("{path}.children[{index}]"))?);
+                children.push(def_to_node(
+                    child,
+                    &format!("{path}.children[{index}]"),
+                    depth + 1,
+                )?);
             }
             Ok(NodeConfig {
                 node_type: registration_name.clone(),
@@ -336,6 +366,11 @@ fn def_to_node(def: &NodeDef, path: &str) -> Result<NodeConfig, LoaderError> {
             })
         }
         NodeDefKind::SubTreeRef { tree_id } => {
+            if tree_id.is_empty() {
+                return Err(LoaderError::new(format!(
+                    "node at {path}: subtree id must not be empty"
+                )));
+            }
             if !def.children.is_empty() {
                 return Err(LoaderError::new(format!(
                     "node at {path}: subtree reference '{tree_id}' must not have children"
@@ -353,12 +388,152 @@ fn def_to_node(def: &NodeDef, path: &str) -> Result<NodeConfig, LoaderError> {
 }
 
 fn parse_config(format: ConfigFormat, text: &str) -> Result<TreeConfig, LoaderError> {
+    if format == ConfigFormat::Yaml {
+        validate_yaml_strings(text)?;
+    }
     match format {
         ConfigFormat::Json => serde_json::from_str(text).map_err(|err| format.parse_error(err)),
         ConfigFormat::Yaml => serde_yaml_ng::from_str(text).map_err(|err| format.parse_error(err)),
         ConfigFormat::Toml => toml::from_str(text).map_err(|err| format.parse_error(err)),
         ConfigFormat::Ron => ron::from_str(text).map_err(|err| format.parse_error(err)),
     }
+}
+
+fn yaml_expect_string(value: &serde_yaml_ng::Value, path: &str) -> Result<(), LoaderError> {
+    if matches!(value, serde_yaml_ng::Value::String(_)) {
+        Ok(())
+    } else {
+        Err(LoaderError::new(format!(
+            "YAML parse error: {path} must be a string"
+        )))
+    }
+}
+
+fn yaml_check_string_map(map: &serde_yaml_ng::Mapping, path: &str) -> Result<(), LoaderError> {
+    for (key, value) in map {
+        if !matches!(key, serde_yaml_ng::Value::String(_)) {
+            return Err(LoaderError::new(format!(
+                "YAML parse error: {path} keys must be strings"
+            )));
+        }
+        yaml_expect_string(value, path)?;
+    }
+    Ok(())
+}
+
+fn yaml_check_tree(value: &serde_yaml_ng::Value, path: &str) -> Result<(), LoaderError> {
+    let map = value
+        .as_mapping()
+        .ok_or_else(|| LoaderError::new(format!("YAML parse error: {path} must be a mapping")))?;
+    for (key, field) in map {
+        let Some(key) = key.as_str() else { continue };
+        match key {
+            "id" => yaml_expect_string(field, &format!("{path}.id"))?,
+            "root" => yaml_check_node(field, &format!("{path}.root"))?,
+            "subtrees" => {
+                let seq = field.as_sequence().ok_or_else(|| {
+                    LoaderError::new(format!(
+                        "YAML parse error: {path}.subtrees must be a sequence"
+                    ))
+                })?;
+                for (index, item) in seq.iter().enumerate() {
+                    yaml_check_tree(item, &format!("{path}.subtrees[{index}]"))?;
+                }
+            }
+            "models" => {
+                let seq = field.as_sequence().ok_or_else(|| {
+                    LoaderError::new(format!(
+                        "YAML parse error: {path}.models must be a sequence"
+                    ))
+                })?;
+                for (index, item) in seq.iter().enumerate() {
+                    yaml_check_model(item, &format!("{path}.models[{index}]"))?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn yaml_check_node(value: &serde_yaml_ng::Value, path: &str) -> Result<(), LoaderError> {
+    let map = value
+        .as_mapping()
+        .ok_or_else(|| LoaderError::new(format!("YAML parse error: {path} must be a mapping")))?;
+    for (key, field) in map {
+        let Some(key) = key.as_str() else { continue };
+        match key {
+            "type" | "subtree" | "name" => yaml_expect_string(field, &format!("{path}.{key}"))?,
+            "ports" => {
+                let ports = field.as_mapping().ok_or_else(|| {
+                    LoaderError::new(format!("YAML parse error: {path}.ports must be a mapping"))
+                })?;
+                yaml_check_string_map(ports, &format!("{path}.ports"))?;
+            }
+            "children" => {
+                let seq = field.as_sequence().ok_or_else(|| {
+                    LoaderError::new(format!(
+                        "YAML parse error: {path}.children must be a sequence"
+                    ))
+                })?;
+                for (index, item) in seq.iter().enumerate() {
+                    yaml_check_node(item, &format!("{path}.children[{index}]"))?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn yaml_check_model(value: &serde_yaml_ng::Value, path: &str) -> Result<(), LoaderError> {
+    let map = value
+        .as_mapping()
+        .ok_or_else(|| LoaderError::new(format!("YAML parse error: {path} must be a mapping")))?;
+    for (key, field) in map {
+        let Some(key) = key.as_str() else { continue };
+        match key {
+            "kind" | "id" | "description" => yaml_expect_string(field, &format!("{path}.{key}"))?,
+            "metadata" => {
+                let metadata = field.as_mapping().ok_or_else(|| {
+                    LoaderError::new(format!(
+                        "YAML parse error: {path}.metadata must be a mapping"
+                    ))
+                })?;
+                yaml_check_string_map(metadata, &format!("{path}.metadata"))?;
+            }
+            "ports" => {
+                let seq = field.as_sequence().ok_or_else(|| {
+                    LoaderError::new(format!("YAML parse error: {path}.ports must be a sequence"))
+                })?;
+                for (index, item) in seq.iter().enumerate() {
+                    let port_path = format!("{path}.ports[{index}]");
+                    let port_map = item.as_mapping().ok_or_else(|| {
+                        LoaderError::new(format!("YAML parse error: {port_path} must be a mapping"))
+                    })?;
+                    for (field_name, port_field) in port_map {
+                        let Some(field_name) = field_name.as_str() else {
+                            continue;
+                        };
+                        if matches!(
+                            field_name,
+                            "direction" | "name" | "type" | "default" | "description"
+                        ) {
+                            yaml_expect_string(port_field, &format!("{port_path}.{field_name}"))?;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn validate_yaml_strings(text: &str) -> Result<(), LoaderError> {
+    let value: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(text).map_err(|err| ConfigFormat::Yaml.parse_error(err))?;
+    yaml_check_tree(&value, "root")
 }
 
 fn models_to_core(
@@ -492,6 +667,14 @@ fn models_to_config(
             metadata: PortMap(metadata_fields),
         });
     }
+    for entry in model_metadata {
+        if !seen_models.contains(&entry.model_id) {
+            return Err(LoaderError::new(format!(
+                "{path}: metadata references unknown model '{}'",
+                entry.model_id
+            )));
+        }
+    }
     Ok(out)
 }
 
@@ -512,7 +695,7 @@ fn single_tree(config: TreeConfig, path: &str) -> Result<TreeDefinition, LoaderE
             "{path}: tree id must not be empty"
         )));
     }
-    let root = node_to_def(root, &format!("{path}.root"))?;
+    let root = node_to_def(root, &format!("{path}.root"), 1)?;
     let (models, model_metadata) = models_to_core(models, path)?;
     Ok(TreeDefinition::new(id, root)
         .with_models(models)
@@ -529,7 +712,7 @@ fn config_to_document(config: TreeConfig) -> Result<TreeDocument, LoaderError> {
     if main_id.is_empty() {
         return Err(LoaderError::new("root: tree id must not be empty"));
     }
-    let root = node_to_def(root, "root")?;
+    let root = node_to_def(root, "root", 1)?;
     let (models, model_metadata) = models_to_core(models, "root")?;
     let main = TreeDefinition::new(main_id.clone(), root)
         .with_models(models)
@@ -557,7 +740,7 @@ fn def_to_tree_config(
     }
     Ok(TreeConfig {
         id: def.id.clone(),
-        root: def_to_node(&def.root, "root")?,
+        root: def_to_node(&def.root, "root", 1)?,
         subtrees,
         models: models_to_config(&def.models, &def.model_metadata, "root")?,
     })
@@ -577,12 +760,12 @@ fn render_config(format: ConfigFormat, config: &TreeConfig) -> Result<String, Lo
     }
 }
 
-/// 可插拔配置文本校验器：在解析前对原始配置文本调用（可接入 JSON Schema 等外部校验）。
+/// Pluggable config text validator: called on raw config text before parsing (can integrate JSON Schema or other external validators).
 pub trait ConfigValidator: Send + Sync {
     fn validate(&self, text: &str) -> Result<(), LoaderError>;
 }
 
-/// 配置加载器：实现 `TreeLoader<Source = str>` 与按文件加载。
+/// Config loader: implements `TreeLoader<Source = str>` and file-based loading.
 #[derive(Clone)]
 pub struct ConfigLoader {
     format: ConfigFormat,
@@ -610,7 +793,7 @@ impl ConfigLoader {
         self.format
     }
 
-    /// 绑定配置文本校验器；在解析前调用，返回错误时中止加载。
+    /// Binds a config text validator; called before parsing, and aborts loading on error.
     pub fn with_validator<V>(mut self, validator: V) -> Self
     where
         V: ConfigValidator + 'static,
@@ -619,7 +802,7 @@ impl ConfigLoader {
         self
     }
 
-    /// 解析文本为 `TreeDefinition`（要求文档不含 `subtrees`）。
+    /// Parses text into a `TreeDefinition` (the document must not contain `subtrees`).
     pub fn load_text(&self, text: &str) -> Result<TreeDefinition, LoaderError> {
         let document = self.load_document(text)?;
         if !document.subtrees.is_empty() {
@@ -631,8 +814,13 @@ impl ConfigLoader {
         Ok(document.main)
     }
 
-    /// 解析文本为多树文档（主树 + 可选子树定义）。
+    /// Parses text into a multi-tree document (main tree + optional subtree definitions).
     pub fn load_document(&self, text: &str) -> Result<TreeDocument, LoaderError> {
+        if text.len() > MAX_CONFIG_BYTES {
+            return Err(LoaderError::new(format!(
+                "config input exceeds the maximum size of {MAX_CONFIG_BYTES} bytes"
+            )));
+        }
         if let Some(validator) = &self.validator {
             validator.validate(text)?;
         }
@@ -640,7 +828,7 @@ impl ConfigLoader {
         config_to_document(config)
     }
 
-    /// 读取文件并解析为 `TreeDefinition`（不检查扩展名，使用构造时指定的格式）。
+    /// Reads a file and parses it into a `TreeDefinition` (does not check the extension; uses the format given at construction).
     pub fn load_file(&self, path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
         let path = path.as_ref();
         let text = fs::read_to_string(path).map_err(|err| {
@@ -649,7 +837,7 @@ impl ConfigLoader {
         self.load_text(&text)
     }
 
-    /// 读取文件并解析为多树文档（不检查扩展名，使用构造时指定的格式）。
+    /// Reads a file and parses it into a multi-tree document (does not check the extension; uses the format given at construction).
     pub fn load_document_file(&self, path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
         let path = path.as_ref();
         let text = fs::read_to_string(path).map_err(|err| {
@@ -667,7 +855,7 @@ impl TreeLoader for ConfigLoader {
     }
 }
 
-/// 配置写出器：把 `TreeDefinition` 序列化为指定格式。
+/// Config writer: serializes a `TreeDefinition` into the specified format.
 #[derive(Debug, Clone, Copy)]
 pub struct ConfigWriter {
     format: ConfigFormat,
@@ -682,13 +870,13 @@ impl ConfigWriter {
         self.format
     }
 
-    /// 序列化为文本。
+    /// Serializes to text.
     pub fn write(&self, def: &TreeDefinition) -> Result<String, LoaderError> {
         let config = def_to_tree_config(def, Vec::new())?;
         render_config(self.format, &config)
     }
 
-    /// 序列化多树文档为文本（包含 `subtrees` 列表）。
+    /// Serializes a multi-tree document to text (including the `subtrees` list).
     pub fn write_document(&self, document: &TreeDocument) -> Result<String, LoaderError> {
         let mut ids = HashSet::from([document.main.id.clone()]);
         let mut subtrees = Vec::with_capacity(document.subtrees.len());
@@ -705,7 +893,7 @@ impl ConfigWriter {
         render_config(self.format, &config)
     }
 
-    /// 序列化并写入文件。
+    /// Serializes and writes to a file.
     pub fn write_file(
         &self,
         def: &TreeDefinition,
@@ -717,7 +905,7 @@ impl ConfigWriter {
             .map_err(|err| LoaderError::new(format!("failed to write '{}': {err}", path.display())))
     }
 
-    /// 序列化多树文档并写入文件。
+    /// Serializes a multi-tree document and writes it to a file.
     pub fn write_document_file(
         &self,
         document: &TreeDocument,
@@ -730,28 +918,28 @@ impl ConfigWriter {
     }
 }
 
-/// 按扩展名推断格式并读取文件。
+/// Infers the format from the extension and reads the file.
 pub fn load_tree_file(path: impl AsRef<Path>) -> Result<TreeDefinition, LoaderError> {
     let path = path.as_ref();
     let format = ConfigFormat::from_path(path)?;
     ConfigLoader::new(format).load_file(path)
 }
 
-/// 按目标扩展名推断格式并写出文件。
+/// Infers the format from the target extension and writes the file.
 pub fn write_tree_file(def: &TreeDefinition, path: impl AsRef<Path>) -> Result<(), LoaderError> {
     let path = path.as_ref();
     let format = ConfigFormat::from_path(path)?;
     ConfigWriter::new(format).write_file(def, path)
 }
 
-/// 按扩展名推断格式并读取多树文档文件。
+/// Infers the format from the extension and reads a multi-tree document file.
 pub fn load_tree_document_file(path: impl AsRef<Path>) -> Result<TreeDocument, LoaderError> {
     let path = path.as_ref();
     let format = ConfigFormat::from_path(path)?;
     ConfigLoader::new(format).load_document_file(path)
 }
 
-/// 按目标扩展名推断格式并写出多树文档文件。
+/// Infers the format from the target extension and writes a multi-tree document file.
 pub fn write_tree_document_file(
     document: &TreeDocument,
     path: impl AsRef<Path>,

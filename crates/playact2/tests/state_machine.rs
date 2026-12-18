@@ -216,7 +216,7 @@ fn leaf_tick_transitions_and_observer_events() {
         }
     }
 
-    // 状态相同不重复发 NodeStateChanged
+    // Same state: no duplicate NodeStateChanged event
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     let ev = events.borrow();
     assert_eq!(ev.len(), 5);
@@ -643,7 +643,7 @@ fn hooks_run_before_and_after_tick_with_status() {
 
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
-    tree.halt().unwrap(); // 非 Running：不调用 halt，也不调用 after_halt
+    tree.halt().unwrap(); // Not Running: neither halt nor after_halt is called
 
     assert_eq!(
         entries(&log),
@@ -761,7 +761,7 @@ fn child_index_out_of_bounds_returns_error() {
     assert_eq!(tree.state(root), NodeState::Idle);
 }
 
-// StubContext 仅用于保证 common 模块被引用（其他测试文件使用它）。
+// StubContext is only used to ensure the common module is referenced (other test files use it).
 #[test]
 fn stub_context_still_compiles() {
     let ctx = StubContext::new();

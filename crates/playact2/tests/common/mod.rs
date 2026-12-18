@@ -11,7 +11,7 @@ use playact2::{
     ObserverEvent, Status, SystemClock, ThreadExecutor, TickOutcome,
 };
 
-/// 记录所有观察者事件的测试观察者。
+/// Test observer that records all observer events.
 pub struct RecordingObserver {
     pub events: Rc<RefCell<Vec<ObserverEvent>>>,
 }
@@ -34,7 +34,7 @@ impl Observer for RecordingObserver {
     }
 }
 
-/// 直接驱动端口/Observer 的桩上下文（不包含子节点）。
+/// Stub context that directly drives ports/Observers (no children).
 pub struct StubContext {
     pub id: NodeId,
     pub name: String,
@@ -107,7 +107,7 @@ impl NodeContext for StubContext {
     }
 }
 
-/// 脚本化测试节点：按顺序返回预设状态（耗尽后重复最后一个状态），并统计 tick/halt 次数。
+/// Scripted test node: returns preset statuses in order (repeats the last one once exhausted) and counts ticks/halts.
 pub struct ScriptState {
     script: Mutex<VecDeque<Status>>,
     last: Status,

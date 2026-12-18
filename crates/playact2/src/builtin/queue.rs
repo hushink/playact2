@@ -1,7 +1,7 @@
-//! 队列消费节点：`PopFromQueue<T>`、`QueueSize<T>`、`ConsumeQueue<T>`。
+//! Queue-consuming nodes: `PopFromQueue<T>`, `QueueSize<T>`, `ConsumeQueue<T>`.
 //!
-//! 与上游模板节点一致，默认不加入 `register_builtins`；按需使用
-//! `Factory::register_ports_as::<T>("CustomName")` 以自定义名称注册。
+//! Like the upstream template nodes, these are not added to `register_builtins` by default; register them
+//! on demand under a custom name with `Factory::register_ports_as::<T>("CustomName")`.
 
 use crate::api::{
     Error, FromPortValues, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifest,
@@ -29,7 +29,7 @@ fn lock_error() -> NodeError {
     NodeError::new("queue mutex poisoned")
 }
 
-/// 从共享队列弹出队首元素写入 `popped_item`；队列缺失或为空返回 `Failure`。
+/// Pops the front element from a shared queue into `popped_item`; returns `Failure` if the queue is missing or empty.
 pub struct PopFromQueue<T: Clone + Send + Sync + 'static> {
     queue: Input<SharedQueue<T>>,
     popped_item: Output<T>,
@@ -100,7 +100,7 @@ impl<T: Clone + Send + Sync + 'static> FromPortValues for PopFromQueue<T> {
     }
 }
 
-/// 读取共享队列长度写入 `size`（`i32`）；队列缺失或为空返回 `Failure`。
+/// Reads the shared queue length into `size` (`i32`); returns `Failure` if the queue is missing or empty.
 pub struct QueueSize<T: Clone + Send + Sync + 'static> {
     queue: Input<SharedQueue<T>>,
     size: Output<i32>,
@@ -167,8 +167,8 @@ impl<T: Clone + Send + Sync + 'static> FromPortValues for QueueSize<T> {
     }
 }
 
-/// 循环弹出共享队列元素并 tick 子节点（子节点 `Running` 时暂停），直至队列耗尽；
-/// 队列为空或缺失时返回 `Success`（或上次子节点结果）。
+/// Repeatedly pops elements from a shared queue and ticks the child (pausing while the child is `Running`) until the queue is exhausted;
+/// returns `Success` when the queue is empty or missing (or the child's last result).
 pub struct ConsumeQueue<T: Clone + Send + Sync + 'static> {
     queue: Input<SharedQueue<T>>,
     popped_item: Output<T>,

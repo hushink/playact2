@@ -1,4 +1,4 @@
-//! 从 BT.CPP 兼容 JSON 加载 `TestNode` / 节点类型替换规则。
+//! Loads `TestNode` / node-type substitution rules from BT.CPP-compatible JSON.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -82,6 +82,11 @@ fn parse_rules(json: &str) -> Result<Vec<(String, Rule)>, LoaderError> {
         .ok_or_else(|| LoaderError::new("'SubstitutionRules' must be an object"))?;
     let mut rules = Vec::with_capacity(rules_object.len());
     for (filter, target_value) in rules_object {
+        if filter.trim().is_empty() {
+            return Err(LoaderError::new(
+                "substitution rule filter must not be empty",
+            ));
+        }
         let target = target_value.as_str().ok_or_else(|| {
             LoaderError::new(format!(
                 "substitution rule '{filter}' target must be a string"

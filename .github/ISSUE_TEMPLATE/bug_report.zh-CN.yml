@@ -1,0 +1,101 @@
+name: Bug 报告（简体中文）
+description: 报告可复现的缺陷或错误行为
+title: "[Bug]: "
+labels: ["type: bug", "status: needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **提交前请确认**
+        - 已搜索现有 issue，确认没有重复报告。
+        - 使用问题请前往 Discussions；安全漏洞请通过私下报告链接提交。
+        - 请移除复现代码、配置与日志中的令牌、密钥等敏感信息。
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述
+      description: 发生了什么，以及你期望的行为是什么？
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 最小复现
+      description: 提供可复现的 Rust 代码、XML、配置或脚本，并说明运行命令；尽量缩减到最小范围。
+      placeholder: |
+        1. 使用 crate ...
+        2. 运行 cargo run -p ...
+        3. 观察到 ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: playact2 版本
+      description: 使用的 crate 版本、commit SHA 或分支。
+      placeholder: "0.0.1 / commit SHA"
+    validations:
+      required: true
+
+  - type: input
+    id: rust_version
+    attributes:
+      label: Rust 工具链
+      description: 粘贴 rustc --version 与 cargo --version 输出。
+      placeholder: "rustc 1.95.0 (…) / cargo 1.95.0 (…)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      description: 问题发生在哪个操作系统上？
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - 其他
+    validations:
+      required: true
+
+  - type: dropdown
+    id: crate
+    attributes:
+      label: 受影响的 crate 或模块
+      description: 选择主要受影响的 crate；可多选。
+      multiple: true
+      options:
+        - playact2（核心 API / 运行时 / 内置节点）
+        - playact2-macros
+        - playact2-xml
+        - playact2-config
+        - playact2-script
+        - playact2-monitor
+        - playact2-logger
+        - 文档 / 示例
+        - 不确定 / 多个 crate
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志、panic 或错误输出
+      description: 粘贴相关输出；提交前请移除令牌、个人路径等敏感信息。
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 检查清单
+      options:
+        - label: 我搜索了现有 issue，确认没有重复。
+          required: true
+        - label: 我已移除复现、配置和日志中的密钥与个人信息。
+          required: true

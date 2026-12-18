@@ -308,7 +308,7 @@ fn loop_static_queue_restarts_after_completion_and_halt() {
     assert_eq!(*values.lock().unwrap(), vec![1, 2, 3, 1, 2, 3]);
     assert_eq!(ticks.load(Ordering::SeqCst), 6);
 
-    // 运行中 halt 后从头重新迭代。
+    // After a halt while running, iteration restarts from the beginning.
     values.lock().unwrap().clear();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     assert_eq!(*values.lock().unwrap(), vec![1]);

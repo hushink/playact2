@@ -1,4 +1,4 @@
-//! 真实运行时实现：树实例、构建器与状态机内核。
+//! Runtime implementation: tree instances, builders, and the state-machine core.
 
 mod builder;
 mod definition;

@@ -75,7 +75,7 @@ fn macro_node_instantiates_from_definition_with_literal_and_pointer_ports() {
 
     assert!(tree.node_id("echo").is_some());
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
-    // src=5 + offset 默认值 3 -> out=8（dst 通过 {out} 重映射到黑板 key "out"）
+    // src=5 + default offset 3 -> out=8 (dst is remapped to blackboard key "out" via {out})
     assert_eq!(
         tree.blackboard().get(&Key::<u32>::new("out")).unwrap(),
         Some(8)
@@ -210,7 +210,7 @@ fn build_definition_instantiates_builtin_ports_and_children() {
     assert!(tree.node_id("root/loop/never").is_some());
     assert!(tree.node_id("root/par/p1").is_some());
     assert_eq!(tree.node_count(), 5);
-    // Repeat(0) 不执行 AlwaysFailure，故整个 Sequence 成功
+    // Repeat(0) does not execute AlwaysFailure, so the whole Sequence succeeds
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 }
 
@@ -275,7 +275,7 @@ fn build_definition_with_allow_empty_ports_uses_manifest_defaults() {
     let mut factory = Factory::new();
     factory.register_builtins().unwrap();
 
-    // Parallel 的 success_count/failure_count 均有默认值
+    // Parallel has defaults for both success_count/failure_count
     let def = NodeDef::new("Parallel")
         .with_instance_name("par")
         .with_child(NodeDef::new("AlwaysSuccess").with_instance_name("p1"))

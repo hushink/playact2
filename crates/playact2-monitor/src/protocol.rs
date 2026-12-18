@@ -1,5 +1,5 @@
-//! playact2 自有监控协议的线格式类型与 JSON Schema 契约（WebSocket 文本帧 + JSON）。
-//! 当前统一为协议版本 1（每条 envelope 携带 `protocol_version`）。
+//! playact2's own monitor protocol wire types and JSON Schema contract (WebSocket text frames + JSON).
+//! Currently unified at protocol version 1 (every envelope carries `protocol_version`).
 
 use playact2::{
     BlackboardChangeKind, BlackboardSnapshot, NodeKind, NodeState, ObserverEvent, TreeSnapshot,
@@ -11,10 +11,10 @@ use serde_json::Value;
 
 use crate::replay::{AuditRecording, RecordedMonitorEvent};
 
-/// 当前协议版本（开发阶段统一为 1）。
+/// Current protocol version (unified at 1 during development).
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// 服务器在 `Welcome` 中声明的能力。
+/// Capabilities declared by the server in `Welcome`.
 pub const CAPABILITIES: &[&str] = &[
     "tree_snapshot",
     "state_stream",
@@ -30,65 +30,65 @@ pub const CAPABILITIES: &[&str] = &[
     "heartbeat",
 ];
 
-/// 客户端 → 服务器 envelope（每条消息携带协议版本）。
+/// Client → server envelope (every message carries the protocol version).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClientEnvelope {
     pub protocol_version: u32,
     pub message: ClientMessage,
 }
 
-/// 客户端请求消息。
+/// Client request messages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    /// 握手；非 loopback 连接必须提供 token。
+    /// Handshake; non-loopback connections must provide a token.
     Hello {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token: Option<String>,
     },
-    /// 请求树结构与当前节点状态快照。
+    /// Requests the tree structure and current node-state snapshot.
     GetTree,
-    /// 请求黑板只读快照。
+    /// Requests a read-only blackboard snapshot.
     GetBlackboard,
-    /// 暂停：下一次宿主 `before_tick` 阻塞（不中断正在进行的 tick）。
+    /// Pause: the next host `before_tick` blocks (does not interrupt an in-progress tick).
     Pause,
-    /// 恢复运行并清空未消费的单步许可。
+    /// Resumes execution and clears unconsumed step permits.
     Resume,
-    /// 单步：允许一次 tick（未暂停时先暂停再允许一次）。
+    /// Step: allows one tick (if not paused, pauses first and then allows one).
     Step,
-    /// 添加/更新断点。
+    /// Adds/updates a breakpoint.
     AddBreakpoint {
         id: String,
         condition: BreakpointCondition,
     },
-    /// 删除断点；不存在返回 `unknown_breakpoint` 错误。
+    /// Removes a breakpoint; returns `unknown_breakpoint` error if it does not exist.
     RemoveBreakpoint {
         id: String,
     },
-    /// 在线修改黑板值（在宿主 tick 之间或节点 hook 暂停时应用）。
+    /// Modifies a blackboard value online (applied between host ticks or while paused in a node hook).
     SetBlackboard {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
         key: String,
         value: Value,
-        /// 目标类型：`bool`/`i8`..`i64`/`u8`..`u64`/`f32`/`f64`/`string`；
-        /// 省略时按已有条目的类型推断（新 key 必须显式指定）。
+        /// Target type: `bool`/`i8`..`i64`/`u8`..`u64`/`f32`/`f64`/`string`;
+        /// when omitted, inferred from an existing entry's type (new keys must specify it explicitly).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value_type: Option<String>,
     },
-    /// 在线删除黑板条目（在宿主 tick 边界或节点 hook 暂停等待时应用）。
+    /// Removes a blackboard entry online (applied at host tick boundaries or while a node hook is paused and waiting).
     UnsetBlackboard {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
         key: String,
     },
-    /// 在线清空黑板全部条目（`command_result.key` 固定为 `"*"`）。
+    /// Clears all blackboard entries online (`command_result.key` is fixed to `"*"`).
     ClearBlackboard {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
     },
-    /// 在线中止整棵树或指定节点（在宿主 tick 边界应用；`node` 省略表示整棵树）。
-    /// `command_result.key` 为 `"*"`（整棵树）或节点编号。
+    /// Halts the whole tree or a specified node online (applied at host tick boundaries; omitting `node` means the whole tree).
+    /// `command_result.key` is `"*"` (whole tree) or the node number.
     Halt {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
@@ -98,44 +98,44 @@ pub enum ClientMessage {
     StartRecording,
     StopRecording,
     GetRecording,
-    /// 获取带时间戳、初始快照与控制命令审计的完整录制文档。
+    /// Gets the full recording document with timestamps, initial snapshots, and control command audits.
     GetAuditRecording,
-    /// 切换实时事件流是否携带时间元数据（开启后改为推送 `timestamped_event`）。
+    /// Toggles whether the real-time event stream carries timing metadata (when enabled, pushes `timestamped_event` instead).
     SetEventTimestamps {
         enabled: bool,
     },
 }
 
-/// 断点触发条件（事件断点在观察者事件到达时求值；`node_before_tick` 由运行期 hook 在节点 tick 前求值）。
+/// Breakpoint trigger conditions (event breakpoints are evaluated when observer events arrive; `node_before_tick` is evaluated by a runtime hook before the node ticks).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BreakpointCondition {
-    /// 指定节点进入指定状态（命中后暂停下一次 tick）。
+    /// The specified node enters the specified state (pauses the next tick on a hit).
     NodeState { node: u32, state: MonitorNodeState },
-    /// 节点执行出错（`node` 省略表示任意节点）。
+    /// Node execution error (`node` omitted means any node).
     NodeError {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
     },
-    /// 指定节点即将 tick 前暂停（需宿主通过 `Monitor::before_tick` 驱动以挂载 hook）。
+    /// Pauses just before the specified node ticks (the host must drive it through `Monitor::before_tick` to install the hook).
     NodeBeforeTick { node: u32 },
-    /// 指定节点 tick 返回后（`after_tick` hook 阶段、状态更新前）暂停。
+    /// Pauses after the specified node's tick returns (`after_tick` hook phase, before state updates).
     NodeAfterTick { node: u32 },
-    /// 黑板条目变更（`key` 省略表示任意 key）；命中后暂停下一次 tick。
+    /// Blackboard entry changes (`key` omitted means any key); pauses the next tick on a hit.
     BlackboardChanged {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
     },
 }
 
-/// 断点定义。
+/// Breakpoint definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BreakpointInfo {
     pub id: String,
     pub condition: BreakpointCondition,
 }
 
-/// 控制状态快照。
+/// Control-state snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ControlStateInfo {
     pub paused: bool,
@@ -144,7 +144,7 @@ pub struct ControlStateInfo {
     pub breakpoints: Vec<BreakpointInfo>,
 }
 
-/// 断点命中通知。
+/// Breakpoint hit notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BreakpointHitInfo {
     pub id: String,
@@ -152,7 +152,7 @@ pub struct BreakpointHitInfo {
     pub message: String,
 }
 
-/// 黑板变更断点命中通知。
+/// Blackboard-change breakpoint hit notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BlackboardBreakpointHitInfo {
     pub id: String,
@@ -160,7 +160,7 @@ pub struct BlackboardBreakpointHitInfo {
     pub message: String,
 }
 
-/// 在线黑板编辑/中止结果通知。
+/// Online blackboard edit/halt result notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CommandResultInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,7 +171,7 @@ pub struct CommandResultInfo {
     pub error: Option<String>,
 }
 
-/// 控制面通知（用于 `Monitor::subscribe_control` 与服务器的消息转换）。
+/// Control-plane notification (used by `Monitor::subscribe_control` and server message conversion).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ControlNotification {
     State(ControlStateInfo),
@@ -180,50 +180,50 @@ pub enum ControlNotification {
     CommandResult(CommandResultInfo),
 }
 
-/// 服务器 → 客户端 envelope（每条消息携带协议版本）。
+/// Server → client envelope (every message carries the protocol version).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ServerEnvelope {
     pub protocol_version: u32,
     pub message: ServerMessage,
 }
 
-/// 服务器推送/响应消息。
+/// Server push/response messages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
-    /// 握手成功。
+    /// Handshake succeeded.
     Welcome {
         server_version: String,
         capabilities: Vec<String>,
     },
-    /// 树结构与节点状态快照。
+    /// Tree structure and node-state snapshot.
     TreeSnapshot { tree: MonitorTreeSnapshot },
-    /// 黑板只读快照。
+    /// Read-only blackboard snapshot.
     BlackboardSnapshot {
         blackboard: MonitorBlackboardSnapshot,
     },
-    /// 实时观察者事件。
+    /// Real-time observer event.
     Event { event: MonitorEvent },
-    /// 控制状态。
+    /// Control state.
     ControlState {
         paused: bool,
         pending_steps: u32,
         recording: bool,
         breakpoints: Vec<BreakpointInfo>,
     },
-    /// 断点命中通知。
+    /// Breakpoint hit notification.
     BreakpointHit {
         id: String,
         node: u32,
         message: String,
     },
-    /// 黑板变更断点命中通知。
+    /// Blackboard-change breakpoint hit notification.
     BlackboardBreakpointHit {
         id: String,
         key: String,
         message: String,
     },
-    /// 在线黑板编辑/中止结果。
+    /// Online blackboard edit/halt result.
     CommandResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
@@ -232,17 +232,17 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
-    /// 录制事件列表。
+    /// List of recorded events.
     Recording { events: Vec<MonitorEvent> },
-    /// 完整审计录制文档（初始快照 + 带时间戳事件 + 控制命令审计）。
+    /// Full audit recording document (initial snapshots + timestamped events + control command audits).
     AuditRecording { recording: AuditRecording },
-    /// 带时间戳与 tick 耗时的实时事件（客户端开启 `SetEventTimestamps` 后发送）。
+    /// Real-time event with timestamp and tick duration (sent after the client enables `SetEventTimestamps`).
     TimestampedEvent { record: RecordedMonitorEvent },
-    /// 对 `SetEventTimestamps` 的确认。
+    /// Acknowledgment of `SetEventTimestamps`.
     EventTimestamps { enabled: bool },
-    /// 服务器心跳（启用 `with_heartbeat_interval` 时周期性发送）。
+    /// Server heartbeat (sent periodically when `with_heartbeat_interval` is enabled).
     Heartbeat { elapsed_ms: u64 },
-    /// 错误（code 为稳定的机器可读标识）。
+    /// Error (code is a stable machine-readable identifier).
     Error { code: String, message: String },
 }
 
@@ -277,7 +277,7 @@ impl ServerMessage {
     }
 }
 
-/// 节点的线上分类枚举。
+/// Wire node-kind enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MonitorNodeKind {
@@ -298,7 +298,7 @@ impl From<NodeKind> for MonitorNodeKind {
     }
 }
 
-/// 节点的线上状态枚举。
+/// Wire node-state enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MonitorNodeState {
@@ -321,7 +321,7 @@ impl From<NodeState> for MonitorNodeState {
     }
 }
 
-/// 树的只读快照（线上格式）。
+/// Read-only tree snapshot (wire format).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MonitorTreeSnapshot {
     pub root: u32,
@@ -348,7 +348,7 @@ impl From<TreeSnapshot> for MonitorTreeSnapshot {
     }
 }
 
-/// 单个节点的线上快照。
+/// Wire snapshot of a single node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MonitorNodeSnapshot {
     pub id: u32,
@@ -359,7 +359,7 @@ pub struct MonitorNodeSnapshot {
     pub children: Vec<u32>,
 }
 
-/// 黑板值的只读表示：始终带类型名；原始类型与字符串附带 JSON 值，其它类型 `value` 为 `None`。
+/// Read-only blackboard value representation: always includes the type name; primitives and strings include a JSON value; other types have `value` as `None`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MonitorValue {
     pub type_name: String,
@@ -396,14 +396,14 @@ fn primitive_json(view: &ValueView) -> Option<Value> {
     None
 }
 
-/// 黑板条目的线上格式。
+/// Wire format of a blackboard entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MonitorBlackboardEntry {
     pub key: String,
     pub value: MonitorValue,
 }
 
-/// 黑板只读快照（按 key 排序）。
+/// Read-only blackboard snapshot (sorted by key).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct MonitorBlackboardSnapshot {
     pub entries: Vec<MonitorBlackboardEntry>,
@@ -424,7 +424,7 @@ impl From<BlackboardSnapshot> for MonitorBlackboardSnapshot {
     }
 }
 
-/// 黑板变更的线上格式。
+/// Wire format of a blackboard change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MonitorBlackboardChange {
@@ -432,7 +432,7 @@ pub enum MonitorBlackboardChange {
     Removed,
 }
 
-/// 实时观察者事件的线上格式。
+/// Wire format of a real-time observer event.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MonitorEvent {
@@ -504,7 +504,7 @@ impl From<ObserverEvent> for MonitorEvent {
     }
 }
 
-/// 生成协议的 JSON Schema 契约（能力列表 + client + server）。
+/// Generates the protocol's JSON Schema contract (capability list + client + server).
 pub fn protocol_schema() -> Value {
     let client = schemars::schema_for!(ClientEnvelope).to_value();
     let server = schemars::schema_for!(ServerEnvelope).to_value();

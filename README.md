@@ -1,27 +1,27 @@
 # playact2
 
-playact2 是面向 Rust 开发者的类型安全行为树引擎库，借鉴 BehaviorTree.CPP v4 的运行语义，并提供可插拔的 XML、配置、脚本、监控与日志 crate。
+playact2 is a type-safe behavior tree engine for Rust developers, inspired by the runtime semantics of BehaviorTree.CPP v4, with optional XML, configuration, scripting, monitoring, and logging crates.
 
-简体中文（主语言） | [English](README.en.md)（翻译，可能滞后）
+English | [简体中文](README.zh-CN.md)
 
-## 快速开始
+## Quick start
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。
+Prerequisites: Rust 1.95 or newer (edition 2024).
 
-在仓库根目录运行最小示例：
+Run the minimal example from the repository root:
 
 ```bash
 cargo run -p playact2 --example quick_start
 ```
 
-预期输出：
+Expected output:
 
 ```text
 tick result: Success
 done = Some(true)
 ```
 
-当前尚未发布到 crates.io，请在项目中通过路径依赖引入核心库（按实际检出路径调整）：
+The crates are not published to crates.io yet; depend on the core library by path (adjust the path to your checkout):
 
 ```toml
 [dependencies]
@@ -70,55 +70,55 @@ fn main() -> Result<(), Error> {
 }
 ```
 
-完整用法见[使用指南](docs/usage.md)。
+See the [usage guide](docs/usage.md) for the full walkthrough.
 
-## 特性
+## Features
 
-- **类型安全的行为树建模**：`Key<T>` 类型化黑板键、`Input<T>` / `Output<T>` / `InOut<T>` 强类型端口、`#[derive(BTNode)]` 自动生成节点清单与默认值，`Status` 与引擎态 `NodeState` 分离，核心零第三方依赖。
-- **完整的运行时与节点库**：内置组合、装饰、循环、队列、黑板、异步与子树节点；支持注入 `Clock`（含 `ManualClock`）、`Executor`（含 `ManualExecutor`）与 `Observer`，运行期 Guard/Hook、逐节点状态订阅、tick monitor、快照与备份恢复、可中断 sleep/wakeup。
-- **BT.CPP v4 互操作与多格式定义**：`playact2-xml` 读写 BT.CPP v4 兼容 XML（命名空间、`<include>`、子树端口重映射、模型/元数据、可插拔校验与脚本条件）；`playact2-config` 支持 JSON、YAML、TOML、RON；`playact2-script` 提供脚本表达式、条件与动作节点。
-- **决策与执行分离**：`AsyncNodeAdapter` 把异步/长时动作包装为普通节点，配合 `ThreadExecutor`、取消令牌与延迟任务实现协作式取消和抢占。
-- **自有监控协议**：WebSocket + JSON（`protocol_version = 1`，不兼容 Groot2），单一协议覆盖树/黑板观测、暂停/单步/断点/在线编辑/halt、事件录制与回放、审计录制与回放，并支持心跳、统一握手超时、跨站 Origin 校验、连接/消息/队列上限以及可选 TLS / mTLS。
-- **可选日志、统计与回放**：`playact2-logger` 提供 JSON Lines 日志与离线回放、`StatisticsObserver`、`StdCoutLogger`、`MinitraceLogger`、`FileLogger2`（`.btlog`）以及 feature `sqlite` 下的 `SqliteLogger`；文件日志支持轮转与跨进程锁。
+- **Type-safe behavior tree modeling**: typed blackboard keys (`Key<T>`), strongly typed ports (`Input<T>` / `Output<T>` / `InOut<T>`), `#[derive(BTNode)]` for node manifests and defaults, separated `Status` / `NodeState`, and a core runtime with no third-party dependencies (aside from build-time proc-macro dependencies of `playact2-macros`).
+- **Complete runtime and node library**: built-in control, decorator, loop, queue, blackboard, async, and subtree nodes; injectable `Clock` (`ManualClock`), `Executor` (`ManualExecutor`), and `Observer`; runtime guards/hooks, per-node status subscriptions, tick monitor, snapshot/backup recovery, and interruptible sleep/wakeup.
+- **BehaviorTree.CPP v4 interop and multi-format definitions**: `playact2-xml` reads and writes BT.CPP v4 compatible XML (namespaces, `<include>`, subtree port remapping, models/metadata, pluggable validation, script conditions); `playact2-config` supports JSON, YAML, TOML, and RON; `playact2-script` provides script expressions, conditions, and action nodes.
+- **Decision/execution separation**: `AsyncNodeAdapter` wraps async or long-running actions as regular nodes, working with `ThreadExecutor`, cancellation tokens, and delayed tasks for cooperative cancellation and preemption.
+- **Own monitoring protocol**: WebSocket + JSON (`protocol_version = 1`, not Groot2-compatible) with a single protocol for tree/blackboard observation, pause/step/breakpoints/live editing/halt, event recording and replay, and audit recording/replay, plus heartbeat, unified handshake timeout, cross-origin `Origin` validation, connection/message/queue limits, and optional TLS / mTLS.
+- **Optional logging, statistics, and replay**: `playact2-logger` offers JSON Lines logging and offline replay, `StatisticsObserver`, `StdCoutLogger`, `MinitraceLogger`, `FileLogger2` (`.btlog`), and `SqliteLogger` behind the `sqlite` feature; file logging supports rotation and cross-process locking.
 
-## Workspace 结构
+## Workspace layout
 
-| crate | 职责 | README |
+| Crate | Purpose | README |
 |---|---|---|
-| `playact2` | 核心契约 `api`、运行时、内置节点与 `BTNode` 宏重导出 | [crates/playact2/README.md](crates/playact2/README.md) |
-| `playact2-macros` | `#[derive(BTNode)]` 过程宏 | [crates/playact2-macros/README.md](crates/playact2-macros/README.md) |
-| `playact2-xml` | BT.CPP v4 兼容 XML 加载器与写出器 | [crates/playact2-xml/README.md](crates/playact2-xml/README.md) |
-| `playact2-config` | JSON / YAML / TOML / RON 树定义加载与写出 | [crates/playact2-config/README.md](crates/playact2-config/README.md) |
-| `playact2-script` | 脚本表达式引擎、脚本节点与前后置条件编译 | [crates/playact2-script/README.md](crates/playact2-script/README.md) |
-| `playact2-monitor` | WebSocket + JSON 监控协议（观测、交互控制、审计回放） | [crates/playact2-monitor/README.md](crates/playact2-monitor/README.md) |
-| `playact2-logger` | 事件日志、审计、统计与离线回放 | [crates/playact2-logger/README.md](crates/playact2-logger/README.md) |
+| `playact2` | Core `api` contracts, runtime, built-in nodes, re-exported `BTNode` macro | [crates/playact2/README.md](crates/playact2/README.md) |
+| `playact2-macros` | `#[derive(BTNode)]` proc macro | [crates/playact2-macros/README.md](crates/playact2-macros/README.md) |
+| `playact2-xml` | BT.CPP v4 compatible XML loader and writer | [crates/playact2-xml/README.md](crates/playact2-xml/README.md) |
+| `playact2-config` | JSON / YAML / TOML / RON tree definition loader and writer | [crates/playact2-config/README.md](crates/playact2-config/README.md) |
+| `playact2-script` | Script expression engine, script nodes, and pre/postcondition compiler | [crates/playact2-script/README.md](crates/playact2-script/README.md) |
+| `playact2-monitor` | WebSocket + JSON monitoring protocol (observation, interactive control, audit replay) | [crates/playact2-monitor/README.md](crates/playact2-monitor/README.md) |
+| `playact2-logger` | Event loggers, audit, statistics, and offline replay | [crates/playact2-logger/README.md](crates/playact2-logger/README.md) |
 
-## 文档与示例
+## Documentation and examples
 
-- [使用指南](docs/usage.md)：安装与 crate 选择、自定义节点、运行时、组合/装饰/Loop/子树、XML/配置、脚本、监控、日志审计、游戏战斗案例、决策与执行分离案例及常见问题。
-- [上游 v4.11.2 官方示例交叉验证](docs/design/upstream-examples-cross-validation.md)：10 个上游示例的行为对照、XML opt-in 选项与差异说明。
-- 设计文档位于 [docs/design/](docs/design/)，各 crate README 列出相关设计文档；完整示例清单见使用指南与各 crate README。
+- [Usage guide](docs/usage.md): crate selection, custom nodes, runtime, composites/decorators/loops/subtrees, XML/config, scripting, monitoring, logging/audit, the game battle commander case, the decision/execution separation case, and FAQ.
+- [Cross-validation against upstream v4.11.2 official examples](docs/design/upstream-examples-cross-validation.md): behavior comparison for 10 upstream examples, XML opt-in options, and documented differences.
+- Design documents live in [docs/design/](docs/design/); each crate README lists the relevant design documents. The full example list is in the usage guide and each crate README.
 
-常用示例（在仓库根目录运行）：
+Common examples (run from the repository root):
 
-| 示例 | 命令 | 内容 |
+| Example | Command | What it shows |
 |---|---|---|
-| 入门 | `cargo run -p playact2 --example quick_start` | 派生自定义节点、黑板输入输出、`seq()` |
-| 游戏战斗指挥 | `cargo run -p playact2 --example battle_commander` | `ReactiveFallback` 优先级 AI、强类型端口与回合制战斗 |
-| 决策与执行分离 | `cargo run -p playact2 --example decision_execution_split` | `AsyncNodeAdapter` + `ThreadExecutor` 长时/延迟任务、抢占与协作式取消 |
-| 组合节点 | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
-| 装饰节点 | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
-| 子树 | `cargo run -p playact2-xml --example subtree_usage` | 多树 XML、端口重映射、子树边界与报告 |
+| Getting started | `cargo run -p playact2 --example quick_start` | Derived node, blackboard ports, `seq()` |
+| Game battle commander | `cargo run -p playact2 --example battle_commander` | `ReactiveFallback` priority AI, typed ports, turn-based battle |
+| Decision/execution split | `cargo run -p playact2 --example decision_execution_split` | `AsyncNodeAdapter` + `ThreadExecutor` long-running/delayed tasks, preemption, cooperative cancellation |
+| Composite nodes | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
+| Decorator nodes | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
+| Subtrees | `cargo run -p playact2-xml --example subtree_usage` | Multi-tree XML, port remapping, subtree boundaries and reports |
 
-## 与上游的主要差异（有意改进）
+## Intentional differences from upstream
 
-- `Status { Success, Failure, Running, Skipped }` 与引擎态 `NodeState { Idle, Running, Success, Failure, Skipped }` 分离：节点不返回 `Idle`，控制节点可传播 `Skipped`。
-- 前置/后置条件既可使用 Rust 原生 `Guard`/`Hook`，也可由 `playact2-script::ScriptConditionCompiler` 编译 XML 脚本属性；`XmlLoader` 默认拒绝脚本属性，需 `with_script_conditions()` 显式启用。
-- 子树采用共享黑板模型与加载期端口重映射，`_autoremap` 视为恒等；与上游每子树独立黑板的差异见交叉验证报告。
-- 脚本要求使用 `:=` 创建新变量，`=` 仅更新已有条目。
-- 不实现 Groot2 线协议，提供自有 WebSocket + JSON 监控协议；错误统一为 `Error` / `NodeError`。
+- `Status { Success, Failure, Running, Skipped }` is separated from runtime `NodeState { Idle, Running, Success, Failure, Skipped }`: nodes never return `Idle`, and control nodes may propagate `Skipped`.
+- Pre/postconditions can be native Rust `Guard`/`Hook` or XML script attributes compiled by `playact2-script::ScriptConditionCompiler`; `XmlLoader` rejects script attributes by default unless `with_script_conditions()` is enabled.
+- Subtrees use a shared blackboard with load-time port remapping, and `_autoremap` is treated as identity; see the cross-validation report for differences from upstream's per-subtree blackboards.
+- Scripts require `:=` to create new entries; `=` only updates existing entries.
+- The Groot2 wire protocol is intentionally not implemented; playact2 provides its own WebSocket + JSON monitoring protocol. Errors use unified `Error` / `NodeError` results.
 
-## 开发
+## Development
 
 ```bash
 cargo check --workspace --examples
@@ -128,7 +128,7 @@ cargo clippy --workspace --lib -- -D warnings
 cargo clippy --workspace --examples -- -D warnings
 ```
 
-许可证与依赖合规检查（在 Linux/macOS 或 Git Bash 中运行；CI 使用 Ubuntu 与固定版本的 `cargo-deny`/`cargo-about`）：
+License and dependency compliance checks (run on Linux/macOS or Git Bash; CI uses Ubuntu with pinned `cargo-deny`/`cargo-about` versions):
 
 ```bash
 cargo deny --all-features --locked --workspace check bans licenses sources
@@ -137,22 +137,27 @@ CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-file
 CARGO_ABOUT_ARGS="--all-features --threshold 0.9" bash scripts/rust-license-files.sh check
 ```
 
-依赖变更后运行 `generate` 更新各 crate 的 `LICENSE` 与 `NOTICE`；CI 的 PR 检查会验证这些文件与 `Cargo.lock` 一致。
+After changing dependencies, run `generate` to refresh each crate's `LICENSE` and `NOTICE`; the CI pull-request check verifies they match `Cargo.lock`.
 
-### 发布
+### Releasing
 
-发布由 `.github/workflows/release-plz.yml` 驱动（release-plz 0.4.3），并且必须经过 release PR 审核后才会发布：
+Releases are driven by `.github/workflows/release-plz.yml` (release-plz 0.4.3) and only happen after a release PR is reviewed and merged:
 
-- 推送到 `main` 后，`release-pr` 根据 conventional commits 更新版本与各 crate 的 `CHANGELOG.md` 并创建或更新 release PR；只有合并该 release PR 后，`release` 任务才会发布版本、创建 tag 与 GitHub Release（`release_always = false`）。
-- release PR 必须使用 **Create a merge commit** 合并，不能使用 squash 或 rebase，否则无法识别 release PR 与提交的关联。
-- release PR 由 `RELEASE_PLZ_TOKEN`（fine-grained PAT，需 Contents 与 Pull requests 读写权限）创建，因此会正常触发其他工作流（如 license 检查）。仅使用默认 `GITHUB_TOKEN` 时不会触发这些工作流。
-- 所有 crate 共用 `[workspace.package].version` 并一起发布；`0.x` 下 `feat:` 默认只递增 patch，API 破坏由 `cargo-semver-checks` 检测，必要时可用 `release-plz set-version` 覆盖。
-- 首次发布同样通过 GitHub Actions 完成：设置仓库 Variable `RELEASE_PLZ_FIRST_PUBLISH=true` 与 Secret `CARGO_REGISTRY_TOKEN`，release 任务在 release PR 合并后使用 registry token 发布所有新 crate（crates.io Trusted Publishing 不能创建全新 crate）。
-- 首次发布完成后，将 `RELEASE_PLZ_FIRST_PUBLISH` 设为 `false` 或删除，并移除 `CARGO_REGISTRY_TOKEN`；后续发布使用 crates.io Trusted Publishing（OIDC，job 已声明 `id-token: write`）。需在 crates.io 为每个 crate 配置 Trusted Publishing，指向仓库 `hushink/playact2` 与工作流 `release-plz.yml`。
-- 本地预览版本与 changelog 改动：`release-plz update --allow-dirty`（已发布版本需要安装 `cargo-semver-checks`）。
+- On pushes to `main`, `release-pr` updates versions and each crate's `CHANGELOG.md` from conventional commits and opens or updates the release PR; the `release` job publishes, tags, and creates GitHub Releases only after that release PR is merged (`release_always = false`).
+- Merge release PRs with **Create a merge commit**, not squash or rebase; otherwise the PR-to-commit association cannot be detected.
+- Release PRs are created with `RELEASE_PLZ_TOKEN` (a fine-grained PAT with Contents and Pull requests read/write), so other workflows such as the license checks are triggered normally. The default `GITHUB_TOKEN` would not trigger them.
+- All crates share `[workspace.package].version` and are released together. On `0.x`, `feat:` commits bump the patch version by default; `cargo-semver-checks` detects API breakage, and `release-plz set-version` can override the computed version when needed.
+- The first release also runs through GitHub Actions: set repository Variable `RELEASE_PLZ_FIRST_PUBLISH=true` and Secret `CARGO_REGISTRY_TOKEN`; after the release PR is merged, the release job publishes all new crates with the registry token (crates.io trusted publishing cannot create brand-new crates).
+- After the first release, set `RELEASE_PLZ_FIRST_PUBLISH=false` or delete it and remove `CARGO_REGISTRY_TOKEN`; subsequent releases use crates.io Trusted Publishing (OIDC via `id-token: write`). Configure trusted publishing in crates.io for every crate, pointing at repository `hushink/playact2` and workflow `release-plz.yml`.
+- Preview local version and changelog edits with `release-plz update --allow-dirty` (`cargo-semver-checks` is required once a version has been published).
 
-## 许可与归属
+## Security
 
-本项目采用 Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。每个 crate 目录也各自携带 `LICENSE` 与包含该 crate 第三方依赖声明的 `NOTICE`，随 crate 一起打包。
+Do not report security vulnerabilities in public issues. Use the private GitHub Security
+Advisories channel described in [SECURITY.md](SECURITY.md).
 
-接口与行为语义参考 [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP) v4（MIT License）；未复制其 C++ 源码，测试与测试数据独立编写。
+## License and attribution
+
+Licensed under Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Each crate directory also carries its own `LICENSE` and a `NOTICE` listing that crate's third-party dependencies, so both are included in the published package.
+
+Interfaces and behavior semantics reference [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP) v4 (MIT License); no C++ source was copied, and tests and test data are independently written.

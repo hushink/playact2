@@ -58,7 +58,7 @@ fn manual_selector_pointer_selection_and_repeat_last() {
         .unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
     tree.set_blackboard(&Key::<i64>::new("choice"), 1).unwrap();
-    // repeat_last_selection=true 复用上次选择，仍执行子节点 0。
+    // repeat_last_selection=true reuses the previous selection and still runs child 0.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
 
     let mut bb = Blackboard::new();

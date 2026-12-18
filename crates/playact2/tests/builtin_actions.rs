@@ -82,7 +82,7 @@ fn sleep_halt_resets_timer() {
     tree.halt().unwrap();
     assert_eq!(tree.state(tree.root_id()), NodeState::Idle);
 
-    // 重启后从新的时刻开始计时
+    // After a restart, timing starts from the new instant.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     clock.advance(Duration::from_millis(40));
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);

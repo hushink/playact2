@@ -1,4 +1,4 @@
-//! 无头版 ManualSelector 控制节点：通过端口/黑板选择子节点或直接返回状态。
+//! Headless ManualSelector control node: selects a child or returns a status directly via a port or blackboard.
 
 use crate::api::ValueView;
 use crate::api::{
@@ -21,8 +21,8 @@ enum SelectionSource {
     Key(String),
 }
 
-/// 对应上游 `ManualSelector` 的无头实现：由于库不依赖终端 UI，选择通过
-/// `selection` 端口字面量或 `{key}` 黑板指针提供。
+/// Headless implementation of the upstream `ManualSelector`: since the library has no terminal UI dependency,
+/// selection is provided as a literal `selection` port value or a `{key}` blackboard pointer.
 #[derive(Debug)]
 pub struct ManualSelector {
     pub(crate) repeat_last_selection: Input<bool>,
@@ -42,7 +42,7 @@ impl ManualSelector {
         }
     }
 
-    /// 以字面量或 `{key}` 指针设置选择来源。
+    /// Sets the selection source from a literal or a `{key}` pointer.
     pub fn with_selection(mut self, selection: impl Into<String>) -> Self {
         let raw = selection.into();
         self.selection = match resolve_port_pointer(&raw, "selection") {
@@ -52,7 +52,7 @@ impl ManualSelector {
         self
     }
 
-    /// 直接绑定选择来源的黑板键。
+    /// Binds the selection source directly to a blackboard key.
     pub fn with_selection_key(mut self, key: impl Into<String>) -> Self {
         self.selection = SelectionSource::Key(key.into());
         self

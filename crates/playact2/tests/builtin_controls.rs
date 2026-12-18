@@ -335,7 +335,7 @@ fn reactive_sequence_fails_fast_and_resets_others() {
 #[test]
 fn reactive_sequence_halts_other_running_children() {
     // tick1: c1 Success, c2 Running -> c2 Running
-    // tick2: c1 Running -> c2 被 halt
+    // tick2: c1 Running -> c2 is halted
     let (c1, c1h) = script_leaf(&[Status::Success, Status::Running]);
     let (c2, c2h) = script_leaf(&[Status::Running]);
     let mut tree = TreeBuilder::new()
@@ -514,7 +514,7 @@ fn parallel_remembers_completed_children() {
     assert_eq!(c2h.ticks(), 1);
 
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
-    // 已完成的 c2 不会被再次 tick
+    // The already-completed c2 is not ticked again
     assert_eq!(c1h.ticks(), 2);
     assert_eq!(c2h.ticks(), 1);
 }
@@ -610,7 +610,7 @@ fn parallel_threshold_exceeding_children_is_an_error() {
 
 #[test]
 fn parallel_default_skipped_children_count_as_success() {
-    // 与上游一致：success_threshold 为负（默认 -1）时，跳过被视为满足成功阈值。
+    // Matches upstream: when success_threshold is negative (default -1), skipped children count toward the success threshold.
     let (c1, _) = script_leaf(&[Status::Skipped]);
     let (c2, _) = script_leaf(&[Status::Skipped]);
     let mut tree = TreeBuilder::new()
@@ -784,7 +784,7 @@ fn if_then_else_halt_resets_selected_branch() {
     assert_eq!(then_h.halts(), 1);
 
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
-    // halt 后 child_idx 复位，重新从条件节点开始
+    // After halt, child_idx resets and execution restarts from the condition node
     assert_eq!(cond_h.ticks(), 2);
     assert_eq!(then_h.ticks(), 2);
 }

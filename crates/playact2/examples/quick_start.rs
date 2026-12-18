@@ -1,6 +1,6 @@
-//! 最小可运行示例：派生自定义节点、黑板输入输出与顺序组合。
+//! Minimal runnable example: deriving a custom node, blackboard input/output, and sequence composition.
 //!
-//! 运行：`cargo run -p playact2 --example quick_start`
+//! Run: `cargo run -p playact2 --example quick_start`
 
 use playact2::*;
 

@@ -1,13 +1,13 @@
-//! 组合（Control）节点使用示例：Sequence / Fallback / ReactiveSequence /
-//! Parallel / ParallelAll / Switch2 / IfThenElse / WhileDoElse。
+//! Control node usage examples: Sequence / Fallback / ReactiveSequence /
+//! Parallel / ParallelAll / Switch2 / IfThenElse / WhileDoElse.
 //!
-//! 运行：`cargo run -p playact2 --example composite_nodes`
+//! Run: `cargo run -p playact2 --example composite_nodes`
 
 use std::sync::{Arc, Mutex};
 
 use playact2::*;
 
-/// 可记录日志并在若干 tick 内保持 Running 的动作节点。
+/// Action node that logs and keeps returning Running for several ticks.
 struct Step {
     label: &'static str,
     remaining: u32,
@@ -45,7 +45,7 @@ impl Node for Step {
     }
 }
 
-/// 读取黑板 `ready` 标记的条件节点。
+/// Condition node that reads the `ready` flag from the blackboard.
 struct Ready;
 impl Node for Ready {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
@@ -72,7 +72,7 @@ impl Node for Ready {
 fn main() -> Result<(), Error> {
     let log = Arc::new(Mutex::new(Vec::new()));
 
-    // 1. Sequence：全部成功才算成功；遇到失败立即停止。
+    // 1. Sequence: succeeds only if all children succeed; stops immediately on failure.
     let mut sequence = TreeBuilder::new().build(
         seq()
             .named("sequence")
@@ -82,7 +82,7 @@ fn main() -> Result<(), Error> {
     )?;
     println!("Sequence => {:?}", sequence.tick_once()?);
 
-    // 2. Fallback：依次尝试，直到有子节点成功。
+    // 2. Fallback: tries children in order until one succeeds.
     let mut fallback = TreeBuilder::new().build(
         fallback()
             .named("fallback")
@@ -91,7 +91,7 @@ fn main() -> Result<(), Error> {
     )?;
     println!("Fallback => {:?}", fallback.tick_once()?);
 
-    // 3. ReactiveSequence：每个 tick 都重新检查条件；条件失败会 halt 正在运行的子节点。
+    // 3. ReactiveSequence: re-checks conditions on every tick; a failed condition halts running children.
     log.lock().unwrap().clear();
     let mut reactive = TreeBuilder::new().build(
         reactive_seq()
@@ -107,7 +107,7 @@ fn main() -> Result<(), Error> {
         reactive.tick_once()?
     );
 
-    // 4. Parallel：success_count=2 / failure_count=2，任意两个子节点成功即成功。
+    // 4. Parallel: success_count=2 / failure_count=2; succeeds when any two children succeed.
     let mut parallel = TreeBuilder::new().build(
         parallel(2, 2)
             .named("parallel")
@@ -117,7 +117,7 @@ fn main() -> Result<(), Error> {
     )?;
     println!("Parallel(2,2) => {:?}", parallel.tick_once()?);
 
-    // 5. ParallelAll：等待所有子节点结束，再按最大失败数判定。
+    // 5. ParallelAll: waits for all children to finish, then decides based on the maximum failure count.
     let mut parallel_all = TreeBuilder::new().build(
         parallel_all(1)
             .named("parallel_all")
@@ -129,7 +129,7 @@ fn main() -> Result<(), Error> {
         parallel_all.tick_once()?
     );
 
-    // 6. Switch2：按黑板 variable 与 case_1/case_2 的字符串值选择子节点。
+    // 6. Switch2: selects a child based on the string values of blackboard `variable` and `case_1`/`case_2`.
     let mut switch = TreeBuilder::new().build(
         switch2()
             .named("switch")
@@ -144,7 +144,7 @@ fn main() -> Result<(), Error> {
     switch.set_blackboard(&Key::<String>::new("variable"), "a".to_string())?;
     println!("Switch2(variable=a) => {:?}", switch.tick_once()?);
 
-    // 7. IfThenElse：condition ? then : else（else 可省略）。
+    // 7. IfThenElse: condition ? then : else (else is optional).
     let mut if_else = TreeBuilder::new().build(
         if_then_else()
             .named("if_then_else")
@@ -157,7 +157,7 @@ fn main() -> Result<(), Error> {
     if_else.set_blackboard(&Key::<bool>::new("ready"), false)?;
     println!("IfThenElse(ready=false) => {:?}", if_else.tick_once()?);
 
-    // 8. WhileDoElse：条件为真执行 do，否则执行 else；每 tick 重新求值条件。
+    // 8. WhileDoElse: runs do if the condition is true, otherwise else; re-evaluates the condition on every tick.
     let mut while_else = TreeBuilder::new().build(
         while_do_else()
             .named("while_do_else")

@@ -1,4 +1,4 @@
-//! 可选 SQLite 持久化日志器（对应上游 `SqliteLogger`，需要 `sqlite` feature）。
+//! Optional SQLite persistent logger (corresponds to upstream `SqliteLogger`; requires the `sqlite` feature).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use playact2::{EventMeta, NodeId, NodeState, Observer, ObserverEvent, TreeSnapshot};
 use rusqlite::{Connection, TransactionBehavior, params};
 
-/// SQLite 日志器错误。
+/// SQLite logger error.
 #[derive(Debug)]
 pub enum SqliteLogError {
     Io(std::io::Error),
@@ -52,7 +52,7 @@ impl From<rusqlite::Error> for SqliteLogError {
     }
 }
 
-/// `additional_callback` 收到的状态转换上下文。
+/// State-transition context passed to `additional_callback`.
 pub struct SqliteExtraContext<'a> {
     pub timestamp_us: u64,
     pub node: NodeId,
@@ -91,7 +91,7 @@ fn state_byte(state: NodeState) -> i64 {
     }
 }
 
-/// SQLite 日志观察者。
+/// SQLite log observer.
 pub struct SqliteLogger {
     conn: Connection,
     session_id: i64,
@@ -107,7 +107,7 @@ pub struct SqliteLogger {
 }
 
 impl SqliteLogger {
-    /// 打开/创建 `.db3` 或 `.btdb` 文件；`append = false` 时覆盖已有文件。
+    /// Opens/creates a `.db3` or `.btdb` file; when `append = false`, overwrites an existing file.
     pub fn to_file(
         path: impl AsRef<Path>,
         xml_tree: impl Into<String>,
@@ -206,7 +206,7 @@ impl SqliteLogger {
         Ok(())
     }
 
-    /// 在当前 SQLite 连接上执行任意 SQL 语句。
+    /// Executes any SQL statement on the current SQLite connection.
     pub fn exec_sql_statement(&self, sql: &str) -> Result<(), SqliteLogError> {
         self.conn.execute_batch(sql)?;
         Ok(())
@@ -222,18 +222,8 @@ impl SqliteLogger {
         let candidate = self.base_timestamp_us.saturating_add(relative_us);
         let duration = self
             .last_node_ts
-            .insert(node, elapsed_us)
-            .map(|previous| elapsed_us.saturating_sub(previous) as i64);
-        let path = self.paths.get(&node).cloned().unwrap_or_default();
-        let extra = self.extra.as_mut().map(|callback| {
-            callback(&SqliteExtraContext {
-                timestamp_us: elapsed_us,
-                node: change.node,
-                path: &path,
-                old: change.old,
-                new: change.new,
-            })
-        });
+            .get(&node)
+            .map(|previous| elapsed_us.saturating_sub(*previous) as i64);
         let tx = match self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -267,12 +257,31 @@ impl SqliteLogger {
                 node_uid as i64,
                 duration,
                 state_byte(change.new),
-                extra
+                Option::<String>::None
             ],
         );
         match result {
             Ok(_) => match tx.commit() {
-                Ok(()) => self.last_db_timestamp = timestamp,
+                Ok(()) => {
+                    self.last_db_timestamp = timestamp;
+                    self.last_node_ts.insert(node, elapsed_us);
+                    if let Some(callback) = self.extra.as_mut() {
+                        let path = self.paths.get(&node).cloned().unwrap_or_default();
+                        let extra = callback(&SqliteExtraContext {
+                            timestamp_us: elapsed_us,
+                            node: change.node,
+                            path: &path,
+                            old: change.old,
+                            new: change.new,
+                        });
+                        if let Err(err) = self.conn.execute(
+                            "UPDATE Transitions SET extra_data = ?1 WHERE timestamp = ?2 AND session_id = ?3",
+                            params![extra, timestamp, self.session_id],
+                        ) {
+                            self.last_error = Some(err.to_string());
+                        }
+                    }
+                }
                 Err(err) => self.last_error = Some(err.to_string()),
             },
             Err(err) => self.last_error = Some(err.to_string()),
@@ -305,25 +314,30 @@ impl Observer for SqliteLogger {
     }
 
     fn on_tree_snapshot(&mut self, snapshot: &TreeSnapshot) {
-        self.paths.clear();
-        if let Err(err) = self.conn.execute(
-            "DELETE FROM Nodes WHERE session_id = ?1",
-            params![self.session_id],
-        ) {
-            self.last_error = Some(err.to_string());
-            return;
-        }
-        for node in &snapshot.nodes {
-            let uid = node.id.raw();
-            self.paths.insert(uid, node.full_path.clone());
-            if let Ok(node_uid) = u16::try_from(uid)
-                && let Err(err) = self.conn.execute(
-                    "INSERT INTO Nodes (session_id, fullpath, node_uid) VALUES (?1, ?2, ?3)",
-                    params![self.session_id, node.full_path, node_uid as i64],
-                )
-            {
-                self.last_error = Some(err.to_string());
+        let mut new_paths = BTreeMap::new();
+        let result = (|| -> rusqlite::Result<()> {
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute(
+                "DELETE FROM Nodes WHERE session_id = ?1",
+                params![self.session_id],
+            )?;
+            for node in &snapshot.nodes {
+                let uid = node.id.raw();
+                new_paths.insert(uid, node.full_path.clone());
+                if let Ok(node_uid) = u16::try_from(uid) {
+                    tx.execute(
+                        "INSERT INTO Nodes (session_id, fullpath, node_uid) VALUES (?1, ?2, ?3)",
+                        params![self.session_id, node.full_path, node_uid as i64],
+                    )?;
+                }
             }
+            tx.commit()
+        })();
+        match result {
+            Ok(()) => self.paths = new_paths,
+            Err(err) => self.last_error = Some(err.to_string()),
         }
     }
 

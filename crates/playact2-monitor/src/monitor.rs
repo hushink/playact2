@@ -1,5 +1,5 @@
-//! 观察者接入点：同步 `Observer` 回调 → 镜像状态 + 广播通道；
-//! 并承载交互控制（暂停/单步门控、断点、在线黑板编辑、录制）。
+//! Observer integration point: synchronous `Observer` callbacks → mirrored state + broadcast channels;
+//! also owns interactive control (pause/step gating, breakpoints, online blackboard edits, recording).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +30,8 @@ const MAX_PENDING_COMMANDS: usize = 1024;
 const MAX_COMMAND_KEY_BYTES: usize = 1024;
 const MAX_COMMAND_VALUE_BYTES: usize = 64 * 1024;
 const DEFAULT_RECORDING_LIMIT: usize = 100_000;
+const DEFAULT_RECORDING_COMMAND_LIMIT: usize = 100_000;
+const DEFAULT_RECORDING_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 
 type CodecMap = BTreeMap<String, Arc<dyn MonitorValueCodec>>;
 
@@ -41,25 +43,55 @@ struct MonitorState {
 
 struct RecordingState {
     active: bool,
-    events: Vec<MonitorEvent>,
     records: Vec<RecordedMonitorEvent>,
     commands: Vec<ControlAuditRecord>,
     initial_tree: Option<MonitorTreeSnapshot>,
     initial_blackboard: Option<MonitorBlackboardSnapshot>,
     limit: Option<usize>,
+    command_limit: Option<usize>,
+    byte_limit: Option<usize>,
+    bytes_used: usize,
 }
 
 impl Default for RecordingState {
     fn default() -> Self {
         Self {
             active: false,
-            events: Vec::new(),
             records: Vec::new(),
             commands: Vec::new(),
             initial_tree: None,
             initial_blackboard: None,
             limit: Some(DEFAULT_RECORDING_LIMIT),
+            command_limit: Some(DEFAULT_RECORDING_COMMAND_LIMIT),
+            byte_limit: Some(DEFAULT_RECORDING_BYTE_LIMIT),
+            bytes_used: 0,
         }
+    }
+}
+
+impl RecordingState {
+    fn push_command(&mut self, elapsed_us: u64, action: ControlAuditAction) {
+        if !self.active {
+            return;
+        }
+        if self
+            .command_limit
+            .is_some_and(|limit| self.commands.len() >= limit)
+        {
+            return;
+        }
+        let action_bytes = serde_json::to_string(&action)
+            .map(|encoded| encoded.len())
+            .unwrap_or(usize::MAX);
+        if self
+            .byte_limit
+            .is_some_and(|limit| self.bytes_used.saturating_add(action_bytes) > limit)
+        {
+            return;
+        }
+        self.bytes_used = self.bytes_used.saturating_add(action_bytes);
+        self.commands
+            .push(ControlAuditRecord { elapsed_us, action });
     }
 }
 
@@ -131,6 +163,15 @@ fn payload_within_limits(
     true
 }
 
+fn condition_within_limits(condition: &BreakpointCondition) -> bool {
+    match condition {
+        BreakpointCondition::BlackboardChanged { key: Some(key) } => {
+            key.len() <= MAX_COMMAND_KEY_BYTES
+        }
+        _ => true,
+    }
+}
+
 #[derive(Default)]
 struct ControlState {
     paused: bool,
@@ -164,11 +205,7 @@ impl MonitorInner {
     fn audit(&self, action: ControlAuditAction) {
         let elapsed_us = self.elapsed_us_now();
         let mut recording = self.recording.lock().unwrap();
-        if recording.active {
-            recording
-                .commands
-                .push(ControlAuditRecord { elapsed_us, action });
-        }
+        recording.push_command(elapsed_us, action);
     }
 
     fn elapsed_us_now(&self) -> u64 {
@@ -226,18 +263,30 @@ impl MonitorInner {
             let record = RecordedMonitorEvent {
                 elapsed_us: micros(meta.elapsed),
                 tick_duration_us: meta.tick_duration.map(micros),
-                event: converted.clone(),
+                event: converted,
             };
-            let mut recording = self.recording.lock().unwrap();
-            if recording.active
-                && recording
-                    .limit
-                    .is_none_or(|limit| recording.events.len() < limit)
             {
-                recording.events.push(converted);
-                recording.records.push(record.clone());
+                let mut recording = self.recording.lock().unwrap();
+                if recording.active
+                    && recording
+                        .limit
+                        .is_none_or(|limit| recording.records.len() < limit)
+                {
+                    let record_len = if recording.byte_limit.is_some() {
+                        serde_json::to_string(&record)
+                            .map(|encoded| encoded.len())
+                            .unwrap_or(usize::MAX)
+                    } else {
+                        0
+                    };
+                    if recording.byte_limit.is_none_or(|limit| {
+                        recording.bytes_used.saturating_add(record_len) <= limit
+                    }) {
+                        recording.bytes_used = recording.bytes_used.saturating_add(record_len);
+                        recording.records.push(record.clone());
+                    }
+                }
             }
-            drop(recording);
             let _ = self.event_records.send(record);
         }
 
@@ -331,7 +380,7 @@ impl MonitorInner {
                 };
                 let _ = self.control_events.send(notification);
             }
-            // 广播由暂停导致的控制状态变化（不嵌套持锁）。
+            // Broadcast the control-state change caused by pausing (without nested lock guards).
             let recording = self.recording.lock().unwrap().active;
             let control = self.control.lock().unwrap();
             let _ = self
@@ -407,7 +456,7 @@ impl MonitorInner {
     }
 }
 
-/// 监控接入点（可 Clone）；提供 `Observer` 给 `TreeBuilder::with_observer`。
+/// Monitor integration point (cloneable); provides an `Observer` for `TreeBuilder::with_observer`.
 #[derive(Clone)]
 pub struct Monitor {
     inner: Arc<MonitorInner>,
@@ -418,13 +467,13 @@ impl Monitor {
         Self::with_clock(Arc::new(SystemClock::new()))
     }
 
-    /// 使用指定时钟创建监控（用于命令审计时间戳与确定性测试）。
+    /// Creates a monitor with the given clock (used for command audit timestamps and deterministic tests).
     pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
         Self::with_clock_and_capacities(clock, EVENT_BUFFER_CAPACITY, CONTROL_BUFFER_CAPACITY)
     }
 
-    /// 使用自定义广播缓冲容量创建监控（事件流与事件/控制通知；容量至少为 1，默认 1024/256）。
-    /// 慢客户端超过容量时会收到 `Lagged`/`events_lagged`/`control_lagged`。
+    /// Creates a monitor with custom broadcast buffer capacities (event stream and event/control notifications; capacities are at least 1, defaults 1024/256).
+    /// Slow clients that exceed the capacity receive `Lagged`/`events_lagged`/`control_lagged`.
     pub fn with_buffer_capacities(event_capacity: usize, control_capacity: usize) -> Self {
         Self::with_clock_and_capacities(
             Arc::new(SystemClock::new()),
@@ -465,7 +514,7 @@ impl Monitor {
         self.inner.audit(action);
     }
 
-    /// 注册自定义黑板值的监控 JSON 编解码器；同一 `type_name` 重复注册会覆盖。
+    /// Registers a monitor JSON codec for custom blackboard values; registering the same `type_name` again overwrites it.
     pub fn register_value_codec<C>(&self, codec: C)
     where
         C: MonitorValueCodec + 'static,
@@ -474,7 +523,7 @@ impl Monitor {
         codecs.insert(codec.type_name().to_string(), Arc::new(codec));
     }
 
-    /// 为类型 `T` 注册基于 serde JSON 的编解码器（`value_type` 为 `std::any::type_name::<T>()`）。
+    /// Registers a serde JSON-based codec for type `T` (`value_type` is `std::any::type_name::<T>()`).
     pub fn register_json_value_codec<T>(&self)
     where
         T: Clone + Send + Sync + 'static + serde::Serialize + serde::de::DeserializeOwned,
@@ -482,45 +531,45 @@ impl Monitor {
         self.register_value_codec(JsonValueCodec::<T>::new());
     }
 
-    /// 使用已注册编解码器把黑板值编码为线上表示。
+    /// Encodes a blackboard value into its wire representation using registered codecs.
     pub fn monitor_value(&self, view: &ValueView) -> MonitorValue {
         self.inner.monitor_value(view)
     }
 
-    /// 使用已注册编解码器把观察者事件转换为线上事件。
+    /// Converts an observer event into a wire event using registered codecs.
     pub fn monitor_event(&self, event: ObserverEvent) -> MonitorEvent {
         self.inner.monitor_event(event)
     }
 
-    /// 创建同步观察者（实现 `Observer`），交给 `TreeBuilder::with_observer`。
+    /// Creates a synchronous observer (implements `Observer`) for `TreeBuilder::with_observer`.
     pub fn observer(&self) -> MonitorObserver {
         MonitorObserver {
             inner: Arc::clone(&self.inner),
         }
     }
 
-    /// 订阅原始观察者事件广播（服务器通过此方法订阅）。
+    /// Subscribes to the raw observer event broadcast (the server subscribes via this method).
     pub fn subscribe(&self) -> broadcast::Receiver<ObserverEvent> {
         self.inner.events.subscribe()
     }
 
-    /// 订阅带时间戳与 tick 耗时的录制事件广播。
+    /// Subscribes to the broadcast of recorded events with timestamps and tick durations.
     pub fn subscribe_records(&self) -> broadcast::Receiver<RecordedMonitorEvent> {
         self.inner.event_records.subscribe()
     }
 
-    /// 订阅控制面通知（控制状态变化、断点命中、黑板编辑结果）。
+    /// Subscribes to control-plane notifications (control state changes, breakpoint hits, blackboard edit results).
     pub fn subscribe_control(&self) -> broadcast::Receiver<ControlNotification> {
         self.inner.control_events.subscribe()
     }
 
-    /// 发布树的初始结构快照（在构建树之后、开始服务之前调用）。
+    /// Publishes the initial tree structure snapshot (call after building the tree and before starting the server).
     pub fn set_tree_snapshot(&self, snapshot: TreeSnapshot) {
         self.inner.state.lock().unwrap().tree = Some(snapshot.into());
         self.inner.installed_node_hooks.lock().unwrap().clear();
     }
 
-    /// 发布黑板的初始快照。
+    /// Publishes the initial blackboard snapshot.
     pub fn set_blackboard_snapshot(&self, snapshot: BlackboardSnapshot) {
         let mut state = self.inner.state.lock().unwrap();
         state.blackboard.clear();
@@ -529,12 +578,12 @@ impl Monitor {
         }
     }
 
-    /// 当前树快照（由初始快照 + `NodeStateChanged` 事件维护）。
+    /// Current tree snapshot (maintained from the initial snapshot + `NodeStateChanged` events).
     pub fn tree_snapshot(&self) -> Option<MonitorTreeSnapshot> {
         self.inner.state.lock().unwrap().tree.clone()
     }
 
-    /// 当前黑板只读快照（由初始快照 + `BlackboardChanged` 事件维护）。
+    /// Current read-only blackboard snapshot (maintained from the initial snapshot + `BlackboardChanged` events).
     pub fn blackboard_snapshot(&self) -> MonitorBlackboardSnapshot {
         let entries: Vec<(String, ValueView)> = {
             let state = self.inner.state.lock().unwrap();
@@ -554,9 +603,9 @@ impl Monitor {
         MonitorBlackboardSnapshot { entries }
     }
 
-    // ----- 交互控制 -----
+    // ----- Interactive control -----
 
-    /// 请求暂停：下一次宿主调用 `before_tick` 时会阻塞（不会中断正在进行的 tick）。
+    /// Requests pause: the next host call to `before_tick` blocks (does not interrupt an in-progress tick).
     pub fn pause(&self) {
         {
             let mut control = self.inner.control.lock().unwrap();
@@ -566,7 +615,7 @@ impl Monitor {
         self.audit(ControlAuditAction::Pause);
     }
 
-    /// 恢复运行，并清空未消费的单步许可。
+    /// Resumes execution and clears unconsumed step permits.
     pub fn resume(&self) {
         {
             let mut control = self.inner.control.lock().unwrap();
@@ -578,7 +627,7 @@ impl Monitor {
         self.audit(ControlAuditAction::Resume);
     }
 
-    /// 单步：允许宿主再执行一次 tick（未暂停时会先暂停）。
+    /// Step: allows the host to execute one more tick (pauses first if not already paused).
     pub fn step(&self) {
         {
             let mut control = self.inner.control.lock().unwrap();
@@ -594,10 +643,10 @@ impl Monitor {
         self.audit(ControlAuditAction::Step);
     }
 
-    /// 添加或更新断点（同 id 覆盖条件）；达到上限时拒绝并返回 `false`。
+    /// Adds or updates a breakpoint (same id overwrites the condition); rejects and returns `false` when the limit is reached.
     pub fn add_breakpoint(&self, id: impl Into<String>, condition: BreakpointCondition) -> bool {
         let id = id.into();
-        if id.len() > MAX_COMMAND_KEY_BYTES {
+        if id.len() > MAX_COMMAND_KEY_BYTES || !condition_within_limits(&condition) {
             return false;
         }
         let audit_id = id.clone();
@@ -621,7 +670,7 @@ impl Monitor {
         true
     }
 
-    /// 删除断点；返回是否存在并被删除。
+    /// Removes a breakpoint; returns whether it existed and was removed.
     pub fn remove_breakpoint(&self, id: &str) -> bool {
         let removed = {
             let mut control = self.inner.control.lock().unwrap();
@@ -639,13 +688,13 @@ impl Monitor {
         removed
     }
 
-    /// 当前控制状态快照。
+    /// Current control-state snapshot.
     pub fn control_state(&self) -> ControlStateInfo {
         self.inner.control_state()
     }
 
-    /// 排队一次在线黑板编辑（由宿主下一次 `before_tick`/`apply_pending_commands` 应用）；
-    /// 队列已满或 key/value 超过限制时拒绝并返回 `false`。
+    /// Queues an online blackboard edit (applied by the host's next `before_tick`/`apply_pending_commands`);
+    /// rejects and returns `false` if the queue is full or the key/value exceeds limits.
     pub fn queue_blackboard_edit(
         &self,
         request_id: Option<String>,
@@ -654,11 +703,11 @@ impl Monitor {
         value_type: Option<String>,
     ) -> bool {
         let key = key.into();
-        if !payload_within_limits(
-            Some(&key),
-            request_id.as_deref(),
-            Some(&value),
-        ) {
+        if !payload_within_limits(Some(&key), request_id.as_deref(), Some(&value))
+            || value_type
+                .as_deref()
+                .is_some_and(|value_type| value_type.len() > MAX_COMMAND_KEY_BYTES)
+        {
             return false;
         }
         let mut control = self.inner.control.lock().unwrap();
@@ -678,9 +727,13 @@ impl Monitor {
         true
     }
 
-    /// 排队一次在线黑板删除（由宿主下一次 `before_tick`/`apply_pending_commands` 或节点 hook 等待循环应用）；
-    /// 队列已满或 key 超过限制时拒绝并返回 `false`。
-    pub fn queue_blackboard_unset(&self, request_id: Option<String>, key: impl Into<String>) -> bool {
+    /// Queues an online blackboard removal (applied by the host's next `before_tick`/`apply_pending_commands` or a node hook wait loop);
+    /// rejects and returns `false` if the queue is full or the key exceeds limits.
+    pub fn queue_blackboard_unset(
+        &self,
+        request_id: Option<String>,
+        key: impl Into<String>,
+    ) -> bool {
         let key = key.into();
         if !payload_within_limits(Some(&key), request_id.as_deref(), None) {
             return false;
@@ -697,7 +750,7 @@ impl Monitor {
         true
     }
 
-    /// 排队一次在线清空黑板（应用时机同上；结果 key 固定为 `"*"`）；队列已满时返回 `false`。
+    /// Queues an online blackboard clear (same application timing; result key is fixed to `"*"`); returns `false` if the queue is full.
     pub fn queue_blackboard_clear(&self, request_id: Option<String>) -> bool {
         if !payload_within_limits(None, request_id.as_deref(), None) {
             return false;
@@ -714,8 +767,8 @@ impl Monitor {
         true
     }
 
-    /// 排队一次在线中止（宿主 tick 边界应用；`node` 为 `None` 时中止整棵树，结果 key 为 `"*"`，
-    /// 否则结果 key 为节点编号）；队列已满时返回 `false`。
+    /// Queues an online halt (applied at the host tick boundary; when `node` is `None`, halts the whole tree with result key `"*"`,
+    /// otherwise the result key is the node number); returns `false` if the queue is full.
     pub fn queue_halt(&self, request_id: Option<String>, node: Option<u32>) -> bool {
         if !payload_within_limits(None, request_id.as_deref(), None) {
             return false;
@@ -732,10 +785,13 @@ impl Monitor {
         true
     }
 
-    /// 宿主 tick 循环的入口：应用挂起的黑板编辑，并在暂停/等待单步时阻塞。
-    /// 返回 `false` 表示已请求关闭（`request_shutdown`），宿主应退出循环。
+    /// Entry point for the host tick loop: applies pending blackboard edits and blocks while paused or waiting for a step.
+    /// Returning `false` means shutdown was requested (`request_shutdown`), and the host should exit the loop.
     pub fn before_tick(&self, tree: &mut Tree) -> bool {
         loop {
+            if self.inner.control.lock().unwrap().shutdown {
+                return false;
+            }
             self.apply_pending_commands(tree);
             let mut stepped = false;
             let permit = {
@@ -768,7 +824,7 @@ impl Monitor {
         }
     }
 
-    /// 设置关闭标志：唤醒阻塞中的宿主循环使其退出。
+    /// Sets the shutdown flag: wakes any blocked host loop so it exits.
     pub fn request_shutdown(&self) {
         {
             let mut control = self.inner.control.lock().unwrap();
@@ -777,7 +833,7 @@ impl Monitor {
         self.inner.condvar.notify_all();
     }
 
-    /// 应用队列中的在线黑板编辑；每条编辑的结果通过控制面通知广播。
+    /// Applies queued online blackboard edits; the result of each edit is broadcast as a control-plane notification.
     pub fn apply_pending_commands(&self, tree: &mut Tree) {
         let commands: Vec<PendingCommand> = {
             let mut control = self.inner.control.lock().unwrap();
@@ -795,7 +851,7 @@ impl Monitor {
                     .map(|node| (node.id.raw(), node.state))
                     .collect();
                 let (request_id, key, result) = execute_halt_on_tree(tree, &command);
-                if result.is_ok() && self.inner.event_counter.load(Ordering::Relaxed) == before {
+                if self.inner.event_counter.load(Ordering::Relaxed) == before {
                     self.inner.sync_tree_states(tree);
                     let after = tree.tree_snapshot();
                     let tick_seq = tree.tick_seq();
@@ -855,17 +911,26 @@ impl Monitor {
         }
     }
 
-    // ----- 录制 -----
+    // ----- Recording -----
 
-    /// 设置录制事件上限（`None` 表示不限制）；达到上限后后续事件不再追加，直到下一次
-    /// `start_recording` 清空缓冲区。对已录制事件不做截断。
+    /// Sets the recorded-event limit (`None` means unlimited); once reached, subsequent events are not appended until the next
+    /// `start_recording` clears the buffer. Already recorded events are not truncated.
     pub fn set_recording_limit(&self, limit: Option<usize>) {
         self.inner.recording.lock().unwrap().limit = limit;
     }
 
-    /// 开始录制（清空旧缓冲区并捕获当前树/黑板快照），记录后续观察者事件与控制命令审计。
+    /// Sets the recorded command-audit entry limit (`None` means unlimited).
+    pub fn set_recording_command_limit(&self, limit: Option<usize>) {
+        self.inner.recording.lock().unwrap().command_limit = limit;
+    }
+
+    /// Sets the total byte budget for recorded events and command audits (`None` means unlimited; default 64 MiB).
+    pub fn set_recording_byte_limit(&self, limit: Option<usize>) {
+        self.inner.recording.lock().unwrap().byte_limit = limit;
+    }
+
+    /// Starts recording (clears old buffers and captures current tree/blackboard snapshots), recording subsequent observer events and control command audits.
     pub fn start_recording(&self) {
-        let mut recording = self.inner.recording.lock().unwrap();
         let (initial_tree, entries) = {
             let state = self.inner.state.lock().unwrap();
             let entries: Vec<(String, ValueView)> = state
@@ -884,9 +949,10 @@ impl Monitor {
                 })
                 .collect(),
         });
-        recording.events.clear();
+        let mut recording = self.inner.recording.lock().unwrap();
         recording.records.clear();
         recording.commands.clear();
+        recording.bytes_used = 0;
         recording.initial_tree = initial_tree;
         recording.initial_blackboard = initial_blackboard;
         recording.active = true;
@@ -894,38 +960,42 @@ impl Monitor {
         self.inner.broadcast_control_state();
     }
 
-    /// 停止录制（保留已录制内容）。
+    /// Stops recording (keeps recorded content).
     pub fn stop_recording(&self) {
         let elapsed_us = self.inner.elapsed_us_now();
         {
             let mut recording = self.inner.recording.lock().unwrap();
             if recording.active {
-                recording.commands.push(ControlAuditRecord {
-                    elapsed_us,
-                    action: ControlAuditAction::StopRecording,
-                });
+                recording.push_command(elapsed_us, ControlAuditAction::StopRecording);
                 recording.active = false;
             }
         }
         self.inner.broadcast_control_state();
     }
 
-    /// 当前已录制的事件（协议线格式）。
+    /// Currently recorded events (protocol wire format).
     pub fn recorded_events(&self) -> Vec<MonitorEvent> {
-        self.inner.recording.lock().unwrap().events.clone()
+        self.inner
+            .recording
+            .lock()
+            .unwrap()
+            .records
+            .iter()
+            .map(|record| record.event.clone())
+            .collect()
     }
 
-    /// 带时间戳与 tick 耗时的录制事件记录。
+    /// Recorded event records with timestamps and tick durations.
     pub fn recorded_records(&self) -> Vec<RecordedMonitorEvent> {
         self.inner.recording.lock().unwrap().records.clone()
     }
 
-    /// 录制期间的控制命令审计记录。
+    /// Control command audit records captured during recording.
     pub fn recorded_commands(&self) -> Vec<ControlAuditRecord> {
         self.inner.recording.lock().unwrap().commands.clone()
     }
 
-    /// 当前完整审计录制文档（初始快照 + 带时间戳事件 + 控制命令审计）。
+    /// Current full audit recording document (initial snapshots + timestamped events + control command audits).
     pub fn audit_recording(&self) -> AuditRecording {
         let recording = self.inner.recording.lock().unwrap();
         AuditRecording {
@@ -936,17 +1006,17 @@ impl Monitor {
         }
     }
 
-    /// 基于当前审计录制文档创建离线回放会话。
+    /// Creates an offline replay session from the current audit recording document.
     pub fn replay_audit_recording(&self) -> AuditReplay {
         AuditReplay::new(self.audit_recording())
     }
 
-    /// 基于当前已录制事件创建离线回放会话。
+    /// Creates an offline replay session from currently recorded events.
     pub fn replay_recording(&self) -> crate::replay::Replay {
         crate::replay::Replay::new(self.recorded_events())
     }
 
-    /// 为当前断点列表中的节点 hook 断点目标安装运行期 hook（每节点仅安装一次）。
+    /// Installs runtime hooks for node-hook breakpoint targets in the current breakpoint list (installed once per node).
     fn sync_node_hooks(&self, tree: &mut Tree) {
         let targets: BTreeSet<u32> = {
             let control = self.inner.control.lock().unwrap();
@@ -977,7 +1047,7 @@ impl Monitor {
     }
 }
 
-/// 节点 tick 前/后的暂停 hook：命中断点时置暂停并阻塞，直到 resume 或 step。
+/// Pause hook before/after a node tick: on a breakpoint hit, sets paused and blocks until resume or step.
 struct NodePauseHook {
     inner: Arc<MonitorInner>,
     node: u32,
@@ -1093,14 +1163,17 @@ impl MonitorInner {
         }
     }
 
-    /// 在节点 hook 内等待 resume 或消费一次 step；等待期间应用排队中的在线黑板编辑。
+    /// Waits inside a node hook for resume or to consume one step; applies queued online blackboard edits while waiting.
     fn wait_for_node_permit(&self, ctx: &mut dyn NodeContext) {
         let mut stepped = false;
         {
             let mut control = self.control.lock().unwrap();
             loop {
-                // Halt 必须等 tick 完成后的宿主边界再应用，不能在节点 hook 内中止当前 tick；
-                // 其余命令可在 Halt 之前排队，仍应立即应用。
+                if control.shutdown {
+                    return;
+                }
+                // Halt must wait for the host boundary after the tick completes and cannot abort the current tick inside a node hook;
+                // other commands queued ahead of Halt should still be applied immediately.
                 if let Some(index) = control
                     .pending_commands
                     .iter()
@@ -1114,9 +1187,6 @@ impl MonitorInner {
                     self.apply_command_in_context(ctx, command);
                     control = self.control.lock().unwrap();
                     continue;
-                }
-                if control.shutdown {
-                    return;
                 }
                 if !control.paused {
                     break;
@@ -1141,7 +1211,7 @@ impl Default for Monitor {
     }
 }
 
-/// 同步观察者实现：在 tick 线程内更新镜像状态并转发事件到广播通道。
+/// Synchronous observer implementation: updates mirrored state and forwards events to broadcast channels on the tick thread.
 pub struct MonitorObserver {
     inner: Arc<MonitorInner>,
 }
@@ -1157,7 +1227,7 @@ impl Observer for MonitorObserver {
 }
 
 // ---------------------------------------------------------------------------
-// 在线黑板编辑：类型推断/指定 + JSON 反序列化
+// Online blackboard edits: type inference/specification + JSON deserialization
 // ---------------------------------------------------------------------------
 
 fn execute_pending_command(

@@ -1,4 +1,4 @@
-//! 可配置的测试/模拟动作节点 `TestNode`（状态、完成脚本、异步延迟）。
+//! Configurable test/mock action node `TestNode` (status, completion scripts, async delay).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,20 +10,20 @@ use playact2::{
 
 use crate::{Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
-/// `TestNode` 的行为配置。
+/// Behavior configuration for `TestNode`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestNodeConfig {
-    /// 默认返回状态（未设置 `return_status_script` 时使用）。
+    /// Default return status (used when `return_status_script` is not set).
     pub return_status: Status,
-    /// 动态决定完成状态的脚本（可返回状态名、状态数值或枚举常量）。
+    /// Script that dynamically determines the completion status (may return a status name, status number, or enum constant).
     pub return_status_script: Option<String>,
-    /// 完成状态为 `Success` 时执行的脚本。
+    /// Script executed when the completion status is `Success`.
     pub success_script: Option<String>,
-    /// 完成状态为 `Failure` 时执行的脚本。
+    /// Script executed when the completion status is `Failure`.
     pub failure_script: Option<String>,
-    /// 无论完成状态如何都执行的脚本。
+    /// Script executed regardless of the completion status.
     pub post_script: Option<String>,
-    /// 异步延迟毫秒数；大于 0 时首次 tick 返回 `Running`，到期后的 tick 完成。
+    /// Async delay in milliseconds; when greater than 0, the first tick returns `Running` and a tick after expiry completes.
     pub async_delay_msec: u64,
 }
 
@@ -124,12 +124,12 @@ fn script_value_to_status(value: &ScriptValue) -> Result<Status, String> {
     }
 }
 
-/// 可配置的测试/模拟动作节点。
+/// Configurable test/mock action node.
 ///
-/// - 可选 `async_delay_msec` 通过注入的 `Clock` 等待（不创建后台线程）；
-/// - `return_status_script` 可访问状态别名 `RUNNING`/`SUCCESS`/`FAILURE`/`SKIPPED`/`IDLE`
-///   （覆盖同名自定义枚举），也可返回状态字符串或数值 1..=4；
-/// - `success_script` / `failure_script` / `post_script` 只使用节点自身枚举表（不含状态别名）。
+/// - Optional `async_delay_msec` waits via the injected `Clock` (no background thread is created);
+/// - `return_status_script` can access status aliases `RUNNING`/`SUCCESS`/`FAILURE`/`SKIPPED`/`IDLE`
+///   (overriding same-named custom enums), and may also return a status string or the number 1..=4;
+/// - `success_script` / `failure_script` / `post_script` use only the node's own enum table (without status aliases).
 pub struct TestNode {
     config: TestNodeConfig,
     return_status: Option<Script>,
@@ -143,7 +143,7 @@ pub struct TestNode {
 }
 
 impl TestNode {
-    /// 按配置编译节点及其脚本。
+    /// Compiles the node and its scripts according to the config.
     pub fn new(config: TestNodeConfig) -> Result<Self, ScriptError> {
         let return_status = compile_optional_script(config.return_status_script.as_deref())?;
         let success = compile_optional_script(config.success_script.as_deref())?;
@@ -162,14 +162,14 @@ impl TestNode {
         })
     }
 
-    /// 绑定节点自身枚举表（完成脚本可见）；`return_status_script` 在此基础上追加状态别名。
+    /// Binds the node's own enum table (visible to completion scripts); `return_status_script` appends status aliases on top of it.
     pub fn with_enums(mut self, enums: Arc<ScriptEnums>) -> Self {
         self.status_enums = build_status_enums(Some(&enums));
         self.enums = Some(enums);
         self
     }
 
-    /// 绑定共享自定义函数表。
+    /// Binds a shared custom function table.
     pub fn with_functions(mut self, functions: Arc<ScriptFunctions>) -> Self {
         self.functions = Some(functions);
         self
@@ -232,7 +232,13 @@ impl Node for TestNode {
                 }
             }
         }
-        let status = self.complete(ctx)?;
+        let status = match self.complete(ctx) {
+            Ok(status) => status,
+            Err(err) => {
+                self.started_at = None;
+                return Err(err);
+            }
+        };
         if status != Status::Running {
             self.started_at = None;
         }

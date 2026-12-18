@@ -1,4 +1,4 @@
-//! Chrome tracing / minitrace JSON 导出（对应上游 `MinitraceLogger`）。
+//! Chrome tracing / minitrace JSON export (corresponds to upstream `MinitraceLogger`).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::TimestampType;
 
-/// 输出 Chrome Trace Event JSON 的观察者。
+/// Observer that outputs Chrome Trace Event JSON.
 pub struct MinitraceLogger {
     writer: Box<dyn Write + Send>,
     started: Instant,
@@ -24,6 +24,7 @@ pub struct MinitraceLogger {
     written_events: usize,
     header_written: bool,
     finished: bool,
+    write_failed: bool,
     last_error: Option<String>,
 }
 
@@ -50,6 +51,7 @@ impl MinitraceLogger {
             written_events: 0,
             header_written: false,
             finished: false,
+            write_failed: false,
             last_error: None,
         }
     }
@@ -87,12 +89,49 @@ impl MinitraceLogger {
         self.last_error.as_deref()
     }
 
+    fn terminal_error(&self) -> io::Error {
+        io::Error::other(
+            self.last_error
+                .clone()
+                .unwrap_or_else(|| "minitrace logger failed after a partial write".to_string()),
+        )
+    }
+
+    /// Writes a complete chunk; once an error occurs after some bytes have been written, marks it as a terminal failure,
+    /// avoiding retries appending the same chunk after a partial prefix.
+    fn write_all_checked(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let mut written = 0usize;
+        while written < bytes.len() {
+            match self.writer.write(&bytes[written..]) {
+                Ok(0) => {
+                    self.write_failed = true;
+                    let err = io::Error::new(io::ErrorKind::WriteZero, "write returned zero bytes");
+                    self.last_error = Some(err.to_string());
+                    return Err(err);
+                }
+                Ok(count) => written += count,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    if written > 0 {
+                        self.write_failed = true;
+                        self.last_error = Some(err.to_string());
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn write_pending(&mut self) -> io::Result<()> {
         if self.finished {
             return Ok(());
         }
+        if self.write_failed {
+            return Err(self.terminal_error());
+        }
         if !self.header_written {
-            self.writer.write_all(b"{\"traceEvents\":[\n")?;
+            self.write_all_checked(b"{\"traceEvents\":[\n")?;
             self.header_written = true;
         }
         while let Some(event) = self.pending.front() {
@@ -102,17 +141,20 @@ impl MinitraceLogger {
                 chunk.extend_from_slice(b",\n");
             }
             chunk.extend_from_slice(text.as_bytes());
-            self.writer.write_all(&chunk)?;
+            self.write_all_checked(&chunk)?;
             self.pending.pop_front();
             self.written_events += 1;
         }
         self.writer.flush()
     }
 
-    /// 写出已缓冲事件（保持 JSON 打开；结束时需调用 `finish` 或 drop）。
+    /// Writes buffered events (keeping the JSON open; call `finish` or drop when done).
     pub fn flush(&mut self) -> io::Result<()> {
         if self.finished {
             return Ok(());
+        }
+        if self.write_failed {
+            return Err(self.terminal_error());
         }
         let result = self.write_pending();
         if let Err(err) = &result {
@@ -121,13 +163,16 @@ impl MinitraceLogger {
         result
     }
 
-    /// 写出剩余事件并关闭 JSON 文档。
+    /// Writes remaining events and closes the JSON document.
     pub fn finish(&mut self) -> io::Result<()> {
         if self.finished {
             return Ok(());
         }
+        if self.write_failed {
+            return Err(self.terminal_error());
+        }
         let result = self.write_pending().and_then(|_| {
-            self.writer.write_all(b"\n]}\n")?;
+            self.write_all_checked(b"\n]}\n")?;
             self.writer.flush()
         });
         match &result {

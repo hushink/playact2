@@ -1,15 +1,15 @@
-//! playact2 自有监控协议（WebSocket + JSON + JSON Schema）。
+//! playact2's own monitor protocol (WebSocket + JSON + JSON Schema).
 //!
-//! 单一协议同时提供只读观测（快照、状态事件流、黑板快照）与交互控制
-//! （暂停/恢复/单步、事件与节点断点、在线黑板编辑、在线 halt、事件录制）。
+//! A single protocol provides both read-only observation (snapshots, state event stream, blackboard snapshots) and interactive control
+//! (pause/resume/step, event and node breakpoints, online blackboard edits, online halt, event recording).
 //!
-//! 用法概览：
+//! Usage overview:
 //! 1. `let monitor = Monitor::new();`
 //! 2. `TreeBuilder::new().with_observer(Box::new(monitor.observer())).build(...)`
-//! 3. 构建后发布快照：`monitor.set_tree_snapshot(tree.tree_snapshot())` 与
+//! 3. Publish snapshots after building: `monitor.set_tree_snapshot(tree.tree_snapshot())` and
 //!    `monitor.set_blackboard_snapshot(tree.blackboard_snapshot())`
-//! 4. 宿主 tick 循环使用 `while monitor.before_tick(&mut tree) { tree.tick_once()?; }`
-//!    以支持暂停/单步与在线黑板编辑（不使用交互控制时可直接 `tree.tick_once()`）
+//! 4. Use `while monitor.before_tick(&mut tree) { tree.tick_once()?; }` in the host tick loop
+//!    to support pause/step and online blackboard edits (without interactive control, call `tree.tick_once()` directly)
 //! 5. `MonitorServer::bind(config, monitor).await?.run().await`
 
 pub mod protocol;

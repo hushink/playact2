@@ -1,11 +1,11 @@
-//! 基于脚本引擎的内置风格节点：`Script`、`ScriptCondition` 与 `Precondition`。
+//! Script-engine-based built-in-style nodes: `Script`, `ScriptCondition`, and `Precondition`.
 
 use std::sync::Arc;
 
 use playact2::{
     Error, FromPortValues, Key, Node, NodeContext, NodeError, NodeKind, NodeManifest,
     NodeManifestInfo, ObserverEvent, PortDirection, PortError, PortManifest, PortValueDef, Status,
-    TickOutcome, port_value, resolve_port_pointer, required_port_value, validate_ports,
+    TickOutcome, port_value, required_port_value, resolve_port_pointer, validate_ports,
 };
 
 use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
@@ -53,7 +53,7 @@ fn parse_else_status(raw: &str) -> Result<Status, String> {
     }
 }
 
-/// 执行一段脚本并修改黑板的动作节点；执行成功返回 `Success`。
+/// Action node that executes a script and modifies the blackboard; returns `Success` on success.
 pub struct ScriptNode {
     script: Script,
     enums: Option<Arc<ScriptEnums>>,
@@ -61,7 +61,7 @@ pub struct ScriptNode {
 }
 
 impl ScriptNode {
-    /// 编译脚本源码。
+    /// Compiles script source.
     pub fn new(source: &str) -> Result<Self, ScriptError> {
         Ok(Self {
             script: Script::parse(source)?,
@@ -70,7 +70,7 @@ impl ScriptNode {
         })
     }
 
-    /// 从已解析脚本构造。
+    /// Constructs from a parsed script.
     pub fn from_script(script: Script) -> Self {
         Self {
             script,
@@ -79,13 +79,13 @@ impl ScriptNode {
         }
     }
 
-    /// 绑定枚举常量表。
+    /// Binds an enum constant table.
     pub fn with_enums(mut self, enums: Arc<ScriptEnums>) -> Self {
         self.enums = Some(enums);
         self
     }
 
-    /// 绑定共享自定义函数表。
+    /// Binds a shared custom function table.
     pub fn with_functions(mut self, functions: Arc<ScriptFunctions>) -> Self {
         self.functions = Some(functions);
         self
@@ -132,7 +132,7 @@ impl FromPortValues for ScriptNode {
     }
 }
 
-/// 执行一段脚本并按结果真值返回 `Success`/`Failure` 的条件节点。
+/// Condition node that executes a script and returns `Success`/`Failure` based on its truthiness.
 pub struct ScriptConditionNode {
     script: Script,
     enums: Option<Arc<ScriptEnums>>,
@@ -140,7 +140,7 @@ pub struct ScriptConditionNode {
 }
 
 impl ScriptConditionNode {
-    /// 编译脚本源码。
+    /// Compiles script source.
     pub fn new(source: &str) -> Result<Self, ScriptError> {
         Ok(Self {
             script: Script::parse(source)?,
@@ -149,7 +149,7 @@ impl ScriptConditionNode {
         })
     }
 
-    /// 从已解析脚本构造。
+    /// Constructs from a parsed script.
     pub fn from_script(script: Script) -> Self {
         Self {
             script,
@@ -158,13 +158,13 @@ impl ScriptConditionNode {
         }
     }
 
-    /// 绑定枚举常量表。
+    /// Binds an enum constant table.
     pub fn with_enums(mut self, enums: Arc<ScriptEnums>) -> Self {
         self.enums = Some(enums);
         self
     }
 
-    /// 绑定共享自定义函数表。
+    /// Binds a shared custom function table.
     pub fn with_functions(mut self, functions: Arc<ScriptFunctions>) -> Self {
         self.functions = Some(functions);
         self
@@ -215,8 +215,8 @@ impl FromPortValues for ScriptConditionNode {
     }
 }
 
-/// 脚本前置装饰器：仅在子节点未处于 `Running` 续跑时求值一次条件；
-/// 为假时返回 `else` 指定状态（默认 `Failure`），为真时 tick 子节点。
+/// Script precondition decorator: evaluates the condition once only when the child is not continuing from `Running`;
+/// returns the status specified by `else` (default `Failure`) when false, and ticks the child when true.
 pub struct PreconditionNode {
     script: Option<Script>,
     script_key: Option<String>,
@@ -229,12 +229,12 @@ pub struct PreconditionNode {
 }
 
 impl PreconditionNode {
-    /// 以默认 `else = Failure` 编译条件脚本。
+    /// Compiles the condition script with default `else = Failure`.
     pub fn new(source: &str) -> Result<Self, ScriptError> {
         Self::with_else(source, Status::Failure)
     }
 
-    /// 编译条件脚本并指定条件为假时的返回状态。
+    /// Compiles the condition script and specifies the status returned when the condition is false.
     pub fn with_else(source: &str, else_status: Status) -> Result<Self, ScriptError> {
         Ok(Self {
             script: Some(Script::parse(source)?),
@@ -248,7 +248,7 @@ impl PreconditionNode {
         })
     }
 
-    /// 从已解析脚本与 `else` 状态构造。
+    /// Constructs from a parsed script and an `else` status.
     pub fn from_script(script: Script, else_status: Status) -> Self {
         Self {
             script: Some(script),
@@ -262,7 +262,7 @@ impl PreconditionNode {
         }
     }
 
-    /// 改为从黑板字符串键读取条件脚本（每 tick 读取，脚本变化时重新解析）。
+    /// Switches to reading the condition script from a blackboard string key (read each tick and reparsed when the script changes).
     pub fn with_condition_key(mut self, key: impl Into<String>) -> Self {
         self.script = None;
         self.script_key = Some(key.into());
@@ -270,19 +270,19 @@ impl PreconditionNode {
         self
     }
 
-    /// 改为从黑板字符串键读取条件为假时的返回状态。
+    /// Switches to reading the status returned when the condition is false from a blackboard string key.
     pub fn with_else_key(mut self, key: impl Into<String>) -> Self {
         self.else_key = Some(key.into());
         self
     }
 
-    /// 绑定枚举常量表。
+    /// Binds an enum constant table.
     pub fn with_enums(mut self, enums: Arc<ScriptEnums>) -> Self {
         self.enums = Some(enums);
         self
     }
 
-    /// 绑定共享自定义函数表。
+    /// Binds a shared custom function table.
     pub fn with_functions(mut self, functions: Arc<ScriptFunctions>) -> Self {
         self.functions = Some(functions);
         self
@@ -295,7 +295,9 @@ impl PreconditionNode {
                 .get(&Key::<String>::new(key.clone()))
                 .map_err(|err| NodeError::new(err.to_string()))?
                 .ok_or_else(|| {
-                    NodeError::new(format!("Precondition else key '{key}' not found in blackboard"))
+                    NodeError::new(format!(
+                        "Precondition else key '{key}' not found in blackboard"
+                    ))
                 })?;
             parse_else_status(&value).map_err(NodeError::new)
         } else {
@@ -310,7 +312,9 @@ impl PreconditionNode {
                 .get(&Key::<String>::new(key.clone()))
                 .map_err(|err| NodeError::new(err.to_string()))?
                 .ok_or_else(|| {
-                    NodeError::new(format!("Precondition if key '{key}' not found in blackboard"))
+                    NodeError::new(format!(
+                        "Precondition if key '{key}' not found in blackboard"
+                    ))
                 })?;
             let needs_parse = self
                 .cached_script
@@ -321,23 +325,15 @@ impl PreconditionNode {
                     .map_err(|err| NodeError::new(format!("script error: {err}")))?;
                 self.cached_script = Some((source, parsed));
             }
-            let script = &self.cached_script.as_ref().expect("script was just cached").1;
-            Ok(run_script(
-                script,
-                ctx,
-                self.enums.as_deref(),
-                self.functions.as_ref(),
-            )?
-            .truthy())
+            let script = &self
+                .cached_script
+                .as_ref()
+                .expect("script was just cached")
+                .1;
+            Ok(run_script(script, ctx, self.enums.as_deref(), self.functions.as_ref())?.truthy())
         } else {
             let script = self.script.as_ref().expect("literal script");
-            Ok(run_script(
-                script,
-                ctx,
-                self.enums.as_deref(),
-                self.functions.as_ref(),
-            )?
-            .truthy())
+            Ok(run_script(script, ctx, self.enums.as_deref(), self.functions.as_ref())?.truthy())
         }
     }
 }
@@ -349,6 +345,7 @@ impl Node for PreconditionNode {
                 Ok(outcome) => outcome,
                 Err(err) => {
                     self.still_executing_child = false;
+                    let _ = ctx.halt_child(0);
                     return Err(err);
                 }
             };
@@ -364,7 +361,14 @@ impl Node for PreconditionNode {
             return Ok(else_status);
         }
 
-        let outcome = ctx.tick_child(0)?;
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.still_executing_child = false;
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
         self.still_executing_child = outcome == TickOutcome::Running;
         if !self.still_executing_child {
             ctx.halt_child(0)?;
@@ -411,8 +415,7 @@ impl FromPortValues for PreconditionNode {
         let (script, script_key) = if let Some(key) = resolve_port_pointer(raw_if, "if") {
             (None, Some(key.to_string()))
         } else {
-            let parsed =
-                Script::parse(raw_if).map_err(|error| parse_script_error("if", error))?;
+            let parsed = Script::parse(raw_if).map_err(|error| parse_script_error("if", error))?;
             (Some(parsed), None)
         };
         let raw_else = port_value(ports, "else").unwrap_or("FAILURE");

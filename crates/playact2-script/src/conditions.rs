@@ -1,4 +1,4 @@
-//! 前置/后置条件脚本编译器：把 `_failureIf` 等保留属性编译为 Guard / Hook。
+//! Pre/post-condition script compiler: compiles reserved attributes such as `_failureIf` into Guard / Hook.
 
 use std::sync::Arc;
 
@@ -57,7 +57,7 @@ fn compile_hook(
     }))
 }
 
-/// 脚本条件编译器（无枚举表；供 `Factory::set_condition_compiler` 使用）。
+/// Script condition compiler (no enum table; for `Factory::set_condition_compiler`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScriptConditionCompiler;
 
@@ -79,7 +79,7 @@ impl ConditionCompiler for ScriptConditionCompiler {
     }
 }
 
-/// 带枚举常量表的条件脚本编译器。
+/// Condition script compiler with an enum constant table.
 #[derive(Debug, Clone)]
 pub struct ScriptConditionCompilerWithEnums {
     enums: Arc<ScriptEnums>,
@@ -94,7 +94,7 @@ impl ScriptConditionCompilerWithEnums {
         }
     }
 
-    /// 绑定共享自定义函数表（条件/后置脚本可用）。
+    /// Binds a shared custom function table (available to condition/postcondition scripts).
     pub fn with_functions(mut self, functions: Arc<ScriptFunctions>) -> Self {
         self.functions = Some(functions);
         self

@@ -1,4 +1,4 @@
-//! `Factory` 扩展：批量注册脚本节点与配置带枚举表的条件编译器。
+//! `Factory` extensions: batch registration of script nodes and configuration of enum-aware condition compilers.
 
 use std::sync::Arc;
 
@@ -11,48 +11,48 @@ use crate::{
     ScriptConditionNode, ScriptEnums, ScriptFunctions, ScriptNode, TestNode,
 };
 
-/// 便捷的脚本节点/条件编译注册扩展。
+/// Convenient registration extensions for script nodes and condition compilation.
 pub trait ScriptFactoryExt {
-    /// 注册 `Script`、`ScriptCondition`、`Precondition` 与 `TestNode` 节点；
-    /// 若提供 `enums`，所有节点通过 `.with_enums` 共享同一枚举表。
+    /// Registers `Script`, `ScriptCondition`, `Precondition`, and `TestNode` nodes;
+    /// if `enums` is provided, all nodes share the same enum table via `.with_enums`.
     ///
-    /// 使用 `Factory::register_ports_builder` 默认选项（重名报错）。
+    /// Uses the default `Factory::register_ports_builder` options (duplicate names error).
     fn register_script_nodes(
         &mut self,
         enums: Option<Arc<ScriptEnums>>,
     ) -> Result<(), RegistryError>;
 
-    /// 同 [`ScriptFactoryExt::register_script_nodes`]，并可同时绑定共享自定义函数表。
+    /// Same as [`ScriptFactoryExt::register_script_nodes`], and can also bind a shared custom function table.
     fn register_script_nodes_with_functions(
         &mut self,
         enums: Option<Arc<ScriptEnums>>,
         functions: Option<Arc<ScriptFunctions>>,
     ) -> Result<(), RegistryError>;
 
-    /// 设置前后置条件脚本编译器；提供 `enums` 时使用带枚举表的编译器。
+    /// Sets the pre/post-condition script compiler; when `enums` is provided, uses the enum-aware compiler.
     fn set_script_condition_compiler(&mut self, enums: Option<Arc<ScriptEnums>>);
 
-    /// 设置前后置条件脚本编译器，并可同时绑定共享自定义函数表
-    /// （无枚举表但提供函数时使用空枚举表的 `ScriptConditionCompilerWithEnums`）。
+    /// Sets the pre/post-condition script compiler, and can also bind a shared custom function table
+    /// (when there is no enum table but functions are provided, uses `ScriptConditionCompilerWithEnums` with an empty enum table).
     fn set_script_condition_compiler_with_functions(
         &mut self,
         enums: Option<Arc<ScriptEnums>>,
         functions: Option<Arc<ScriptFunctions>>,
     );
 
-    /// 从 BT.CPP 兼容 JSON（`TestNodeConfigs` + `SubstitutionRules`）加载节点替换规则：
-    /// 目标名在 `TestNodeConfigs` 中时替换为对应配置的 `TestNode`，否则替换为已注册节点类型。
+    /// Loads node substitution rules from BT.CPP-compatible JSON (`TestNodeConfigs` + `SubstitutionRules`):
+    /// when a target name is in `TestNodeConfigs`, replaces it with a correspondingly configured `TestNode`; otherwise replaces it with the registered node type.
     fn load_test_node_substitutions(&mut self, json: &str) -> Result<(), LoaderError>;
 
-    /// 同 [`ScriptFactoryExt::load_test_node_substitutions`]，并让替换生成的 `TestNode` 共享枚举表。
+    /// Same as [`ScriptFactoryExt::load_test_node_substitutions`], and lets `TestNode` nodes created by substitution share the enum table.
     fn load_test_node_substitutions_with_enums(
         &mut self,
         json: &str,
         enums: Arc<ScriptEnums>,
     ) -> Result<(), LoaderError>;
 
-    /// 同 [`ScriptFactoryExt::load_test_node_substitutions`]，并让替换生成的 `TestNode`
-    /// 共享枚举表与/或自定义函数表。
+    /// Same as [`ScriptFactoryExt::load_test_node_substitutions`], and lets `TestNode` nodes created by substitution
+    /// share the enum table and/or custom function table.
     fn load_test_node_substitutions_with_functions(
         &mut self,
         json: &str,

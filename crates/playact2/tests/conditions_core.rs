@@ -361,7 +361,7 @@ fn factory_requires_condition_compiler_and_propagates_compile_errors() {
     );
     assert!(err.to_string().contains("compile boom"), "{err}");
 
-    // 普通未知端口仍然报错（保留属性已被剥离，普通端口仍参与 manifest 校验）。
+    // Ordinary unknown ports still error (reserved attributes were stripped, but normal ports still go through manifest validation).
     let err = build_err(
         &factory,
         &NodeDef::new("AlwaysSuccess")

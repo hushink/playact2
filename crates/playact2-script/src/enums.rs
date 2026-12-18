@@ -1,8 +1,8 @@
-//! 脚本枚举常量表（标识符 → 整数值）。
+//! Script enum constant table (identifier -> integer value).
 
 use std::collections::BTreeMap;
 
-/// 脚本枚举常量表：脚本中遇到未绑定为变量的标识符时，按名称查找整数值。
+/// Script enum constant table: when a script encounters an identifier not bound as a variable, looks up its integer value by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScriptEnums {
     entries: BTreeMap<String, i64>,
@@ -13,18 +13,18 @@ impl ScriptEnums {
         Self::default()
     }
 
-    /// 链式添加一个枚举常量。
+    /// Adds an enum constant (builder style).
     pub fn with_enum(mut self, name: impl Into<String>, value: i64) -> Self {
         self.insert(name, value);
         self
     }
 
-    /// 添加/覆盖枚举常量。
+    /// Adds or overwrites an enum constant.
     pub fn insert(&mut self, name: impl Into<String>, value: i64) {
         self.entries.insert(name.into(), value);
     }
 
-    /// 查找枚举值。
+    /// Looks up an enum value.
     pub fn get(&self, name: &str) -> Option<i64> {
         self.entries.get(name).copied()
     }
@@ -41,7 +41,7 @@ impl ScriptEnums {
         self.entries.is_empty()
     }
 
-    /// 按名称排序遍历枚举常量。
+    /// Iterates over enum constants sorted by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, i64)> {
         self.entries
             .iter()

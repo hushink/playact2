@@ -1,7 +1,7 @@
-//! 装饰（Decorator）节点使用示例：Inverter / ForceSuccess / ForceFailure /
-//! Repeat / RetryUntilSuccessful / RunOnce / Timeout / Delay / Finally / ManualSelector。
+//! Decorator node usage examples: Inverter / ForceSuccess / ForceFailure /
+//! Repeat / RetryUntilSuccessful / RunOnce / Timeout / Delay / Finally / ManualSelector.
 //!
-//! 运行：`cargo run -p playact2 --example decorator_nodes`
+//! Run: `cargo run -p playact2 --example decorator_nodes`
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use playact2::*;
 
-/// 每次 tick 计数并返回 Success 的叶子节点。
+/// Leaf node that counts each tick and returns Success.
 struct CountingAction {
     name: &'static str,
     calls: Arc<AtomicUsize>,
@@ -42,7 +42,7 @@ impl Node for CountingAction {
     }
 }
 
-/// 前 `failures` 次 tick 返回 Failure，之后返回 Success。
+/// Returns Failure for the first `failures` ticks, then Success.
 struct FlakyAction {
     failures_left: u32,
     attempts: Arc<AtomicUsize>,
@@ -68,7 +68,7 @@ impl Node for FlakyAction {
     }
 }
 
-/// 永远返回 Running 的节点（用于 Timeout 示例）。
+/// Node that always returns Running (used for the Timeout example).
 struct ForeverRunning;
 impl Node for ForeverRunning {
     fn tick(&mut self, _ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
@@ -95,7 +95,7 @@ fn main() -> Result<(), Error> {
     let mut force_failure = TreeBuilder::new().build(force_failure().child(always_success()))?;
     println!("ForceFailure(Success) => {:?}", force_failure.tick_once()?);
 
-    // 2. Repeat：同一 tick 内重复执行子节点直到达到次数。
+    // 2. Repeat: repeats the child within the same tick until the count is reached.
     let repeat_calls = Arc::new(AtomicUsize::new(0));
     let mut repeat_tree = TreeBuilder::new().build(repeat(3).child(node(CountingAction::new(
         "repeat",
@@ -108,7 +108,7 @@ fn main() -> Result<(), Error> {
         repeat_calls.load(Ordering::SeqCst)
     );
 
-    // 3. RetryUntilSuccessful：失败后重试，直到成功或尝试耗尽。
+    // 3. RetryUntilSuccessful: retries after failure until success or attempts are exhausted.
     let attempts = Arc::new(AtomicUsize::new(0));
     let mut retry_tree =
         TreeBuilder::new().build(retry_until_successful(3).child(node(FlakyAction {
@@ -121,7 +121,7 @@ fn main() -> Result<(), Error> {
         attempts.load(Ordering::SeqCst)
     );
 
-    // 4. RunOnce：首次完成后记住结果；then_skip=true 后续返回 Skipped，false 重放原结果。
+    // 4. RunOnce: remembers the result after first completion; then_skip=true returns Skipped on later calls, false replays the original result.
     let once_calls = Arc::new(AtomicUsize::new(0));
     let mut run_once_skip = TreeBuilder::new()
         .build(run_once(true).child(node(CountingAction::new("once", &once_calls, &log))))?;
@@ -143,7 +143,7 @@ fn main() -> Result<(), Error> {
         once_replay_calls.load(Ordering::SeqCst)
     );
 
-    // 5. Timeout：基于注入时钟；超时后 halt 子节点并返回 Failure。
+    // 5. Timeout: uses the injected clock; on timeout, halts the child and returns Failure.
     let clock = ManualClock::new();
     let mut timeout_tree = TreeBuilder::new()
         .with_clock(Box::new(clock.clone()))
@@ -153,7 +153,7 @@ fn main() -> Result<(), Error> {
     let after = timeout_tree.tick_once()?;
     println!("Timeout(50ms): before={before:?}, after 50ms={after:?}");
 
-    // 6. Delay：等待指定时间后才首次 tick 子节点。
+    // 6. Delay: waits the specified time before first ticking the child.
     let delay_clock = ManualClock::new();
     let delay_calls = Arc::new(AtomicUsize::new(0));
     let mut delay_tree = TreeBuilder::new()
@@ -171,7 +171,7 @@ fn main() -> Result<(), Error> {
         delay_calls.load(Ordering::SeqCst)
     );
 
-    // 7. Finally：无论主节点成功还是失败都执行清理子节点（第二个子节点）。
+    // 7. Finally: runs the cleanup child (second child) whether the main child succeeds or fails.
     let cleanup_log = Arc::new(Mutex::new(Vec::new()));
     let cleanup_calls = Arc::new(AtomicUsize::new(0));
     let mut finally_tree = TreeBuilder::new().build(
@@ -190,7 +190,7 @@ fn main() -> Result<(), Error> {
         cleanup_log.lock().unwrap()
     );
 
-    // 8. ManualSelector：通过 selection 字面量/黑板指针选择子节点。
+    // 8. ManualSelector: selects a child via a selection literal or blackboard pointer.
     let mut selector = TreeBuilder::new().build(
         manual_selector(false, "1")
             .named("selector")

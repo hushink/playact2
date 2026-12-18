@@ -1,8 +1,8 @@
-//! 脚本运行时值类型。
+//! Script runtime value types.
 
-/// 脚本表达式求值结果。
+/// Script expression evaluation result.
 ///
-/// 布尔值以整型 `0`/`1` 表示（与上游脚本语义一致）。
+/// Booleans are represented as integers `0`/`1` (consistent with upstream script semantics).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptValue {
     Int(i64),
@@ -11,7 +11,7 @@ pub enum ScriptValue {
 }
 
 impl ScriptValue {
-    /// 转换为逻辑真值：非零数值、非空字符串为真；NaN 为假。
+    /// Converts to logical truthiness: non-zero numbers and non-empty strings are true; NaN is false.
     pub fn truthy(&self) -> bool {
         match self {
             ScriptValue::Int(value) => *value != 0,
@@ -20,7 +20,7 @@ impl ScriptValue {
         }
     }
 
-    /// 脚本类型名（`int` / `double` / `string`）。
+    /// Script type name (`int` / `double` / `string`).
     pub fn type_name(&self) -> &'static str {
         match self {
             ScriptValue::Int(_) => "int",
@@ -29,7 +29,7 @@ impl ScriptValue {
         }
     }
 
-    /// 整型值；非整型返回 `None`。
+    /// Integer value; returns `None` for non-integers.
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             ScriptValue::Int(value) => Some(*value),
@@ -37,7 +37,7 @@ impl ScriptValue {
         }
     }
 
-    /// 数值（整型自动提升为 `f64`）；非数值返回 `None`。
+    /// Numeric value (integers are promoted to `f64` automatically); returns `None` for non-numbers.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             ScriptValue::Int(value) => Some(*value as f64),
@@ -46,7 +46,7 @@ impl ScriptValue {
         }
     }
 
-    /// 字符串值；非字符串返回 `None`。
+    /// String value; returns `None` for non-strings.
     pub fn as_str(&self) -> Option<&str> {
         match self {
             ScriptValue::String(value) => Some(value),

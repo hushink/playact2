@@ -1,12 +1,14 @@
 # playact2-script
 
-`playact2` 的脚本表达式引擎与节点 crate，提供类 BehaviorTree.CPP 脚本语法、黑板适配、脚本动作/条件节点、XML 前后置条件编译与可配置 `TestNode`。
+English | [简体中文](README.zh-CN.md)
 
-[仓库总览](../../README.md) · [核心 crate](../playact2/README.md) · [脚本设计文档](../../docs/design/scripting.md) · [前后置条件](../../docs/design/conditions.md) · [TestNode](../../docs/design/test-node.md)
+Script expression engine and node crate for `playact2`, providing BehaviorTree.CPP-style script syntax, blackboard adaptation, script action/condition nodes, XML pre/post condition compilation, and a configurable `TestNode`.
 
-## 安装与快速开始
+[Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [Scripting Design Document](https://github.com/hushink/playact2/blob/main/docs/design/scripting.md) · [Pre/Post Conditions](https://github.com/hushink/playact2/blob/main/docs/design/conditions.md) · [TestNode](https://github.com/hushink/playact2/blob/main/docs/design/test-node.md)
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用：
+## Installation and Quick Start
+
+Prerequisites: Rust 1.95 or newer (edition 2024). Currently referenced via path dependencies:
 
 ```toml
 [dependencies]
@@ -14,7 +16,7 @@ playact2 = { path = "path/to/playact2/crates/playact2" }
 playact2-script = { path = "path/to/playact2/crates/playact2-script" }
 ```
 
-在 `seq()` 中使用 `ScriptNode` 写入黑板、用 `ScriptConditionNode` 读取枚举常量与黑板变量：
+Use `ScriptNode` in `seq()` to write to the blackboard, and `ScriptConditionNode` to read enum constants and blackboard variables:
 
 ```rust
 use std::sync::Arc;
@@ -50,22 +52,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-在仓库根目录运行示例：
+Run the example from the repository root:
 
 ```bash
 cargo run -p playact2-script --example script_nodes
 ```
 
-## 能力概览
+## Capabilities Overview
 
-- **表达式引擎**：字面量（整数、十六进制、浮点/指数、布尔、字符串转义）、`;` 语句序列、`:=` 创建或更新变量、`=` 与复合赋值（要求变量已存在）、算术/位运算/比较/逻辑/三元/`..` 拼接、`//` 与 `/* ... */` 注释、`@` 前缀标识符。
-- **函数与枚举**：内置 `abs`、`min`、`max`、`int`、`double`、`string`；`ScriptFunctions` / `ScriptEnv::call_function` 支持共享自定义函数；`ScriptEnums` 提供枚举常量表。
-- **节点与工厂集成**：`ScriptNode`、`ScriptConditionNode`、`PreconditionNode`、`TestNode`/`TestNodeConfig`；`ScriptFactoryExt` 便捷注册与 TestNode JSON 替换规则。脚本写入触发黑板观察者事件。
-- **前后置条件**：`ScriptConditionCompiler` 将 XML 条件属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）编译为 Guard/Hook；在 `playact2-xml` 中通过 `XmlLoader::with_script_conditions()` 启用。
-- **边界**：变量类型由黑板条目决定且保持不变；嵌套深度上限 128、运算符数上限 256。
+- **Expression engine**: literals (integers, hexadecimal, floating-point/exponential, booleans, string escapes), `;` statement sequences, `:=` to create or update variables, `=` and compound assignment (which require the variable to exist), arithmetic/bitwise/comparison/logical/ternary/`..` concatenation, `//` and `/* ... */` comments, and `@`-prefixed identifiers.
+- **Functions and enums**: built-in `abs`, `min`, `max`, `int`, `double`, and `string`; `ScriptFunctions` / `ScriptEnv::call_function` support shared custom functions; `ScriptEnums` provides an enum constant table.
+- **Nodes and factory integration**: `ScriptNode`, `ScriptConditionNode`, `PreconditionNode`, `TestNode`/`TestNodeConfig`; `ScriptFactoryExt` for convenient registration and TestNode JSON replacement rules. Script writes trigger blackboard observer events.
+- **Pre/post conditions**: `ScriptConditionCompiler` compiles XML condition attributes (`_failureIf`, `_successIf`, `_skipIf`, `_while`, `_onlyIf`, `_onStart`, `_onSuccess`, `_onFailure`, `_onHalted`, `_post`) into Guards/Hooks; enabled in `playact2-xml` via `XmlLoader::with_script_conditions()`.
+- **Limits**: variable types are determined by the blackboard entry and never change; nesting depth is capped at 128 and operator count at 256.
 
-## 相关文档与许可
+## Related Documentation and License
 
-完整语法与案例见[使用指南](../../docs/usage.md)第 12 节；XML 集成见[XML 加载器文档](../../docs/design/xml-loader.md)。
+For the full syntax and examples, see Section 12 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md); for XML integration, see the [XML Loader Document](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.md).
 
-Apache-2.0 许可，详见 [LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)。
+Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).

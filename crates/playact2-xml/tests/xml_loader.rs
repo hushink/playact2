@@ -290,11 +290,11 @@ fn include_resolution_relative_to_including_file_and_cycle_safe() {
     let mut tree = factory.instantiate_tree(&def).unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 
-    // with_base_dir 解析文本中的 include
+    // with_base_dir resolves includes in text
     let def2 = XmlLoader::with_base_dir(&dir).load(root_xml).unwrap();
     assert_eq!(def2, def);
 
-    // 自包含循环不会无限递归
+    // A self-include cycle does not recurse infinitely
     let self_path = dir.join("self.xml");
     fs::write(
         &self_path,

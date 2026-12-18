@@ -115,7 +115,7 @@ fn parallel_all_supports_negative_threshold_and_reports_impossible_threshold() {
     let (fail2, _) = ScriptNode::leaf(&[Status::Failure]);
     let (ok, _) = ScriptNode::leaf(&[Status::Success]);
 
-    // -1 等价于全部子节点都失败才失败（3 个子节点 -> 3）。
+    // -1 means failure only if all children fail (3 children -> 3).
     let mut tree = TreeBuilder::new()
         .build(
             node(ParallelAll::new(-1))
@@ -238,7 +238,7 @@ fn switch_default_case_and_numeric_string_equality() {
     assert_eq!(second_handle.ticks(), 0);
     assert_eq!(default_handle.ticks(), 0);
 
-    // 缺省变量（未设置）时执行 default 子节点；尾随字符不匹配数字 case。
+    // A missing variable (not set) runs the default child; trailing characters do not match a numeric case.
     let switch = Switch2::from_port_values(&[
         port("variable", "{missing_var}"),
         port("case_1", "1"),
@@ -333,7 +333,7 @@ fn switch_validates_child_count_and_supports_switch3_to_switch6() {
         .unwrap_err();
     assert!(err.to_string().contains("Switch2"), "{err}");
 
-    // Switch3 使用字面量端口；case_2 命中第二个子节点。
+    // Switch3 uses literal ports; case_2 matches the second child.
     let switch = Switch3::from_port_values(&[
         port("variable", "beta"),
         port("case_1", "alpha"),
@@ -360,7 +360,7 @@ fn switch_validates_child_count_and_supports_switch3_to_switch6() {
     assert_eq!(c_handle.ticks(), 0);
     assert_eq!(d_handle.ticks(), 0);
 
-    // Switch4/5/6 可构造并正确校验子节点数量。
+    // Switch4/5/6 can be constructed and validate their child counts correctly.
     let _ = Switch4::from_port_values(&[port("variable", "x")]).unwrap();
     let _ = Switch5::from_port_values(&[port("variable", "x")]).unwrap();
     let _ = Switch6::from_port_values(&[port("variable", "x")]).unwrap();

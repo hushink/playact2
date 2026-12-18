@@ -202,7 +202,7 @@ fn timeout_resets_timer_after_completion_and_respects_clock_across_ticks() {
         .unwrap();
 
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
-    // 完成后的长时间间隔不应触发超时：下一次 tick 才重新开始计时
+    // A long interval after completion must not trigger a timeout: timing restarts only on the next tick.
     clock.advance(Duration::from_millis(100));
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     clock.advance(Duration::from_millis(49));
@@ -256,7 +256,7 @@ fn delay_waits_before_ticking_child() {
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(child_h.ticks(), 1);
 
-    // 完成后重新开始延迟
+    // Restarts the delay after completion.
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     assert_eq!(child_h.ticks(), 1);
 }
@@ -486,7 +486,7 @@ fn advanced_nodes_register_and_instantiate_from_definition() {
         Some("false")
     );
 
-    // 通过定义构造：RunOnce(then_skip 默认 true) + AlwaysSuccess
+    // Constructed from a definition: RunOnce (then_skip defaults to true) + AlwaysSuccess
     let def = NodeDef::new("RunOnce")
         .with_instance_name("once")
         .with_child(NodeDef::new("AlwaysSuccess").with_instance_name("body"));
@@ -496,7 +496,7 @@ fn advanced_nodes_register_and_instantiate_from_definition() {
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
 
-    // Delay(0) + AlwaysSuccess 立即完成
+    // Delay(0) + AlwaysSuccess completes immediately.
     let def = NodeDef::new("Delay")
         .with_instance_name("d")
         .with_port("delay_msec", "0")

@@ -1,5 +1,5 @@
-//! 装饰器节点：Inverter、ForceSuccess、ForceFailure、Repeat、RetryUntilSuccessful、SubTree
-//! （语义对照 BehaviorTree.CPP 4.11.2）。
+//! Decorator nodes: Inverter, ForceSuccess, ForceFailure, Repeat, RetryUntilSuccessful, SubTree
+//! (semantics aligned with BehaviorTree.CPP 4.11.2).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -22,7 +22,14 @@ impl Inverter {
 
 impl Node for Inverter {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Success => {
                 ctx.halt_child(0)?;
                 Ok(Status::Failure)
@@ -56,7 +63,14 @@ impl ForceSuccess {
 
 impl Node for ForceSuccess {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Success | TickOutcome::Failure => {
                 ctx.halt_child(0)?;
                 Ok(Status::Success)
@@ -86,7 +100,14 @@ impl ForceFailure {
 
 impl Node for ForceFailure {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Success | TickOutcome::Failure => {
                 ctx.halt_child(0)?;
                 Ok(Status::Failure)
@@ -112,7 +133,7 @@ pub struct Repeat {
 }
 
 impl Repeat {
-    /// `num_cycles` 为 -1 表示无限循环（需配合异步/可中断子节点使用）。
+    /// `num_cycles` of -1 means infinite looping (use with asynchronous/interruptible children).
     pub fn new(num_cycles: i32) -> Self {
         Self {
             num_cycles: Input::new(Key::new("num_cycles")).with_default(num_cycles),
@@ -133,6 +154,7 @@ impl Node for Repeat {
                 Ok(outcome) => outcome,
                 Err(err) => {
                     self.repeat_count = 0;
+                    let _ = ctx.halt_child(0);
                     return Err(err);
                 }
             };
@@ -175,7 +197,7 @@ pub struct RetryUntilSuccessful {
 }
 
 impl RetryUntilSuccessful {
-    /// `num_attempts` 为 -1 表示无限重试（需配合异步/可中断子节点使用）。
+    /// `num_attempts` of -1 means retry indefinitely (use with asynchronous/interruptible children).
     pub fn new(num_attempts: i32) -> Self {
         Self {
             max_attempts: Input::new(Key::new("num_attempts")).with_default(num_attempts),
@@ -186,7 +208,7 @@ impl RetryUntilSuccessful {
 
 impl Node for RetryUntilSuccessful {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        let max_attempts = self.max_attempts.get(ctx)?;
+        let mut max_attempts = self.max_attempts.get(ctx)?;
         loop {
             let do_loop = self.try_count < max_attempts || max_attempts == -1;
             if !do_loop {
@@ -196,6 +218,7 @@ impl Node for RetryUntilSuccessful {
                 Ok(outcome) => outcome,
                 Err(err) => {
                     self.try_count = 0;
+                    let _ = ctx.halt_child(0);
                     return Err(err);
                 }
             };
@@ -208,6 +231,7 @@ impl Node for RetryUntilSuccessful {
                 TickOutcome::Failure => {
                     self.try_count += 1;
                     ctx.halt_child(0)?;
+                    max_attempts = self.max_attempts.get(ctx)?;
                 }
                 TickOutcome::Running => return Ok(Status::Running),
                 TickOutcome::Skipped => {
@@ -250,7 +274,14 @@ impl SubTree {
 
 impl Node for SubTree {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Success => {
                 ctx.halt_child(0)?;
                 Ok(Status::Success)
@@ -273,7 +304,7 @@ impl Node for SubTree {
     }
 }
 
-/// 只执行一次子节点；完成后默认跳过，或按配置重复返回首次完成的状态。
+/// Runs the child once; after completion, skips by default or repeatedly returns the first completion status if configured.
 #[derive(Debug)]
 pub struct RunOnce {
     pub(crate) then_skip: Input<bool>,
@@ -307,7 +338,14 @@ impl Node for RunOnce {
                 self.returned_status.unwrap_or(Status::Skipped)
             });
         }
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Running => Ok(Status::Running),
             TickOutcome::Success => {
                 self.already_ticked = true;
@@ -334,7 +372,7 @@ impl Node for RunOnce {
     }
 }
 
-/// 持续 tick 子节点：子节点 Success 时复位并返回 Running，Failure 时返回 Failure。
+/// Keeps ticking the child: resets and returns Running when the child returns Success, and returns Failure when it returns Failure.
 #[derive(Debug, Default)]
 pub struct KeepRunningUntilFailure;
 
@@ -346,7 +384,14 @@ impl KeepRunningUntilFailure {
 
 impl Node for KeepRunningUntilFailure {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Failure => {
                 ctx.halt_child(0)?;
                 Ok(Status::Failure)
@@ -369,7 +414,7 @@ impl Node for KeepRunningUntilFailure {
     }
 }
 
-/// 超时装饰器：基于注入的 `Clock` 在 tick 边界检查超时并 halt 子节点（同步模型中不能抢占正在执行的 tick）。
+/// Timeout decorator: uses the injected `Clock` to check for a timeout at tick boundaries and halts the child (in the synchronous model it cannot preempt an in-progress tick).
 #[derive(Debug)]
 pub struct Timeout {
     pub(crate) msec: Input<u64>,
@@ -390,7 +435,11 @@ impl Node for Timeout {
         let msec = self.msec.get(ctx)?;
         let now = ctx.clock().now();
         let start = if msec > 0 {
-            Some(*self.started_at.get_or_insert(now))
+            let start = self.started_at.get_or_insert(now);
+            if now < *start {
+                *start = now;
+            }
+            Some(*start)
         } else {
             self.started_at = None;
             None
@@ -402,18 +451,29 @@ impl Node for Timeout {
             ctx.halt_child(0)?;
             return Ok(Status::Failure);
         }
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.started_at = None;
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Running => {
                 let now = ctx.clock().now();
-                if let Some(start) = start
-                    && now.duration_since(start) >= Duration::from_millis(msec)
-                {
-                    self.started_at = None;
-                    ctx.halt_child(0)?;
-                    Ok(Status::Failure)
-                } else {
-                    Ok(Status::Running)
+                if let Some(start) = start {
+                    if now < start {
+                        self.started_at = Some(now);
+                        return Ok(Status::Running);
+                    }
+                    if now.duration_since(start) >= Duration::from_millis(msec) {
+                        self.started_at = None;
+                        ctx.halt_child(0)?;
+                        return Ok(Status::Failure);
+                    }
                 }
+                Ok(Status::Running)
             }
             TickOutcome::Success => {
                 self.started_at = None;
@@ -442,7 +502,7 @@ impl Node for Timeout {
     }
 }
 
-/// 延迟装饰器：等待 `msec` 后才首次 tick 子节点（基于注入的 `Clock`）。
+/// Delay decorator: waits `msec` before first ticking the child (based on the injected `Clock`).
 #[derive(Debug)]
 pub struct Delay {
     pub(crate) msec: Input<u64>,
@@ -465,12 +525,23 @@ impl Node for Delay {
         if msec == 0 {
             self.started_at = None;
         } else {
-            let start = *self.started_at.get_or_insert(now);
-            if now.duration_since(start) < Duration::from_millis(msec) {
+            let start = self.started_at.get_or_insert(now);
+            if now < *start {
+                *start = now;
+            }
+            if now.duration_since(*start) < Duration::from_millis(msec) {
                 return Ok(Status::Running);
             }
         }
-        match ctx.tick_child(0)? {
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.started_at = None;
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
+        match outcome {
             TickOutcome::Running => Ok(Status::Running),
             TickOutcome::Success => {
                 self.started_at = None;
@@ -519,7 +590,14 @@ impl EntryUpdatedDecorator {
 
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         if self.still_executing_child {
-            let outcome = ctx.tick_child(0)?;
+            let outcome = match ctx.tick_child(0) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.still_executing_child = false;
+                    let _ = ctx.halt_child(0);
+                    return Err(err);
+                }
+            };
             self.still_executing_child = outcome == TickOutcome::Running;
             return Ok(Status::from(outcome));
         }
@@ -533,7 +611,14 @@ impl EntryUpdatedDecorator {
             return Ok(self.if_not_updated);
         }
 
-        let outcome = ctx.tick_child(0)?;
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.still_executing_child = false;
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
         self.still_executing_child = outcome == TickOutcome::Running;
         Ok(Status::from(outcome))
     }
@@ -788,7 +873,14 @@ where
             }
         }
 
-        let outcome = ctx.tick_child(0)?;
+        let outcome = match ctx.tick_child(0) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.reset_activation();
+                let _ = ctx.halt_child(0);
+                return Err(err);
+            }
+        };
         self.child_running = outcome == TickOutcome::Running;
         match outcome {
             TickOutcome::Running => Ok(Status::Running),

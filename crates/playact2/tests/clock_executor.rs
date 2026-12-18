@@ -317,7 +317,7 @@ fn async_action_node_adapter_contract() {
     assert_eq!(adapter.tick(&mut ctx).unwrap(), Status::Success);
     assert!(!cancelled_seen.load(Ordering::SeqCst));
 
-    // halt 调用 cancel，并让任务观察到取消令牌
+    // halt calls cancel and lets the task observe the cancellation token
     let completed = Arc::new(AtomicBool::new(false));
     let cancelled_seen = Arc::new(AtomicBool::new(false));
     let cancels = Arc::new(AtomicUsize::new(0));

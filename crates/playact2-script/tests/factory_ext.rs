@@ -25,7 +25,7 @@ fn register_script_nodes_binds_shared_enums_for_definition_loading() {
     for name in ["Script", "ScriptCondition", "Precondition", "TestNode"] {
         assert!(factory.contains(name), "missing {name}");
     }
-    // 重复注册按默认选项报错。
+    // Duplicate registration errors with the default options.
     assert!(
         factory
             .register_script_nodes(Some(Arc::clone(&enums)))

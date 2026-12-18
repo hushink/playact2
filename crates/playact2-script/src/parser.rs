@@ -1,19 +1,29 @@
-//! 脚本词法分析与递归下降解析。
+//! Script lexing and recursive-descent parsing.
 
 use crate::ScriptError;
 
 pub(crate) const MAX_DEPTH: usize = 128;
 pub(crate) const MAX_OPS: usize = 256;
+const MAX_SOURCE_BYTES: usize = 256 * 1024;
+const MAX_TOKENS: usize = 4096;
+const MAX_STATEMENTS: usize = 256;
+const MAX_ARGS: usize = 64;
+const MAX_STRING_BYTES: usize = 64 * 1024;
 
-/// 已解析的脚本程序（可重复求值）。
+/// Parsed script program (can be evaluated repeatedly).
 #[derive(Debug, Clone)]
 pub struct Script {
     pub(crate) statements: Vec<Expr>,
 }
 
 impl Script {
-    /// 解析脚本源码；语法错误或超过复杂度限制（嵌套深度 128、运算符数 256）时返回错误。
+    /// Parses script source; returns an error on syntax errors or exceeding complexity limits (nesting depth 128, operator count 256).
     pub fn parse(source: &str) -> Result<Self, ScriptError> {
+        if source.len() > MAX_SOURCE_BYTES {
+            return Err(ScriptError::parse(format!(
+                "script source exceeds size limit ({MAX_SOURCE_BYTES} bytes)"
+            )));
+        }
         let tokens = lex(source)?;
         let mut parser = Parser::new(tokens);
         let statements = parser.parse_program()?;
@@ -21,7 +31,7 @@ impl Script {
     }
 }
 
-/// 解析并校验脚本（不执行）。
+/// Parses and validates a script (without executing it).
 pub fn validate_script(source: &str) -> Result<(), ScriptError> {
     Script::parse(source).map(|_| ())
 }
@@ -146,6 +156,11 @@ fn lex(source: &str) -> Result<Vec<Token>, ScriptError> {
     loop {
         let token = lexer.next_token()?;
         let done = matches!(token, Token::Eof);
+        if tokens.len() >= MAX_TOKENS {
+            return Err(ScriptError::parse(format!(
+                "script token limit ({MAX_TOKENS}) exceeded"
+            )));
+        }
         tokens.push(token);
         if done {
             return Ok(tokens);
@@ -334,6 +349,11 @@ impl<'a> Lexer<'a> {
             if byte == quote {
                 result.push_str(&self.source[chunk_start..self.pos]);
                 self.pos += 1;
+                if result.len() > MAX_STRING_BYTES {
+                    return Err(ScriptError::parse(format!(
+                        "string literal exceeds length limit ({MAX_STRING_BYTES} bytes)"
+                    )));
+                }
                 return Ok(Token::Str(result));
             }
             if byte == b'\\' {
@@ -450,9 +470,11 @@ impl<'a> Lexer<'a> {
                     "invalid hexadecimal literal at byte {start}"
                 )));
             }
+            let trailing_dot = self.peek_byte() == Some(b'.') && self.byte_at(1) != Some(b'.');
             if self
                 .peek_byte()
-                .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.')
+                .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                || trailing_dot
             {
                 return Err(ScriptError::parse(format!(
                     "invalid character in numeric literal at byte {}",
@@ -566,7 +588,12 @@ impl Parser {
                 self.bump();
                 continue;
             }
-            statements.push(self.parse_expr(0)?);
+            if statements.len() >= MAX_STATEMENTS {
+                return Err(ScriptError::parse(format!(
+                    "script statement limit ({MAX_STATEMENTS}) exceeded"
+                )));
+            }
+            statements.push(self.parse_expression(0)?);
             if matches!(self.peek(), Token::Semi) {
                 self.bump();
             } else if !matches!(self.peek(), Token::Eof) {
@@ -582,19 +609,33 @@ impl Parser {
         Ok(statements)
     }
 
-    fn parse_expr(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        check_depth(depth)?;
-        self.parse_assign(depth)
-    }
-
-    fn parse_assign(&mut self, depth: usize) -> Result<Expr, ScriptError> {
+    fn parse_expression(&mut self, depth: usize) -> Result<Expr, ScriptError> {
         check_depth(depth)?;
         if let Some((name, op)) = self.take_assignment() {
             self.count_op()?;
-            let rhs = self.parse_assign(depth + 1)?;
+            let rhs = self.parse_expression(depth + 1)?;
             return Ok(Expr::Assign(op, name, Box::new(rhs)));
         }
-        self.parse_ternary(depth)
+        let condition = self.parse_binary(depth, 1)?;
+        if !matches!(self.peek(), Token::Question) {
+            return Ok(condition);
+        }
+        self.bump();
+        self.count_op()?;
+        let then_branch = self.parse_expression(depth + 1)?;
+        if !matches!(self.peek(), Token::Colon) {
+            return Err(ScriptError::parse(format!(
+                "expected ':' in ternary expression, found {:?}",
+                self.peek()
+            )));
+        }
+        self.bump();
+        let else_branch = self.parse_expression(depth + 1)?;
+        Ok(Expr::Ternary(
+            Box::new(condition),
+            Box::new(then_branch),
+            Box::new(else_branch),
+        ))
     }
 
     fn take_assignment(&mut self) -> Option<(String, AssignOp)> {
@@ -619,154 +660,71 @@ impl Parser {
         Some((name, op))
     }
 
-    fn parse_ternary(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let condition = self.parse_or(depth)?;
-        if !matches!(self.peek(), Token::Question) {
-            return Ok(condition);
-        }
-        self.bump();
-        self.count_op()?;
-        let then_branch = self.parse_expr(depth + 1)?;
-        if !matches!(self.peek(), Token::Colon) {
-            return Err(ScriptError::parse(format!(
-                "expected ':' in ternary expression, found {:?}",
-                self.peek()
-            )));
-        }
-        self.bump();
-        let else_branch = self.parse_ternary(depth + 1)?;
-        Ok(Expr::Ternary(
-            Box::new(condition),
-            Box::new(then_branch),
-            Box::new(else_branch),
-        ))
-    }
-
-    fn parse_or(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_and(depth)?;
-        while matches!(self.peek(), Token::OrOr) {
-            self.bump();
-            self.count_op()?;
-            let right = self.parse_and(depth)?;
-            left = Expr::Binary(BinaryOp::Or, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn parse_and(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_comparison(depth)?;
-        while matches!(self.peek(), Token::AndAnd) {
-            self.bump();
-            self.count_op()?;
-            let right = self.parse_comparison(depth)?;
-            left = Expr::Binary(BinaryOp::And, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn parse_comparison(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut operands = vec![self.parse_bit_or(depth)?];
-        let mut ops = Vec::new();
-        loop {
-            let op = match self.peek() {
-                Token::EqEq => BinaryOp::Eq,
-                Token::NotEq => BinaryOp::Ne,
-                Token::Lt => BinaryOp::Lt,
-                Token::Le => BinaryOp::Le,
-                Token::Gt => BinaryOp::Gt,
-                Token::Ge => BinaryOp::Ge,
-                _ => break,
-            };
-            self.bump();
-            self.count_op()?;
-            ops.push(op);
-            operands.push(self.parse_bit_or(depth)?);
-        }
-        if ops.len() <= 1 {
-            let mut operands = operands.into_iter();
-            let first = operands.next().expect("first comparison operand");
-            Ok(match ops.pop() {
-                Some(op) => Expr::Binary(
-                    op,
-                    Box::new(first),
-                    Box::new(operands.next().expect("second comparison operand")),
-                ),
-                None => first,
-            })
-        } else {
-            Ok(Expr::CompareChain(operands, ops))
-        }
-    }
-
-    fn parse_bit_or(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_bit_and(depth)?;
-        loop {
-            let op = match self.peek() {
-                Token::Pipe => BinaryOp::BitOr,
-                Token::Caret => BinaryOp::BitXor,
-                _ => break,
-            };
-            self.bump();
-            self.count_op()?;
-            let right = self.parse_bit_and(depth)?;
-            left = Expr::Binary(op, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn parse_bit_and(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_concat(depth)?;
-        while matches!(self.peek(), Token::Amp) {
-            self.bump();
-            self.count_op()?;
-            let right = self.parse_concat(depth)?;
-            left = Expr::Binary(BinaryOp::BitAnd, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn parse_concat(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_additive(depth)?;
-        while matches!(self.peek(), Token::DotDot) {
-            self.bump();
-            self.count_op()?;
-            let right = self.parse_additive(depth)?;
-            left = Expr::Binary(BinaryOp::Concat, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn parse_additive(&mut self, depth: usize) -> Result<Expr, ScriptError> {
-        let mut left = self.parse_multiplicative(depth)?;
-        loop {
-            let op = match self.peek() {
-                Token::Plus => BinaryOp::Add,
-                Token::Minus => BinaryOp::Sub,
-                _ => break,
-            };
-            self.bump();
-            self.count_op()?;
-            let right = self.parse_multiplicative(depth)?;
-            left = Expr::Binary(op, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn parse_multiplicative(&mut self, depth: usize) -> Result<Expr, ScriptError> {
+    /// Precedence levels: `||` < `&&` < comparisons < `| ^` < `&` < `..` < `+ -` < `* / %` < unary.
+    fn parse_binary(&mut self, depth: usize, min_prec: u8) -> Result<Expr, ScriptError> {
         let mut left = self.parse_unary(depth)?;
-        loop {
-            let op = match self.peek() {
-                Token::Star => BinaryOp::Mul,
-                Token::Slash => BinaryOp::Div,
-                Token::Percent => BinaryOp::Rem,
-                _ => break,
-            };
+        while let Some((op, prec)) = self.peek_binary_op() {
+            if prec < min_prec {
+                break;
+            }
+            if prec == 3 {
+                let mut operands = vec![left];
+                let mut ops = Vec::new();
+                while let Some(op) = self.peek_comparison_op() {
+                    self.bump();
+                    self.count_op()?;
+                    ops.push(op);
+                    operands.push(self.parse_binary(depth, prec + 1)?);
+                }
+                left = if ops.len() == 1 {
+                    let mut operands = operands.into_iter();
+                    let first = operands.next().expect("first comparison operand");
+                    let op = ops.pop().expect("comparison operator");
+                    let second = operands.next().expect("second comparison operand");
+                    Expr::Binary(op, Box::new(first), Box::new(second))
+                } else {
+                    Expr::CompareChain(operands, ops)
+                };
+                continue;
+            }
             self.bump();
             self.count_op()?;
-            let right = self.parse_unary(depth)?;
+            let right = self.parse_binary(depth, prec + 1)?;
             left = Expr::Binary(op, Box::new(left), Box::new(right));
         }
         Ok(left)
+    }
+
+    fn peek_binary_op(&self) -> Option<(BinaryOp, u8)> {
+        if let Some(op) = self.peek_comparison_op() {
+            return Some((op, 3));
+        }
+        Some(match self.peek() {
+            Token::OrOr => (BinaryOp::Or, 1),
+            Token::AndAnd => (BinaryOp::And, 2),
+            Token::Pipe => (BinaryOp::BitOr, 4),
+            Token::Caret => (BinaryOp::BitXor, 4),
+            Token::Amp => (BinaryOp::BitAnd, 5),
+            Token::DotDot => (BinaryOp::Concat, 6),
+            Token::Plus => (BinaryOp::Add, 7),
+            Token::Minus => (BinaryOp::Sub, 7),
+            Token::Star => (BinaryOp::Mul, 8),
+            Token::Slash => (BinaryOp::Div, 8),
+            Token::Percent => (BinaryOp::Rem, 8),
+            _ => return None,
+        })
+    }
+
+    fn peek_comparison_op(&self) -> Option<BinaryOp> {
+        Some(match self.peek() {
+            Token::EqEq => BinaryOp::Eq,
+            Token::NotEq => BinaryOp::Ne,
+            Token::Lt => BinaryOp::Lt,
+            Token::Le => BinaryOp::Le,
+            Token::Gt => BinaryOp::Gt,
+            Token::Ge => BinaryOp::Ge,
+            _ => return None,
+        })
     }
 
     fn parse_unary(&mut self, depth: usize) -> Result<Expr, ScriptError> {
@@ -796,7 +754,12 @@ impl Parser {
                     let mut args = Vec::new();
                     if !matches!(self.peek(), Token::RParen) {
                         loop {
-                            args.push(self.parse_expr(depth + 1)?);
+                            if args.len() >= MAX_ARGS {
+                                return Err(ScriptError::parse(format!(
+                                    "call argument limit ({MAX_ARGS}) exceeded"
+                                )));
+                            }
+                            args.push(self.parse_expression(depth + 1)?);
                             match self.peek() {
                                 Token::Comma => {
                                     self.bump();
@@ -818,7 +781,7 @@ impl Parser {
                 }
             }
             Token::LParen => {
-                let inner = self.parse_expr(depth + 1)?;
+                let inner = self.parse_expression(depth + 1)?;
                 if !matches!(self.peek(), Token::RParen) {
                     return Err(ScriptError::parse(format!(
                         "expected ')' but found {:?}",

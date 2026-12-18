@@ -111,7 +111,7 @@ fn breakpoint_on_node_state_pauses_and_notifies() {
         ControlNotification::State(state) if state.paused && state.breakpoints.len() == 1
     )));
 
-    // 不匹配的断点不会暂停
+    // A non-matching breakpoint does not pause
     let monitor2 = Monitor::new();
     let mut tree2 = TreeBuilder::new()
         .with_observer(Box::new(monitor2.observer()))
@@ -177,7 +177,7 @@ fn blackboard_edits_typed_inference_and_errors() {
     let mut control_rx = monitor.subscribe_control();
     let mut event_rx = monitor.subscribe();
 
-    // 已有 key：按已有类型推断
+    // Existing key: infer from the existing type
     monitor.queue_blackboard_edit(Some("r1".into()), "count", json!(7), None);
     monitor.apply_pending_commands(&mut tree);
     assert_eq!(
@@ -205,7 +205,7 @@ fn blackboard_edits_typed_inference_and_errors() {
                 && matches!(&change.kind, BlackboardChangeKind::Written(view) if view.downcast_ref::<u32>() == Some(&7))
     )));
 
-    // 新 key：显式指定类型
+    // New key: specify the type explicitly
     monitor.queue_blackboard_edit(None, "label", json!("hi"), Some("string".into()));
     monitor.apply_pending_commands(&mut tree);
     assert_eq!(
@@ -216,7 +216,7 @@ fn blackboard_edits_typed_inference_and_errors() {
         Some("hi")
     );
 
-    // 新 key 且未指定类型 -> 错误
+    // New key without a type -> error
     monitor.queue_blackboard_edit(Some("r2".into()), "missing", json!(1), None);
     monitor.apply_pending_commands(&mut tree);
     let notes = drain_control(&mut control_rx);
@@ -227,7 +227,7 @@ fn blackboard_edits_typed_inference_and_errors() {
                 && result.error.as_deref().is_some_and(|e| e.contains("value_type"))
     )));
 
-    // 已有 u32 但指定为 string -> 类型不匹配错误
+    // Existing u32 but string specified -> type mismatch error
     monitor.queue_blackboard_edit(
         Some("r3".into()),
         "count",
@@ -246,7 +246,7 @@ fn blackboard_edits_typed_inference_and_errors() {
         Some(7)
     );
 
-    // JSON 值类型无法反序列化 -> 错误
+    // JSON value cannot be deserialized to the type -> error
     monitor.queue_blackboard_edit(Some("r4".into()), "count", json!("nope"), None);
     monitor.apply_pending_commands(&mut tree);
     let notes = drain_control(&mut control_rx);

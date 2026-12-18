@@ -1,6 +1,6 @@
-//! playact2：类型安全、接口抽象先行的 Rust 行为树引擎库。
+//! playact2: a type-safe Rust behavior tree engine library with an abstraction-first interface.
 //!
-//! 公共抽象契约位于 [`api`]；真实运行时位于 [`Tree`] / [`TreeBuilder`]。
+//! Public abstraction contracts live in [`api`]; the concrete runtime lives in [`Tree`] / [`TreeBuilder`].
 
 extern crate self as playact2;
 

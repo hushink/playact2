@@ -198,7 +198,7 @@ async fn handshake_validation_errors_reject_bad_connections() {
     let monitor = Monitor::new();
     let server = TestServer::start(monitor, None).await;
 
-    // 协议版本不匹配
+    // Protocol version mismatch
     let mut ws = connect(server.addr).await;
     let bad_version = ClientEnvelope {
         protocol_version: 99,
@@ -212,7 +212,7 @@ async fn handshake_validation_errors_reject_bad_connections() {
         other => panic!("unexpected message: {other:?}"),
     }
 
-    // 第一条消息不是 hello
+    // First message is not hello
     let mut ws = connect(server.addr).await;
     send_client(&mut ws, ClientMessage::GetTree).await;
     let reply = recv_server(&mut ws).await.unwrap();
@@ -221,7 +221,7 @@ async fn handshake_validation_errors_reject_bad_connections() {
         other => panic!("unexpected message: {other:?}"),
     }
 
-    // 第一条消息不是合法 JSON
+    // First message is not valid JSON
     let mut ws = connect(server.addr).await;
     send_raw(&mut ws, "{not json").await;
     let reply = recv_server(&mut ws).await.unwrap();
@@ -289,7 +289,7 @@ async fn invalid_message_returns_error_without_closing() {
         other => panic!("unexpected message: {other:?}"),
     }
 
-    // 连接仍可用
+    // The connection is still usable
     send_client(&mut ws, ClientMessage::GetBlackboard).await;
     let reply = recv_server(&mut ws).await.unwrap();
     assert!(matches!(

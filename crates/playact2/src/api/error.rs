@@ -1,9 +1,11 @@
-//! 统一错误类型与节点执行错误。
+//! Unified error types and node execution errors.
 
 use std::error::Error as StdError;
 use std::fmt;
 
-/// 节点执行错误：可包裹任意用户错误，并可附带出错节点的完整路径。
+use crate::api::port::PortDirection;
+
+/// Node execution error: can wrap any user error and optionally carry the full path of the failing node.
 #[derive(Debug)]
 pub struct NodeError {
     node: Option<String>,
@@ -11,7 +13,7 @@ pub struct NodeError {
 }
 
 impl NodeError {
-    /// 从消息创建。
+    /// Creates an error from a message.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             node: None,
@@ -19,7 +21,7 @@ impl NodeError {
         }
     }
 
-    /// 包裹一个标准错误作为 source。
+    /// Wraps a standard error as the source.
     pub fn with_source<E>(source: E) -> Self
     where
         E: StdError + Send + Sync + 'static,
@@ -30,13 +32,13 @@ impl NodeError {
         }
     }
 
-    /// 附带出错节点的完整路径。
+    /// Attaches the full path of the failing node.
     pub fn at(mut self, path: impl Into<String>) -> Self {
         self.node = Some(path.into());
         self
     }
 
-    /// 已附带的节点路径。
+    /// The attached node path, if any.
     pub fn node(&self) -> Option<&str> {
         self.node.as_deref()
     }
@@ -68,28 +70,33 @@ impl fmt::Display for MessageError {
 
 impl StdError for MessageError {}
 
-/// 端口值语义错误。
+/// Port value semantic errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PortError {
-    /// `get()` 时黑板无值且没有默认值。
+    /// No value on the blackboard and no default value during `get()`.
     MissingValue { port: String },
-    /// `get_optional()` 时必填端口无值且没有默认值。
+    /// A required port has no value and no default value during `get_optional()`.
     MissingRequired { port: String },
-    /// 定义中提供了 manifest 未声明的端口。
+    /// The definition provides a port not declared in the manifest.
     UnknownPort { port: String },
-    /// 输出端口只接受 `{blackboard_key}` 指针，不接受字面量。
+    /// Output ports only accept `{blackboard_key}` pointers, not literals.
     LiteralNotAllowed { port: String },
-    /// 端口类型没有注册文本转换能力（`PortValue` / manifest `parse`）。
+    /// No text conversion is registered for the port type (`PortValue` / manifest `parse`).
     NoTextConverter {
         port: String,
         type_name: &'static str,
     },
-    /// 文本转换失败。
+    /// Text conversion failed.
     ParseFailed { port: String, message: String },
-    /// 转换器返回了错误的类型。
+    /// The converter returned a value of the wrong type.
     TypeMismatch {
         port: String,
         expected: &'static str,
+    },
+    /// The port direction does not allow this operation (e.g. calling `get` on an output-only port).
+    WrongDirection {
+        port: String,
+        expected: PortDirection,
     },
 }
 
@@ -116,13 +123,16 @@ impl fmt::Display for PortError {
                 f,
                 "port '{port}': converter returned a value not of type '{expected}'"
             ),
+            PortError::WrongDirection { port, expected } => {
+                write!(f, "port '{port}': operation requires a {} port", expected)
+            }
         }
     }
 }
 
 impl StdError for PortError {}
 
-/// 黑板类型错误。
+/// Blackboard type errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlackboardError {
     TypeMismatch {
@@ -149,7 +159,7 @@ impl fmt::Display for BlackboardError {
 
 impl StdError for BlackboardError {}
 
-/// 注册表错误。
+/// Registry errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RegistryError {
     DuplicateName { name: String },
@@ -169,7 +179,7 @@ impl fmt::Display for RegistryError {
 
 impl StdError for RegistryError {}
 
-/// 构建/结构错误（消息型）。
+/// Build/structure errors (message-based).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildError {
     message: String,
@@ -191,7 +201,7 @@ impl fmt::Display for BuildError {
 
 impl StdError for BuildError {}
 
-/// 外部格式加载错误（消息型）。
+/// External format loading errors (message-based).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoaderError {
     message: String,
@@ -213,7 +223,7 @@ impl fmt::Display for LoaderError {
 
 impl StdError for LoaderError {}
 
-/// 核心库统一公开错误枚举。
+/// Unified public error enum for the core library.
 #[derive(Debug)]
 pub enum Error {
     Port(PortError),

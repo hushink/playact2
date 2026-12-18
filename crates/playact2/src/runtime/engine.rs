@@ -1,4 +1,4 @@
-//! 真实运行时内核：按 docs/design/milestone-1-abstractions.md 第 4 节实现 tick/halt 状态机。
+//! Core runtime engine: implements the tick/halt state machine according to Section 4 of docs/design/milestone-1-abstractions.md.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
@@ -333,7 +333,17 @@ pub(crate) fn execute_tick(
                     Ok(result) => result,
                     Err(payload) => resume_unwind(payload),
                 };
-                Some(after_result?)
+                match after_result {
+                    Ok(status) => Some(status),
+                    Err(err) => {
+                        let had_path = err.node().is_some();
+                        let err = ensure_path(err, &full_path);
+                        if !had_path {
+                            emit_node_error(observers, clock, started_at, id, &err);
+                        }
+                        return Err(err);
+                    }
+                }
             } else {
                 None
             };
@@ -535,7 +545,18 @@ pub(crate) fn halt_node(
     slots[idx].node = Some(node);
     let halt_result = match halt_result {
         Ok(result) => result,
-        Err(payload) => resume_unwind(payload),
+        Err(payload) => {
+            set_state(
+                slots,
+                observers,
+                clock,
+                started_at,
+                tick_seq,
+                id,
+                NodeState::Idle,
+            );
+            resume_unwind(payload)
+        }
     };
 
     if let Err(err) = halt_result {
@@ -580,7 +601,18 @@ pub(crate) fn halt_node(
     slots[idx].hooks = hooks;
     let hook_result = match hook_result {
         Ok(result) => result,
-        Err(payload) => resume_unwind(payload),
+        Err(payload) => {
+            set_state(
+                slots,
+                observers,
+                clock,
+                started_at,
+                tick_seq,
+                id,
+                NodeState::Idle,
+            );
+            resume_unwind(payload)
+        }
     };
     if let Err(err) = hook_result {
         set_state(

@@ -1,5 +1,6 @@
-//! 节点注册表：静态 manifest + 构建函数（默认构造与端口感知构造）。
+//! Node registry: static manifest + build functions (default construction and port-aware construction).
 
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -34,14 +35,14 @@ pub(crate) struct NodeSubstitution {
     pub(crate) action: SubstitutionAction,
 }
 
-/// 注册选项。
+/// Registration options.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RegisterOptions {
-    /// 是否允许覆盖同名注册（默认 false：重名报错）。
+    /// Whether to allow replacing a registration with the same name (default false: duplicate names error).
     pub allow_replace: bool,
 }
 
-/// 已注册节点条目。
+/// Registered node entry.
 #[derive(Clone)]
 pub struct NodeRegistration {
     manifest: NodeManifestInfo,
@@ -50,17 +51,17 @@ pub struct NodeRegistration {
 }
 
 impl NodeRegistration {
-    /// 静态清单数据。
+    /// Static manifest data.
     pub fn manifest(&self) -> NodeManifestInfo {
         self.manifest
     }
 
-    /// 调用默认构建函数创建节点（等价于空的端口列表）。
+    /// Creates a node with the default build function (equivalent to an empty port list).
     pub fn build(&self) -> Result<Box<dyn Node>, Error> {
         (self.build)()
     }
 
-    /// 以原始端口值构造节点。
+    /// Constructs a node from raw port values.
     pub fn build_with_ports(&self, ports: &[PortValueDef]) -> Result<Box<dyn Node>, Error> {
         (self.ports_build)(ports)
     }
@@ -74,7 +75,7 @@ impl fmt::Debug for NodeRegistration {
     }
 }
 
-/// 节点注册表。
+/// Node registry.
 #[derive(Default)]
 pub struct Factory {
     entries: HashMap<String, NodeRegistration>,
@@ -106,12 +107,12 @@ impl Factory {
         Self::default()
     }
 
-    /// 设置前置/后置条件脚本编译器（用于实例化带 `_failureIf` 等保留属性的 NodeDef）。
+    /// Sets the precondition/postcondition script compiler (used to instantiate NodeDefs with reserved attributes such as `_failureIf`).
     pub fn set_condition_compiler(&mut self, compiler: Arc<dyn ConditionCompiler>) {
         self.condition_compiler = Some(compiler);
     }
 
-    /// 注册子树定义；`NodeDefKind::SubTreeRef { tree_id }` 在实例化时按 `def.id` 查找。
+    /// Registers a subtree definition; `NodeDefKind::SubTreeRef { tree_id }` is looked up by `def.id` during instantiation.
     pub fn register_tree_definition(&mut self, def: TreeDefinition) -> Result<(), LoaderError> {
         if self.tree_definitions.contains_key(&def.id) {
             return Err(LoaderError::new(format!(
@@ -123,44 +124,49 @@ impl Factory {
         Ok(())
     }
 
-    /// 查询已注册的子树定义。
+    /// Looks up a registered subtree definition.
     pub fn tree_definition(&self, id: &str) -> Option<&TreeDefinition> {
         self.tree_definitions.get(id)
     }
 
-    /// 按 ID 排序返回所有已注册子树定义 ID。
+    /// Returns all registered subtree definition IDs sorted by ID.
     pub fn tree_definition_ids(&self) -> Vec<&str> {
         let mut ids: Vec<&str> = self.tree_definitions.keys().map(String::as_str).collect();
         ids.sort_unstable();
         ids
     }
 
-    /// 移除已注册的子树定义；返回是否存在并被移除。
+    /// Removes a registered subtree definition; returns whether it existed and was removed.
     pub fn unregister_tree_definition(&mut self, id: &str) -> bool {
         self.tree_definitions.remove(id).is_some()
     }
 
-    /// 启用/禁用运行期 `SubTreeRef` 端口重映射（默认 false：带端口的 `SubTreeRef` 实例化时报错）。
+    /// Enables/disables runtime `SubTreeRef` port remapping (default false: instantiating a `SubTreeRef`
+    /// with ports errors).
     ///
-    /// 启用后，`SubTreeRef` 上的普通端口作为子树内 `{port}` 指针的重映射（值为 `{name}` 时映射到
-    /// 指针，其它为字面量）；嵌套子树的重映射会逐层复合。脚本条件属性不参与重映射。
+    /// When enabled, regular ports on a `SubTreeRef` act as remappings for `{port}` pointers inside the
+    /// subtree (a `{name}` value maps to a pointer, anything else is a literal); nested subtree remappings
+    /// compose layer by layer. Script condition attributes do not participate in remapping.
     pub fn set_runtime_subtree_remapping(&mut self, enabled: bool) {
         self.runtime_subtree_remapping = enabled;
     }
 
-    /// 启用/禁用运行期 `SubTree` 模型必填端口校验（默认 false）。
+    /// Enables/disables runtime required-port validation for `SubTree` models (default false).
     ///
-    /// 启用后，引用的子树定义若在其 `TreeNodesModel` 中为 `SubTree` 声明了没有 `default` 且未显式重映射的端口，
-    /// 实例化返回 `LoaderError`；有 `default` 的端口在启用运行期重映射时按默认值参与重映射。
+    /// When enabled, if a referenced subtree definition declares ports for `SubTree` in its
+    /// `TreeNodesModel` that have no `default` and are not explicitly remapped, instantiation returns
+    /// `LoaderError`; ports with a `default` participate in remapping with their default value when
+    /// runtime remapping is enabled.
     pub fn set_strict_subtree_ports(&mut self, enabled: bool) {
         self.strict_subtree_ports = enabled;
     }
 
-    /// 添加节点替换规则（按规则添加顺序匹配第一条）：`filter` 匹配节点实例名、注册名（ID）或
-    /// 带 `*`/`?` 通配符的完整路径。
+    /// Adds a node substitution rule (the first matching rule in insertion order wins): `filter` matches
+    /// the node instance name, registration name (ID), or full path with `*`/`?` wildcards.
     ///
-    /// 命中时使用 `build(原 NodeDef, 完整路径)` 构造替换节点；替换节点必须与原节点同 `NodeKind`，
-    /// 或为 `Action`/`Condition` 叶节点（此时不构建原节点的子节点）。
+    /// On a match, `build(original NodeDef, full path)` constructs the replacement node; the replacement
+    /// node must have the same `NodeKind` as the original node, or be an `Action`/`Condition` leaf node
+    /// (in which case the original node's children are not built).
     pub fn add_node_substitution<F>(&mut self, filter: impl Into<String>, build: F)
     where
         F: Fn(&NodeDef, &str) -> Result<Box<dyn Node>, Error> + Send + Sync + 'static,
@@ -171,7 +177,7 @@ impl Factory {
         });
     }
 
-    /// 添加节点类型替换规则：命中后以另一已注册节点类型构建（原端口按目标 manifest 过滤）。
+    /// Adds a node type substitution rule: on a match, builds with another registered node type (original ports are filtered by the target manifest).
     pub fn add_node_type_substitution(
         &mut self,
         filter: impl Into<String>,
@@ -183,7 +189,7 @@ impl Factory {
         });
     }
 
-    /// 清除所有节点替换规则。
+    /// Clears all node substitution rules.
     pub fn clear_node_substitutions(&mut self) {
         self.substitutions.clear();
     }
@@ -225,7 +231,7 @@ impl Factory {
         }
     }
 
-    /// 注册 `T`：名称与端口元数据来自 `T::MANIFEST`，实例由 `T::default()` 创建。
+    /// Registers `T`: the name and port metadata come from `T::MANIFEST`, and instances are created via `T::default()`.
     pub fn register<T>(&mut self) -> Result<(), RegistryError>
     where
         T: Node + NodeManifest + Default,
@@ -233,7 +239,7 @@ impl Factory {
         self.register_with::<T>(RegisterOptions::default())
     }
 
-    /// 带选项注册 `T`（可显式覆盖同名条目）。
+    /// Registers `T` with options (can explicitly replace an entry with the same name).
     pub fn register_with<T>(&mut self, options: RegisterOptions) -> Result<(), RegistryError>
     where
         T: Node + NodeManifest + Default,
@@ -245,7 +251,7 @@ impl Factory {
         )
     }
 
-    /// 以自定义构建函数注册；名称取自 `manifest.name`。
+    /// Registers with a custom build function; the name is taken from `manifest.name`.
     pub fn register_builder<F>(
         &mut self,
         manifest: NodeManifestInfo,
@@ -257,7 +263,7 @@ impl Factory {
         self.register_builder_with(manifest, build, RegisterOptions::default())
     }
 
-    /// 以自定义构建函数注册，并指定选项。
+    /// Registers with a custom build function and the given options.
     pub fn register_builder_with<F>(
         &mut self,
         manifest: NodeManifestInfo,
@@ -275,7 +281,7 @@ impl Factory {
         self.insert(manifest, build, ports_build, options)
     }
 
-    /// 注册可由原始端口值构造的节点类型（通常配合 `#[derive(BTNode)]` 使用）。
+    /// Registers a node type constructible from raw port values (usually used with `#[derive(BTNode)]`).
     pub fn register_ports<T>(&mut self) -> Result<(), RegistryError>
     where
         T: Node + NodeManifest + FromPortValues + 'static,
@@ -283,7 +289,7 @@ impl Factory {
         self.register_ports_with::<T>(RegisterOptions::default())
     }
 
-    /// 带选项注册可由原始端口值构造的节点类型。
+    /// Registers a node type constructible from raw port values, with options.
     pub fn register_ports_with<T>(&mut self, options: RegisterOptions) -> Result<(), RegistryError>
     where
         T: Node + NodeManifest + FromPortValues + 'static,
@@ -295,7 +301,7 @@ impl Factory {
         )
     }
 
-    /// 以自定义注册名注册 `T`（端口清单沿用 `T::MANIFEST` 的声明，仅替换注册名）。
+    /// Registers `T` under a custom registration name (the port manifest keeps `T::MANIFEST`'s declarations; only the registration name is replaced).
     pub fn register_ports_as<T>(&mut self, name: &'static str) -> Result<(), RegistryError>
     where
         T: Node + NodeManifest + FromPortValues + 'static,
@@ -311,7 +317,7 @@ impl Factory {
         )
     }
 
-    /// 以端口感知构建函数注册；名称取自 `manifest.name`。
+    /// Registers with a port-aware build function; the name is taken from `manifest.name`.
     pub fn register_ports_builder<F>(
         &mut self,
         manifest: NodeManifestInfo,
@@ -323,7 +329,7 @@ impl Factory {
         self.register_ports_builder_with(manifest, build, RegisterOptions::default())
     }
 
-    /// 以端口感知构建函数注册，并指定选项。
+    /// Registers with a port-aware build function and the given options.
     pub fn register_ports_builder_with<F>(
         &mut self,
         manifest: NodeManifestInfo,
@@ -341,7 +347,7 @@ impl Factory {
         self.insert(manifest, build, ports_build, options)
     }
 
-    /// 以闭包注册无端口 Action 节点（对应上游 `registerSimpleAction`）。
+    /// Registers a portless Action node from a closure (corresponds to upstream `registerSimpleAction`).
     pub fn register_simple_action<F>(
         &mut self,
         name: &'static str,
@@ -365,7 +371,7 @@ impl Factory {
         )
     }
 
-    /// 以闭包注册无端口 Condition 节点（对应上游 `registerSimpleCondition`）。
+    /// Registers a portless Condition node from a closure (corresponds to upstream `registerSimpleCondition`).
     pub fn register_simple_condition<F>(
         &mut self,
         name: &'static str,
@@ -389,8 +395,8 @@ impl Factory {
         )
     }
 
-    /// 以闭包注册 Decorator 节点（对应上游 `registerSimpleDecorator`）：闭包接收子节点 tick
-    /// 结果并返回装饰器节点的状态。
+    /// Registers a Decorator node from a closure (corresponds to upstream `registerSimpleDecorator`):
+    /// the closure receives the child's tick result and returns the decorator node's status.
     pub fn register_simple_decorator<F>(
         &mut self,
         name: &'static str,
@@ -413,7 +419,7 @@ impl Factory {
         )
     }
 
-    /// 以闭包注册带端口的 Action 节点；闭包通过 [`SimplePorts`] 读取输入/写入输出端口。
+    /// Registers an Action node with ports from a closure; the closure reads input ports and writes output ports via [`SimplePorts`].
     pub fn register_simple_action_with_ports<F>(
         &mut self,
         manifest: NodeManifestInfo,
@@ -444,7 +450,7 @@ impl Factory {
         })
     }
 
-    /// 以闭包注册带端口的 Condition 节点。
+    /// Registers a Condition node with ports from a closure.
     pub fn register_simple_condition_with_ports<F>(
         &mut self,
         manifest: NodeManifestInfo,
@@ -475,7 +481,7 @@ impl Factory {
         })
     }
 
-    /// 以闭包注册带端口的 Decorator 节点；闭包接收子节点状态与 [`SimplePorts`]。
+    /// Registers a Decorator node with ports from a closure; the closure receives the child status and [`SimplePorts`].
     pub fn register_simple_decorator_with_ports<F>(
         &mut self,
         manifest: NodeManifestInfo,
@@ -556,12 +562,12 @@ impl Factory {
         Ok(())
     }
 
-    /// 查询节点清单。
+    /// Looks up a node manifest.
     pub fn manifest(&self, name: &str) -> Option<NodeManifestInfo> {
         self.entries.get(name).map(|entry| entry.manifest)
     }
 
-    /// 从所有已注册节点的静态清单生成 `TreeNodesModel` 节点模型（按注册名排序）。
+    /// Generates `TreeNodesModel` node models from the static manifests of all registered nodes (sorted by registration name).
     pub fn node_models(&self) -> Vec<NodeModel> {
         let mut models: Vec<NodeModel> = self
             .entries
@@ -601,24 +607,24 @@ impl Factory {
         models
     }
 
-    /// 是否已注册。
+    /// Whether the name is registered.
     pub fn contains(&self, name: &str) -> bool {
         self.entries.contains_key(name)
     }
 
-    /// 按名称排序返回所有已注册节点名。
+    /// Returns all registered node names sorted by name.
     pub fn registered_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self.entries.keys().map(String::as_str).collect();
         names.sort_unstable();
         names
     }
 
-    /// 移除已注册节点；返回是否存在并被移除。
+    /// Removes a registered node; returns whether it existed and was removed.
     pub fn unregister(&mut self, name: &str) -> bool {
         self.entries.remove(name).is_some()
     }
 
-    /// 按名称构建节点实例（空端口列表）；未注册返回 `RegistryError::UnknownNode`。
+    /// Builds a node instance by name (empty port list); returns `RegistryError::UnknownNode` if not registered.
     pub fn build(&self, name: &str) -> Result<Box<dyn Node>, Error> {
         match self.entries.get(name) {
             Some(entry) => entry.build(),
@@ -629,7 +635,7 @@ impl Factory {
         }
     }
 
-    /// 按名称与原始端口值构建节点实例；未注册返回 `RegistryError::UnknownNode`。
+    /// Builds a node instance by name and raw port values; returns `RegistryError::UnknownNode` if not registered.
     pub fn build_with_ports(
         &self,
         name: &str,
@@ -692,7 +698,7 @@ where
     }
 }
 
-/// 闭包简易节点可访问的端口视图（读取输入端口、写入输出端口）。
+/// Port view accessible to closure-based simple nodes (reads input ports and writes output ports).
 #[derive(Debug, Clone, Copy)]
 pub struct SimplePorts<'a> {
     manifest: NodeManifestInfo,
@@ -704,7 +710,7 @@ impl<'a> SimplePorts<'a> {
         self.manifest
     }
 
-    /// 原始端口文本（未解析指针/字面量）。
+    /// Raw port text (pointers/literals not resolved).
     pub fn raw(&self, name: &str) -> Option<&'a str> {
         self.ports
             .iter()
@@ -721,6 +727,18 @@ impl<'a> SimplePorts<'a> {
                 port: name.to_string(),
             })
         })?;
+        if !matches!(port.direction, PortDirection::Input | PortDirection::InOut) {
+            return Err(Error::from(PortError::WrongDirection {
+                port: name.to_string(),
+                expected: PortDirection::Input,
+            }));
+        }
+        if port.type_id != TypeId::of::<T>() {
+            return Err(Error::from(PortError::TypeMismatch {
+                port: name.to_string(),
+                expected: port.type_name(),
+            }));
+        }
         let mut key_name = name.to_string();
         let mut default = match port.default_value {
             Some(raw) => Some(parse_port_literal::<T>(port, raw)?),
@@ -736,7 +754,7 @@ impl<'a> SimplePorts<'a> {
         Ok((key_name, default))
     }
 
-    /// 读取输入端口（与宏生成 `Input<T>::get` 相同规则：指针→黑板，字面量/默认→缺省值）。
+    /// Reads an input port (same rules as macro-generated `Input<T>::get`: pointer -> blackboard, literal/default -> default value).
     pub fn get<T>(&self, ctx: &dyn NodeContext, name: &str) -> Result<T, Error>
     where
         T: PortValue + Clone,
@@ -748,7 +766,7 @@ impl<'a> SimplePorts<'a> {
         default.ok_or_else(|| Error::from(PortError::MissingValue { port: key_name }))
     }
 
-    /// 读取可选输入端口；缺省且有默认/指针值时返回对应值，必填缺失返回 `MissingRequired`。
+    /// Reads an optional input port; returns the corresponding value when absent but a default/pointer value exists, or `MissingRequired` when a required port is missing.
     pub fn get_optional<T>(&self, ctx: &dyn NodeContext, name: &str) -> Result<Option<T>, Error>
     where
         T: PortValue + Clone,
@@ -773,14 +791,26 @@ impl<'a> SimplePorts<'a> {
         Ok(None)
     }
 
-    /// 写入输出端口（必须为 `{key}` / `=` 指针），并发出 `BlackboardChanged` 事件。
+    /// Writes an output port (must be a `{key}` / `=` pointer) and emits a `BlackboardChanged` event.
     pub fn set<T>(&self, ctx: &mut dyn NodeContext, name: &str, value: T) -> Result<(), Error>
     where
         T: PortValue + Clone,
     {
-        if self.manifest.port(name).is_none() {
-            return Err(Error::from(PortError::UnknownPort {
+        let port = self.manifest.port(name).ok_or_else(|| {
+            Error::from(PortError::UnknownPort {
                 port: name.to_string(),
+            })
+        })?;
+        if !matches!(port.direction, PortDirection::Output | PortDirection::InOut) {
+            return Err(Error::from(PortError::WrongDirection {
+                port: name.to_string(),
+                expected: PortDirection::Output,
+            }));
+        }
+        if port.type_id != TypeId::of::<T>() {
+            return Err(Error::from(PortError::TypeMismatch {
+                port: name.to_string(),
+                expected: port.type_name(),
             }));
         }
         let raw = self.raw(name).ok_or_else(|| {

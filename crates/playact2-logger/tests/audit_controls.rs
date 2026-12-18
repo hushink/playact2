@@ -134,7 +134,7 @@ fn jsonl_logger_records_engine_timestamps_and_tick_duration_in_audit_mode() {
             root_state: LogNodeState::Success
         }
     ));
-    // 普通 read_jsonl 仍可读取审计字段（忽略额外字段）。
+    // A plain read_jsonl can still read audit fields (extra fields are ignored).
     assert_eq!(
         read_jsonl(io::Cursor::new(&bytes)).unwrap().len(),
         lines.len()

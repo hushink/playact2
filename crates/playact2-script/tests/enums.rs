@@ -37,7 +37,7 @@ fn script_evaluates_enum_constants_and_assignments() {
     assert_eq!(bb.get(&Key::<i64>::new("color3")).unwrap(), Some(5));
     assert_eq!(bb.get(&Key::<i32>::new("level")).unwrap(), Some(5));
 
-    // 变量优先于枚举常量，同名变量会遮蔽枚举。
+    // Variables take precedence over enum constants; a same-named variable shadows the enum.
     let mut shadowed = Blackboard::new();
     shadowed.set(&Key::<i64>::new("RED"), 100).unwrap();
     let mut env = BlackboardEnv::with_enums(&mut shadowed, &enums);
@@ -47,7 +47,7 @@ fn script_evaluates_enum_constants_and_assignments() {
     );
     drop(env);
 
-    // 未知标识符仍然报错。
+    // Unknown identifiers still error.
     let mut empty = Blackboard::new();
     let mut env = BlackboardEnv::with_enums(&mut empty, &enums);
     let err = eval_script("UNKNOWN", &mut env).unwrap_err();

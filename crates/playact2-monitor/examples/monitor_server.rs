@@ -1,8 +1,8 @@
-//! 监控示例：接入 `Monitor` 观察者、交互式宿主循环、录制事件并启动 WebSocket 服务。
+//! Monitor example: attach the `Monitor` observer, run an interactive host loop, record events, and start a WebSocket server.
 //!
-//! 运行：`cargo run -p playact2-monitor --example monitor_server`
+//! Run: `cargo run -p playact2-monitor --example monitor_server`
 //!
-//! 连接地址会在启动后打印出来；本示例不启动客户端，发送关闭信号后优雅退出。
+//! The connection address is printed after startup; this example does not start a client and exits gracefully after a shutdown signal is sent.
 
 use playact2::{Key, NodeState, TreeBuilder, always_success, seq, set_blackboard};
 use playact2_monitor::{Monitor, MonitorServer, MonitorServerConfig};
@@ -22,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     monitor.set_tree_snapshot(tree.tree_snapshot());
     monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
 
-    // 交互式宿主循环：before_tick 处理暂停/单步/断点等控制状态。
+    // Interactive host loop: before_tick handles control states such as pause, step, and breakpoints.
     monitor.start_recording();
     if monitor.before_tick(&mut tree) {
         let state = tree.tick_once()?;

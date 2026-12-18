@@ -63,7 +63,7 @@ fn custom_env_functions_extend_builtins() {
         eval("string(double_it(3))"),
         ScriptValue::String("6".into())
     );
-    // 内置函数优先于环境自定义的同名函数。
+    // Built-in functions take precedence over environment custom functions with the same name.
     assert_eq!(eval("abs(-3)"), ScriptValue::Int(3));
 }
 
