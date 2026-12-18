@@ -516,6 +516,7 @@ let tree = while_do_else()
 ```
 
 `Switch3`..`Switch6` 对应 `case_1`..`case_N`，均支持 `switch3()`..`switch6()` 构建器或 XML/配置按名字实例化。
+`SwitchN` 比较还可在工厂设置枚举表后解析已注册的枚举名（`Factory::set_enum_table`，或 `playact2-script` 的 `ScriptFactoryExt` 传入 `ScriptEnums` 时自动设置）。
 
 ### 6.5 TryCatch / Finally / SequenceWithMemory / Async 节点
 
@@ -545,6 +546,9 @@ let tree = async_sequence()
     .child(node(LongTask))
     .child(node(NextTask));
 ```
+
+- `AsyncSequence`/`AsyncFallback` 让出时会发出树级唤醒信号，可唤醒阻塞在 `tree.sleep(...)` 的宿主。
+- `Finally` 被 halt 时清理块先 tick 一次；当 `halt_timeout_msec > 10` 时每 10ms 再 tick 直到完成或超时，随后 halt 未完成的清理块。
 
 ### 6.6 ManualSelector（无头选择节点）
 

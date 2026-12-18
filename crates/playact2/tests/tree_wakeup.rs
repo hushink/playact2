@@ -31,3 +31,27 @@ fn pre_emitted_wake_up_signal_is_consumed_by_sleep() {
     assert!(tree.sleep(Duration::ZERO));
     assert!(!tree.sleep(Duration::from_millis(5)));
 }
+
+struct WakeOnTick;
+
+impl Node for WakeOnTick {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        ctx.emit_wake_up_signal();
+        Ok(Status::Success)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+
+#[test]
+fn node_emitted_wake_up_signal_wakes_tree_sleep() {
+    let mut tree = TreeBuilder::new().build(node(WakeOnTick)).unwrap();
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+    assert!(tree.sleep(Duration::ZERO));
+}

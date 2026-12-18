@@ -41,7 +41,7 @@
 - 子节点 `Success`：复位子节点并返回 `Running`（继续循环）。
 - 子节点 `Failure`：复位子节点并返回 `Failure`。
 - 子节点 `Running`：返回 `Running`。
-- 子节点 `Skipped`：返回 `Skipped`（与上游默认分支返回自身 `RUNNING` 不同，按本项目跳过传播约定统一）。
+- 子节点 `Skipped`：返回 `Running`（与上游默认分支一致）。
 
 ### TryCatch
 - 至少 2 个子节点：前 N-1 个按 Sequence 执行，最后一个是 catch 子节点。
@@ -54,7 +54,7 @@
 
 `crates/playact2/tests/builtin_advanced.rs`（23 个测试）：
 - RunOnce：默认跳过、`then_skip=false` 记忆结果、跳过子节点不标记、halt 保留记忆；
-- KeepRunningUntilFailure：Success 循环 / Failure 停止 / Running 透传 / Skipped 透传；
+- KeepRunningUntilFailure：Success 循环 / Failure 停止 / Running 保持运行 / Skipped 保持运行；
 - Timeout：超时 halt 子节点、`msec=0` 不超时、完成后重置计时器跨时钟、halt 重置计时器；
 - Delay：等待期间不 tick 子节点完成、`msec=0` 立即、halt 重置、Running/Skipped 子节点；
 - TryCatch：全部成功、失败进入 catch 返回 Failure、全跳过、try/catch Running 续跑、catch 跳过仍 Failure、`catch_on_halt` 开关、子节点数校验；

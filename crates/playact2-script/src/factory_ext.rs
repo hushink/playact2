@@ -124,6 +124,9 @@ impl ScriptFactoryExt for Factory {
         enums: Option<Arc<ScriptEnums>>,
         functions: Option<Arc<ScriptFunctions>>,
     ) -> Result<(), RegistryError> {
+        if let Some(enums) = &enums {
+            self.set_enum_table(Arc::clone(enums));
+        }
         register_script_node::<ScriptNode>(
             self,
             ScriptNode::MANIFEST,
@@ -159,6 +162,7 @@ impl ScriptFactoryExt for Factory {
             return;
         }
         let enums = enums.unwrap_or_else(|| Arc::new(ScriptEnums::new()));
+        self.set_enum_table(Arc::clone(&enums));
         let mut compiler = ScriptConditionCompilerWithEnums::new(enums);
         if let Some(functions) = functions {
             compiler = compiler.with_functions(functions);
@@ -175,6 +179,7 @@ impl ScriptFactoryExt for Factory {
         json: &str,
         enums: Arc<ScriptEnums>,
     ) -> Result<(), LoaderError> {
+        self.set_enum_table(Arc::clone(&enums));
         crate::substitution::install_test_node_substitutions(self, json, Some(enums), None)
     }
 
@@ -184,6 +189,9 @@ impl ScriptFactoryExt for Factory {
         enums: Option<Arc<ScriptEnums>>,
         functions: Option<Arc<ScriptFunctions>>,
     ) -> Result<(), LoaderError> {
+        if let Some(enums) = &enums {
+            self.set_enum_table(Arc::clone(enums));
+        }
         crate::substitution::install_test_node_substitutions(self, json, enums, functions)
     }
 }

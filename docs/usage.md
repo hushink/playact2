@@ -516,6 +516,7 @@ let tree = while_do_else()
 ```
 
 `Switch3`..`Switch6` correspond to `case_1`..`case_N`; all support the `switch3()`..`switch6()` builders or instantiation by name from XML/config.
+`SwitchN` comparisons can also resolve registered enum names through the factory enum table (`Factory::set_enum_table`, or automatically when `playact2-script`'s `ScriptFactoryExt` is given `ScriptEnums`).
 
 ### 6.5 TryCatch / Finally / SequenceWithMemory / Async Nodes
 
@@ -545,6 +546,9 @@ let tree = async_sequence()
     .child(node(LongTask))
     .child(node(NextTask));
 ```
+
+- `AsyncSequence`/`AsyncFallback` emit a tree wake-up signal when they yield, waking a host blocked in `tree.sleep(...)`.
+- When `Finally` is halted, cleanup gets one tick; with `halt_timeout_msec > 10`, it is ticked again every 10ms until complete or timeout, then halted unfinished.
 
 ### 6.6 ManualSelector (Headless Selection Node)
 

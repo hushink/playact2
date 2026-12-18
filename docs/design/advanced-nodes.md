@@ -41,7 +41,7 @@ All register manifests through `Factory::register_builtins()` and support `Facto
 - Child `Success`: resets the child and returns `Running` (keep looping).
 - Child `Failure`: resets the child and returns `Failure`.
 - Child `Running`: returns `Running`.
-- Child `Skipped`: returns `Skipped` (unlike upstream's default branch, which returns its own `RUNNING`; unified here with this project's skip-propagation convention).
+- Child `Skipped`: returns `Running` (matching upstream's default branch).
 
 ### TryCatch
 - At least 2 children: the first N-1 execute as a Sequence, and the last is the catch child.
@@ -54,7 +54,7 @@ All register manifests through `Factory::register_builtins()` and support `Facto
 
 `crates/playact2/tests/builtin_advanced.rs` (23 tests):
 - RunOnce: skips by default, `then_skip=false` remembers the result, a `Skipped` child is not marked as executed, halt preserves memory;
-- KeepRunningUntilFailure: Success loops / Failure stops / Running passes through / Skipped passes through;
+- KeepRunningUntilFailure: Success loops / Failure stops / Running keeps running / Skipped keeps running;
 - Timeout: timeout halts the child, `msec=0` never times out, completion resets the timer and respects the clock across ticks, halt resets the timer;
 - Delay: waits before ticking the child, `msec=0` immediate, halt resets, Running/Skipped child;
 - TryCatch: all succeed, failure enters catch and returns Failure, all skipped, try/catch Running resumes, catch skipped still returns Failure, `catch_on_halt` toggle, child count validation;

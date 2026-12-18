@@ -266,6 +266,46 @@ fn finally_halt_while_main_running_ticks_cleanup_once() {
 }
 
 #[test]
+fn finally_halt_timeout_keeps_ticking_cleanup_until_complete() {
+    let (main, main_handle) = ScriptNode::leaf(&[Status::Running]);
+    let (cleanup, cleanup_handle) = ScriptNode::leaf(&[Status::Running, Status::Success]);
+    let finally = Finally::from_port_values(&[port("halt_timeout_msec", "50")]).unwrap();
+    let mut tree = TreeBuilder::new()
+        .build(node(finally).child(node(main)).child(node(cleanup)))
+        .unwrap();
+
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
+    assert_eq!(cleanup_handle.ticks(), 0);
+    tree.halt().unwrap();
+    assert_eq!(main_handle.halts(), 1);
+    assert_eq!(cleanup_handle.ticks(), 2);
+}
+
+#[test]
+fn finally_halt_timeout_halts_unfinished_cleanup_after_deadline() {
+    let (main, _) = ScriptNode::leaf(&[Status::Running]);
+    let (cleanup, cleanup_handle) = ScriptNode::leaf(&[Status::Running]);
+    let finally = Finally::from_port_values(&[port("halt_timeout_msec", "40")]).unwrap();
+    let mut tree = TreeBuilder::new()
+        .build(node(finally).child(node(main)).child(node(cleanup)))
+        .unwrap();
+
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
+    tree.halt().unwrap();
+    assert!(
+        cleanup_handle.ticks() >= 2,
+        "ticks={}",
+        cleanup_handle.ticks()
+    );
+    assert!(
+        cleanup_handle.ticks() < 20,
+        "ticks={}",
+        cleanup_handle.ticks()
+    );
+    assert!(cleanup_handle.halts() >= 1);
+}
+
+#[test]
 fn finally_halt_while_cleanup_running_keeps_single_cleanup_tick() {
     let (main, main_handle) = ScriptNode::leaf(&[Status::Success]);
     let (cleanup, cleanup_handle) =
