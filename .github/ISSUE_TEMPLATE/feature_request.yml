@@ -1,0 +1,70 @@
+name: 功能请求
+description: 建议新的能力、节点支持或 API 改进
+title: "[Feature]: "
+labels: ["type: feature", "status: needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **提交前请确认**
+        - 已搜索现有 issue 与 Discussions，确认没有重复需求。
+        - 请先描述要解决的问题与使用场景，再给出建议方案。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 当前遇到的限制、缺失的工作流或希望支持的上游 BehaviorTree.CPP 能力。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议的解决方案
+      description: 期望的 API、节点语义、XML/配置/脚本行为或文档变更；如有上游参考请注明版本与链接。
+    validations:
+      required: true
+
+  - type: textarea
+    id: upstream
+    attributes:
+      label: 上游 BehaviorTree.CPP 参考（可选）
+      description: 对应的 v4 节点名、行为文档或上游测试链接；没有可留空。
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案
+      description: 考虑过的替代设计、临时变通方法或其他工具的做法。
+    validations:
+      required: false
+
+  - type: dropdown
+    id: crate
+    attributes:
+      label: 涉及范围
+      description: 需求主要涉及哪个 crate 或模块？可多选。
+      multiple: true
+      options:
+        - playact2（核心 API / 运行时 / 内置节点）
+        - playact2-macros
+        - playact2-xml
+        - playact2-config
+        - playact2-script
+        - playact2-monitor
+        - playact2-logger
+        - 文档 / 示例 / CI
+        - 不确定 / 多个 crate
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 检查清单
+      options:
+        - label: 我搜索了现有 issue 与 Discussions，确认没有重复需求。
+          required: true

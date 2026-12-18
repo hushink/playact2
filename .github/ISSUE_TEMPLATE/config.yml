@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用问题与讨论
+    url: https://github.com/hushink/playact2/discussions
+    about: 请在 Discussions 提问使用问题并分享想法，而不是创建 issue。
+  - name: 私下报告安全漏洞
+    url: https://github.com/hushink/playact2/security/advisories/new
+    about: 请通过 GitHub 私下报告安全漏洞，不要创建公开 issue。
