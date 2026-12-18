@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.0.1](https://github.com/hushink/playact2/releases/tag/playact2-macros-v0.0.1) - 2026-12-18
+
+### Added
+
+- implement playact2 behavior tree engine
+
+### Fixed
+
+- harden audit findings across runtime, loaders, monitor/logger, CI and docs
+- resolve security, logic, and precondition/postcondition alignment findings
+
+### Other
+
+- translate code comments to English and make documentation bilingual (English primary)
+- *(license)* add compliance policy, per-crate artifacts, and CI
+- refresh READMEs, add crate READMEs and LICENSE
