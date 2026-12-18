@@ -1,0 +1,87 @@
+- name: "type: bug"
+  color: "#d73a4a"
+  description: "Something is broken or behaves incorrectly"
+
+- name: "type: feature"
+  color: "#a2eeef"
+  description: "New user-facing capability or node support"
+
+- name: "type: docs"
+  color: "#0075ca"
+  description: "Documentation, examples, or README improvements"
+
+- name: "type: chore"
+  color: "#ededed"
+  description: "Maintenance, refactoring, or dependency updates"
+
+- name: "type: question"
+  color: "#d876e3"
+  description: "Usage question or clarification request"
+
+- name: "status: needs triage"
+  color: "#fbca04"
+  description: "Awaiting maintainer review and categorization"
+
+- name: "status: confirmed"
+  color: "#0e8a16"
+  description: "Reproduced or accepted for implementation"
+
+- name: "status: blocked"
+  color: "#d73a4a"
+  description: "Blocked by an external dependency or decision"
+
+- name: "status: waiting for author"
+  color: "#fbca04"
+  description: "Waiting for the reporter to provide more information"
+
+- name: "priority: high"
+  color: "#b60205"
+  description: "Should be addressed in the current cycle"
+
+- name: "priority: medium"
+  color: "#d93f0b"
+  description: "Important but not urgent"
+
+- name: "priority: low"
+  color: "#0e8a16"
+  description: "Nice to have; address when time permits"
+
+- name: "area: ci"
+  color: "#5319e7"
+  description: "GitHub Actions, releases, and license compliance"
+
+- name: "area: config"
+  color: "#5319e7"
+  description: "Config loaders and writers: JSON, YAML, TOML, and RON"
+
+- name: "area: core"
+  color: "#5319e7"
+  description: "Core runtime, built-in nodes, and public API"
+
+- name: "area: logger"
+  color: "#5319e7"
+  description: "Loggers, replay, audit, and statistics (playact2-logger)"
+
+- name: "area: macros"
+  color: "#5319e7"
+  description: "Procedural macros (playact2-macros)"
+
+- name: "area: monitor"
+  color: "#5319e7"
+  description: "WebSocket monitoring protocol and server (playact2-monitor)"
+
+- name: "area: script"
+  color: "#5319e7"
+  description: "Script expressions and conditions (playact2-script)"
+
+- name: "area: xml"
+  color: "#5319e7"
+  description: "XML loader and writer (playact2-xml)"
+
+- name: "good first issue"
+  color: "#7057ff"
+  description: "Good for first-time contributors"
+
+- name: "help wanted"
+  color: "#008672"
+  description: "Extra attention or community help is welcome"
