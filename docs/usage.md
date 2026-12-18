@@ -487,18 +487,75 @@ let tree = parallel_all(1)
 ### 6.4 Switch2..Switch6 / IfThenElse / WhileDoElse
 
 ```rust
-// Switch2 requires 3 children: case_1 branch, case_2 branch, and default branch
-let mut tree = TreeBuilder::new().build(
-    switch2()
-        .named("mode_switch")
-        .child(node(RunManualMode))
-        .child(node(RunAutoMode))
-        .child(node(RunDefaultMode)),
-)?;
-tree.set_blackboard(&Key::<String>::new("case_1"), "manual".into())?;
-tree.set_blackboard(&Key::<String>::new("case_2"), "auto".into())?;
-tree.set_blackboard(&Key::<String>::new("variable"), "auto".into())?;
+// Switch2 requires 3 children in order: case_1 branch, case_2 branch, default branch.
+// The switch2() builder reads the default blackboard keys `variable`, `case_1`, `case_2` (all String).
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("case_1"), "manual".into())?;
+bb.set(&Key::<String>::new("case_2"), "auto".into())?;
+bb.set(&Key::<String>::new("variable"), "auto".into())?;
+let mut tree = TreeBuilder::new()
+    .with_blackboard(bb)
+    .build(
+        switch2()
+            .named("mode_switch")
+            .child(node(RunManualMode))
+            .child(node(RunAutoMode))
+            .child(node(RunDefaultMode)),
+    )?;
 assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// Custom ports: use TreeDefinition/NodeDef or XML; children are case_1..case_N, default.
+let mut factory = Factory::new();
+factory.register_builtins()?;
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch3")
+        .with_port("variable", "{mode}")
+        .with_port("case_1", "alpha")
+        .with_port("case_2", "beta")
+        .with_port("case_3", "gamma")
+        .with_child(NodeDef::new("AlwaysFailure")) // case_1
+        .with_child(NodeDef::new("AlwaysSuccess")) // case_2
+        .with_child(NodeDef::new("AlwaysFailure")) // case_3
+        .with_child(NodeDef::new("AlwaysFailure")), // default
+);
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("mode"), "beta".into())?;
+let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// Enum names compare through the factory EnumTable; ScriptEnums implements it.
+// (`factory.register_script_nodes(Some(enums))` also sets this table automatically.)
+use std::sync::Arc;
+use playact2_script::ScriptEnums;
+let enums = Arc::new(
+    ScriptEnums::new()
+        .with_enum("MANUAL", 1)
+        .with_enum("AUTO", 2),
+);
+factory.set_enum_table(Arc::clone(&enums));
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch2")
+        .with_port("variable", "AUTO") // enum name -> 2
+        .with_port("case_1", "MANUAL")
+        .with_port("case_2", "2") // numeric string -> 2
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure")),
+);
+let mut tree = factory.instantiate_tree(&def)?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// XML equivalent:
+// <Switch2 variable="AUTO" case_1="MANUAL" case_2="2">
+//   <AlwaysFailure/><AlwaysSuccess/><AlwaysFailure/>
+// </Switch2>
+// Direct construction with a per-node enum table:
+// let switch = Switch2::from_port_values(&[
+//     PortValueDef { port: "variable".into(), value: "AUTO".into() },
+//     PortValueDef { port: "case_1".into(), value: "2".into() },
+// ])?.with_enums(Arc::clone(&enums));
 
 // IfThenElse: 2 or 3 children (condition, then, [else])
 let tree = if_then_else()
@@ -515,8 +572,9 @@ let tree = while_do_else()
     .child(node(GoIdle));
 ```
 
-`Switch3`..`Switch6` correspond to `case_1`..`case_N`; all support the `switch3()`..`switch6()` builders or instantiation by name from XML/config.
+`Switch3`..`Switch6` correspond to `case_1`..`case_N`; all support the `switch3()`..`switch6()` builders, `NodeDef`/XML instantiation by name, and `.with_enums(...)` on `SwitchN::from_port_values(...)`.
 `SwitchN` comparisons can also resolve registered enum names through the factory enum table (`Factory::set_enum_table`, or automatically when `playact2-script`'s `ScriptFactoryExt` is given `ScriptEnums`).
+See [`docs/design/extra-control-nodes.md`](design/extra-control-nodes.md#switch2--switch6) for complete Rust and XML examples, including `switch4()`..`switch6()`.
 
 ### 6.5 TryCatch / Finally / SequenceWithMemory / Async Nodes
 
@@ -545,18 +603,77 @@ let tree = async_sequence()
     .named("cooperative_sequence")
     .child(node(LongTask))
     .child(node(NextTask));
+
+let tree = async_fallback()
+    .named("cooperative_fallback")
+    .child(node(CheckPrimary))
+    .child(node(CheckBackup));
+
+// Ports can also be set via NodeDef/XML, e.g. max_failures / catch_on_halt / halt_timeout_msec:
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("TryCatch")
+        .with_port("catch_on_halt", "true")
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess")),
+);
 ```
 
-- `AsyncSequence`/`AsyncFallback` emit a tree wake-up signal when they yield, waking a host blocked in `tree.sleep(...)`.
-- When `Finally` is halted, cleanup gets one tick; with `halt_timeout_msec > 10`, it is ticked again every 10ms until complete or timeout, then halted unfinished.
+```xml
+<root BTCPP_format="4" main_tree_to_execute="Main">
+  <BehaviorTree ID="Main">
+    <Sequence>
+      <ParallelAll max_failures="1">
+        <AlwaysSuccess/>
+        <AlwaysFailure/>
+      </ParallelAll>
+      <TryCatch catch_on_halt="true">
+        <AlwaysSuccess/>
+        <AlwaysFailure/>
+        <AlwaysSuccess/>
+      </TryCatch>
+      <Finally halt_timeout_msec="50">
+        <AlwaysSuccess/>
+        <AlwaysSuccess/>
+      </Finally>
+      <SequenceWithMemory>
+        <AlwaysSuccess/>
+        <AlwaysFailure/>
+      </SequenceWithMemory>
+      <AsyncSequence>
+        <AlwaysSuccess/>
+        <AlwaysSuccess/>
+      </AsyncSequence>
+    </Sequence>
+  </BehaviorTree>
+</root>
+```
+
+- `ParallelAll`: `max_failures` supports literals or `{key}` pointers; when the child count is less than the threshold, tick returns `NodeError`.
+- `TryCatch`: at least 2 children; the first N-1 are the try sequence and the last is catch; with `catch_on_halt = true`, the catch child runs once when halted during the try phase.
+- `Finally`: `halt_timeout_msec` supports literals or `{key}` pointers. When `halt()` is called, cleanup gets one tick; with `halt_timeout_msec > 10`, it is ticked again every 10ms until complete or timeout, then halted unfinished.
+- `SequenceWithMemory`: `SequenceStar` is the upstream-compatible alias (Rust builder `sequence_with_memory()`, XML/NodeDef `SequenceWithMemory` or `SequenceStar`; `halt()` keeps the remembered child index).
+- `AsyncSequence`/`AsyncFallback`: Rust builders `async_sequence()`/`async_fallback()` or `Sequence::new().with_async(true)`/`Fallback::new().with_async(true)`; they emit a tree wake-up signal when they yield, waking a host blocked in `tree.sleep(...)`.
 
 ### 6.6 ManualSelector (Headless Selection Node)
 
 ```rust
+// Literal selection: 0-based child index or SUCCESS/FAILURE/RUNNING/SKIPPED.
+let mut tree = TreeBuilder::new()
+    .build(
+        manual_selector(false, "1")
+            .named("pick")
+            .child(node(AlwaysFailure::new()))
+            .child(node(AlwaysSuccess::new())),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// Blackboard pointer via NodeDef/Factory (or equivalent XML below).
 let def = TreeDefinition::new(
     "Main",
     NodeDef::new("ManualSelector")
-        .with_port("selection", "{choice}")          // or a literal "0"/"SUCCESS"
+        .with_port("selection", "{choice}") // or a literal "0"/"SUCCESS"
         .with_port("repeat_last_selection", "false")
         .with_child(NodeDef::new("AlwaysFailure"))
         .with_child(NodeDef::new("AlwaysSuccess")),
@@ -565,6 +682,16 @@ let mut bb = Blackboard::new();
 bb.set(&Key::<i64>::new("choice"), 1)?;
 let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
 assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// Direct Rust construction: bind the blackboard key directly.
+let pick = ManualSelector::new(false).with_selection_key("choice");
+```
+
+```xml
+<ManualSelector selection="{choice}" repeat_last_selection="false">
+  <AlwaysFailure/>
+  <AlwaysSuccess/>
+</ManualSelector>
 ```
 
 `selection` supports a child index, `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`, or a `{key}` blackboard pointer;

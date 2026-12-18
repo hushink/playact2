@@ -67,6 +67,282 @@ Headless implementation corresponding to upstream `controls/manual_node.h` (the 
   - `Skipped` does not trigger a yield; `halt` resets yield state and children.
 - Rust builders: `Sequence::new().with_async(true)` / `Fallback::new().with_async(true)`.
 
+## Usage Examples
+
+All examples assume `use playact2::*;` and a built-in factory:
+
+```rust
+let mut factory = Factory::new();
+factory.register_builtins()?;
+```
+
+### Switch2 .. Switch6
+
+Children are always ordered `case_1`, `case_2`, ..., `case_N`, `default`; the node requires exactly `N + 1` children.
+The `switch2()`..`switch6()` builders use the default blackboard keys `variable`, `case_1`..`case_N` (all `String`):
+
+```rust
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("variable"), "auto".to_string())?;
+bb.set(&Key::<String>::new("case_1"), "manual".to_string())?;
+bb.set(&Key::<String>::new("case_2"), "auto".to_string())?;
+
+let mut tree = TreeBuilder::new()
+    .with_blackboard(bb)
+    .build(
+        switch2()
+            .named("mode_switch")
+            .child(always_failure().named("manual"))
+            .child(always_success().named("auto"))
+            .child(always_failure().named("default")),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+For custom ports, use `NodeDef`/`Factory` or XML. `variable` and `case_N` accept literals or `{blackboard_key}` pointers:
+
+```rust
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch3")
+        .with_port("variable", "{mode}")
+        .with_port("case_1", "alpha")
+        .with_port("case_2", "beta")
+        .with_port("case_3", "gamma")
+        .with_child(NodeDef::new("AlwaysFailure")) // case_1
+        .with_child(NodeDef::new("AlwaysSuccess")) // case_2
+        .with_child(NodeDef::new("AlwaysFailure")) // case_3
+        .with_child(NodeDef::new("AlwaysFailure")), // default
+);
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("mode"), "beta".to_string())?;
+let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+Enum names resolve through the factory enum table. With `playact2-script`, `ScriptEnums` implements `EnumTable`:
+
+```rust
+use std::sync::Arc;
+use playact2_script::ScriptEnums;
+
+let enums = Arc::new(
+    ScriptEnums::new()
+        .with_enum("RED", 1)
+        .with_enum("BLUE", 2),
+);
+factory.set_enum_table(Arc::clone(&enums));
+// `playact2_script::ScriptFactoryExt::register_script_nodes(Some(enums))` also sets this table automatically.
+
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch2")
+        .with_port("variable", "BLUE") // enum name -> 2
+        .with_port("case_1", "RED")
+        .with_port("case_2", "2") // numeric string -> 2
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure")),
+);
+let mut tree = factory.instantiate_tree(&def)?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+Equivalent XML loaded through `playact2_xml::XmlLoader`:
+
+```xml
+<root BTCPP_format="4" main_tree_to_execute="Main">
+  <BehaviorTree ID="Main">
+    <Switch2 variable="BLUE" case_1="RED" case_2="2">
+      <AlwaysFailure/>
+      <AlwaysSuccess/>
+      <AlwaysFailure/>
+    </Switch2>
+  </BehaviorTree>
+</root>
+```
+
+```rust
+let def = playact2_xml::XmlLoader::new().load(xml)?;
+let mut tree = factory.instantiate_tree(&def)?;
+```
+
+All `Switch2`..`Switch6` types also support direct construction with a per-node enum table:
+
+```rust
+let enums: Arc<dyn EnumTable> = Arc::new(
+    ScriptEnums::new()
+        .with_enum("RED", 1)
+        .with_enum("BLUE", 2),
+);
+let switch = Switch2::from_port_values(&[
+    PortValueDef { port: "variable".into(), value: "{mode}".into() },
+    PortValueDef { port: "case_1".into(), value: "RED".into() },
+    PortValueDef { port: "case_2".into(), value: "2".into() },
+])?
+.with_enums(Arc::clone(&enums));
+
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("mode"), "BLUE".to_string())?;
+let mut tree = TreeBuilder::new()
+    .with_blackboard(bb)
+    .build(
+        node(switch)
+            .named("mode_switch")
+            .child(always_failure())
+            .child(always_success())
+            .child(always_failure()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+Without `playact2-script`, implement `EnumTable` directly:
+
+```rust
+struct MyEnums;
+impl EnumTable for MyEnums {
+    fn lookup(&self, name: &str) -> Option<i64> {
+        match name {
+            "RED" => Some(1),
+            "BLUE" => Some(2),
+            _ => None,
+        }
+    }
+}
+factory.set_enum_table(Arc::new(MyEnums));
+```
+
+### ParallelAll
+
+```rust
+// With 3 children, max_failures = -1 is equivalent to 3: fail only when all children fail.
+let mut tree = TreeBuilder::new()
+    .build(
+        parallel_all(-1)
+            .named("load_all")
+            .child(always_success())
+            .child(always_failure())
+            .child(always_success()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+```rust
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("ParallelAll")
+        .with_port("max_failures", "1") // literals or {key} pointers are supported
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure")),
+);
+let mut tree = factory.instantiate_tree(&def)?;
+assert_eq!(tree.tick_once()?, NodeState::Failure);
+```
+
+```xml
+<ParallelAll max_failures="1">
+  <AlwaysSuccess/>
+  <AlwaysFailure/>
+</ParallelAll>
+```
+
+### SequenceWithMemory
+
+```rust
+let mut tree = TreeBuilder::new()
+    .build(
+        sequence_with_memory()
+            .named("retryable_pipeline")
+            .child(always_success())
+            .child(always_failure()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Failure);
+// The next tick resumes from the second (failed) child instead of re-running the first.
+```
+
+`node(SequenceWithMemory::new())` is equivalent; in `NodeDef`/XML use `SequenceWithMemory` or the upstream-compatible alias `SequenceStar`:
+
+```xml
+<SequenceWithMemory>
+  <AlwaysSuccess/>
+  <AlwaysFailure/>
+</SequenceWithMemory>
+```
+
+### ManualSelector
+
+```rust
+// Literal selection: 0-based child index or SUCCESS/FAILURE/RUNNING/SKIPPED.
+let mut tree = TreeBuilder::new()
+    .build(
+        manual_selector(false, "1")
+            .named("pick")
+            .child(always_failure())
+            .child(always_success()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// `{key}` blackboard pointer and repeat_last_selection.
+let mut bb = Blackboard::new();
+bb.set(&Key::<i64>::new("choice"), 1)?;
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("ManualSelector")
+        .with_port("selection", "{choice}")
+        .with_port("repeat_last_selection", "true")
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess")),
+);
+let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// Direct Rust construction: bind the blackboard key with with_selection_key.
+let pick = ManualSelector::new(false).with_selection_key("choice");
+```
+
+```xml
+<ManualSelector selection="{choice}" repeat_last_selection="false">
+  <AlwaysFailure/>
+  <AlwaysSuccess/>
+</ManualSelector>
+```
+
+### AsyncSequence / AsyncFallback
+
+```rust
+use std::time::Duration;
+
+let mut tree = TreeBuilder::new()
+    .build(
+        async_sequence()
+            .named("cooperative")
+            .child(always_success())
+            .child(always_success()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Running); // yields before the second child
+assert!(tree.sleep(Duration::ZERO)); // the yield emitted a wake-up signal; sleep returns immediately
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+let mut tree = TreeBuilder::new()
+    .build(
+        async_fallback()
+            .named("cooperative_fallback")
+            .child(always_failure())
+            .child(always_success()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Running);
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+`node(Sequence::new().with_async(true))` / `node(Fallback::new().with_async(true))` are equivalent; XML uses `AsyncSequence` / `AsyncFallback`:
+
+```xml
+<AsyncSequence>
+  <AlwaysSuccess/>
+  <AlwaysSuccess/>
+</AsyncSequence>
+```
+
 ## Differences from Upstream
 
 - `SwitchN` ports are strongly typed `String`; enum names resolve through `EnumTable` (`ScriptEnums` implements it) rather than upstream's untyped `Any` ports.

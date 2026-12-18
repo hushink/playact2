@@ -157,7 +157,7 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML conditio
 - `set_script_condition_compiler_with_functions(enums, functions)`: can also bind shared `ScriptFunctions`; with functions but no enums, uses an empty enum table.
 - `load_test_node_substitutions_with_functions(json, enums, functions)`: shares both tables with substituted `TestNode` nodes (`load_test_node_substitutions_with_enums` provides only enums).
 - Applies to `<Script>`, `<ScriptCondition>`, `<Precondition>`, and `<TestNode>` loaded from XML/config, and to condition attribute scripts.
-- Whenever these helpers receive an enum table (`register_script_nodes*`, `set_script_condition_compiler*`, `load_test_node_substitutions*`), it is also stored via `Factory::set_enum_table`, so `Switch2`..`Switch6` resolve enum names (`ScriptEnums` implements `playact2::EnumTable`).
+- Whenever these helpers receive an enum table (`register_script_nodes*`, `set_script_condition_compiler*`, `load_test_node_substitutions*`), it is also stored via `Factory::set_enum_table`, so `Switch2`..`Switch6` resolve enum names (`ScriptEnums` implements `playact2::EnumTable`). See [extra-control-nodes.md](extra-control-nodes.md#switch2--switch6) for Switch2..Switch6 Rust/XML usage examples with `ScriptEnums`.
 
 ## Differences from Upstream BehaviorTree.CPP Scripts
 

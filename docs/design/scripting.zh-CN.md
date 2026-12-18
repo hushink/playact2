@@ -157,7 +157,7 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML 条件�
 - `set_script_condition_compiler_with_functions(enums, functions)`：可同时绑定共享 `ScriptFunctions`；无枚举但有函数时使用空枚举表。
 - `load_test_node_substitutions_with_functions(json, enums, functions)`：加载 JSON 替换规则时为生成的 `TestNode` 同时共享枚举表与自定义函数表（`load_test_node_substitutions_with_enums` 等价于仅提供枚举）。
 - 适用于从 XML/配置加载的 `<Script>`、`<ScriptCondition>`、`<Precondition>`、`<TestNode>` 与条件属性脚本。
-- 以上辅助方法收到枚举表时（`register_script_nodes*`、`set_script_condition_compiler*`、`load_test_node_substitutions*`）也会通过 `Factory::set_enum_table` 存入工厂，使 `Switch2`..`Switch6` 能解析枚举名（`ScriptEnums` 实现了 `playact2::EnumTable`）。
+- 以上辅助方法收到枚举表时（`register_script_nodes*`、`set_script_condition_compiler*`、`load_test_node_substitutions*`）也会通过 `Factory::set_enum_table` 存入工厂，使 `Switch2`..`Switch6` 能解析枚举名（`ScriptEnums` 实现了 `playact2::EnumTable`）。配合 `ScriptEnums` 使用 `Switch2`..`Switch6` 的 Rust/XML 示例见 [extra-control-nodes.zh-CN.md](extra-control-nodes.zh-CN.md#switch2--switch6)。
 
 ## 与上游 BehaviorTree.CPP 脚本的差异
 

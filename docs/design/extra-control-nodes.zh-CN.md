@@ -67,6 +67,282 @@
   - `Skipped` 不触发让出；`halt` 复位让出状态与子节点。
 - Rust 构建器：`Sequence::new().with_async(true)` / `Fallback::new().with_async(true)`。
 
+## 使用示例
+
+以下示例假定已导入 `use playact2::*;` 并创建内置节点工厂：
+
+```rust
+let mut factory = Factory::new();
+factory.register_builtins()?;
+```
+
+### Switch2 .. Switch6
+
+子节点顺序固定为 `case_1`、`case_2`、……、`case_N`、`default`，且必须恰好有 `N + 1` 个子节点。
+`switch2()`..`switch6()` 构建器使用默认黑板键 `variable`、`case_1`..`case_N`（均为 `String`）：
+
+```rust
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("variable"), "auto".to_string())?;
+bb.set(&Key::<String>::new("case_1"), "manual".to_string())?;
+bb.set(&Key::<String>::new("case_2"), "auto".to_string())?;
+
+let mut tree = TreeBuilder::new()
+    .with_blackboard(bb)
+    .build(
+        switch2()
+            .named("mode_switch")
+            .child(always_failure().named("manual"))
+            .child(always_success().named("auto"))
+            .child(always_failure().named("default")),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+需要自定义端口时使用 `NodeDef`/`Factory` 或 XML；`variable` 与 `case_N` 均支持字面量或 `{blackboard_key}` 指针：
+
+```rust
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch3")
+        .with_port("variable", "{mode}")
+        .with_port("case_1", "alpha")
+        .with_port("case_2", "beta")
+        .with_port("case_3", "gamma")
+        .with_child(NodeDef::new("AlwaysFailure")) // case_1
+        .with_child(NodeDef::new("AlwaysSuccess")) // case_2
+        .with_child(NodeDef::new("AlwaysFailure")) // case_3
+        .with_child(NodeDef::new("AlwaysFailure")), // default
+);
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("mode"), "beta".to_string())?;
+let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+枚举名通过工厂枚举表解析；使用 `playact2-script` 时 `ScriptEnums` 实现了 `EnumTable`：
+
+```rust
+use std::sync::Arc;
+use playact2_script::ScriptEnums;
+
+let enums = Arc::new(
+    ScriptEnums::new()
+        .with_enum("RED", 1)
+        .with_enum("BLUE", 2),
+);
+factory.set_enum_table(Arc::clone(&enums));
+// `playact2_script::ScriptFactoryExt::register_script_nodes(Some(enums))` 也会自动设置该枚举表。
+
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch2")
+        .with_port("variable", "BLUE") // 枚举名 -> 2
+        .with_port("case_1", "RED")
+        .with_port("case_2", "2") // 数字字符串 -> 2
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure")),
+);
+let mut tree = factory.instantiate_tree(&def)?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+等价的 XML（通过 `playact2_xml::XmlLoader` 加载）：
+
+```xml
+<root BTCPP_format="4" main_tree_to_execute="Main">
+  <BehaviorTree ID="Main">
+    <Switch2 variable="BLUE" case_1="RED" case_2="2">
+      <AlwaysFailure/>
+      <AlwaysSuccess/>
+      <AlwaysFailure/>
+    </Switch2>
+  </BehaviorTree>
+</root>
+```
+
+```rust
+let def = playact2_xml::XmlLoader::new().load(xml)?;
+let mut tree = factory.instantiate_tree(&def)?;
+```
+
+`Switch2`..`Switch6` 也支持直接构造并绑定节点级枚举表：
+
+```rust
+let enums: Arc<dyn EnumTable> = Arc::new(
+    ScriptEnums::new()
+        .with_enum("RED", 1)
+        .with_enum("BLUE", 2),
+);
+let switch = Switch2::from_port_values(&[
+    PortValueDef { port: "variable".into(), value: "{mode}".into() },
+    PortValueDef { port: "case_1".into(), value: "RED".into() },
+    PortValueDef { port: "case_2".into(), value: "2".into() },
+])?
+.with_enums(Arc::clone(&enums));
+
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("mode"), "BLUE".to_string())?;
+let mut tree = TreeBuilder::new()
+    .with_blackboard(bb)
+    .build(
+        node(switch)
+            .named("mode_switch")
+            .child(always_failure())
+            .child(always_success())
+            .child(always_failure()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+不依赖 `playact2-script` 时可直接实现 `EnumTable`：
+
+```rust
+struct MyEnums;
+impl EnumTable for MyEnums {
+    fn lookup(&self, name: &str) -> Option<i64> {
+        match name {
+            "RED" => Some(1),
+            "BLUE" => Some(2),
+            _ => None,
+        }
+    }
+}
+factory.set_enum_table(Arc::new(MyEnums));
+```
+
+### ParallelAll
+
+```rust
+// 有 3 个子节点时，max_failures = -1 等价于阈值 3：全部子节点失败才失败。
+let mut tree = TreeBuilder::new()
+    .build(
+        parallel_all(-1)
+            .named("load_all")
+            .child(always_success())
+            .child(always_failure())
+            .child(always_success()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+```rust
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("ParallelAll")
+        .with_port("max_failures", "1") // 支持字面量或 {key} 指针
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure")),
+);
+let mut tree = factory.instantiate_tree(&def)?;
+assert_eq!(tree.tick_once()?, NodeState::Failure);
+```
+
+```xml
+<ParallelAll max_failures="1">
+  <AlwaysSuccess/>
+  <AlwaysFailure/>
+</ParallelAll>
+```
+
+### SequenceWithMemory
+
+```rust
+let mut tree = TreeBuilder::new()
+    .build(
+        sequence_with_memory()
+            .named("retryable_pipeline")
+            .child(always_success())
+            .child(always_failure()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Failure);
+// 下一次 tick 直接从第 2 个（失败的）子节点继续，不会重新执行第 1 个。
+```
+
+`node(SequenceWithMemory::new())` 等价；在 `NodeDef`/XML 中可使用 `SequenceWithMemory` 或与上游兼容的别名 `SequenceStar`：
+
+```xml
+<SequenceWithMemory>
+  <AlwaysSuccess/>
+  <AlwaysFailure/>
+</SequenceWithMemory>
+```
+
+### ManualSelector
+
+```rust
+// 字面量选择：从 0 开始的子节点索引，或 SUCCESS/FAILURE/RUNNING/SKIPPED。
+let mut tree = TreeBuilder::new()
+    .build(
+        manual_selector(false, "1")
+            .named("pick")
+            .child(always_failure())
+            .child(always_success()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// `{key}` 黑板指针与 repeat_last_selection。
+let mut bb = Blackboard::new();
+bb.set(&Key::<i64>::new("choice"), 1)?;
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("ManualSelector")
+        .with_port("selection", "{choice}")
+        .with_port("repeat_last_selection", "true")
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess")),
+);
+let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// 直接构造 Rust 节点：通过 with_selection_key 绑定黑板键。
+let pick = ManualSelector::new(false).with_selection_key("choice");
+```
+
+```xml
+<ManualSelector selection="{choice}" repeat_last_selection="false">
+  <AlwaysFailure/>
+  <AlwaysSuccess/>
+</ManualSelector>
+```
+
+### AsyncSequence / AsyncFallback
+
+```rust
+use std::time::Duration;
+
+let mut tree = TreeBuilder::new()
+    .build(
+        async_sequence()
+            .named("cooperative")
+            .child(always_success())
+            .child(always_success()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Running); // 在第二个子节点前让出
+assert!(tree.sleep(Duration::ZERO)); // 让出时已发出唤醒信号，sleep 立即返回
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+let mut tree = TreeBuilder::new()
+    .build(
+        async_fallback()
+            .named("cooperative_fallback")
+            .child(always_failure())
+            .child(always_success()),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Running);
+assert_eq!(tree.tick_once()?, NodeState::Success);
+```
+
+`node(Sequence::new().with_async(true))` / `node(Fallback::new().with_async(true))` 等价；XML 使用 `AsyncSequence` / `AsyncFallback`：
+
+```xml
+<AsyncSequence>
+  <AlwaysSuccess/>
+  <AlwaysSuccess/>
+</AsyncSequence>
+```
+
 ## 与上游差异
 
 - `SwitchN` 端口为强类型 `String`；枚举名通过 `EnumTable` 解析（`ScriptEnums` 实现了该 trait），而非上游的无类型 `Any` 端口。

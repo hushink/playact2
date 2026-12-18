@@ -44,6 +44,48 @@
 - 上游 halt 后通过 `resetStatus()` 通知观察者；本引擎统一负责节点状态重置与事件。
 - 子节点 0 失败后是否继续 tick 其他子节点等由主块自身语义决定，`Finally` 只包裹其最终结果。
 
+## 使用示例
+
+```rust
+use playact2::*;
+
+// 子节点 0 为主块，子节点 1 为清理块。主块完成、失败或出错后清理块总会执行；
+// 这里主块返回 Failure，清理块成功，因此整体返回 Failure。
+let mut tree = TreeBuilder::new()
+    .build(
+        finally()
+            .named("resource_guard")
+            .child(always_failure().named("work"))
+            .child(always_success().named("cleanup")),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Failure);
+```
+
+`halt_timeout_msec` 可通过 `NodeDef`/XML 配置（支持字面量或 `{key}` 指针）：
+
+```rust
+let mut factory = Factory::new();
+factory.register_builtins()?;
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Finally")
+        .with_port("halt_timeout_msec", "50") // 或 "{cleanup_timeout}"
+        .with_child(NodeDef::new("DoWork"))
+        .with_child(NodeDef::new("ReleaseResource")),
+);
+let mut tree = factory.instantiate_tree(&def)?;
+tree.halt()?; // 清理块先 tick 一次，之后每 10ms 再 tick，直到完成或超过 50ms
+```
+
+```xml
+<Finally halt_timeout_msec="50">
+  <DoWork/>
+  <ReleaseResource/>
+</Finally>
+```
+
+`DoWork` / `ReleaseResource` 为业务自定义动作节点（测试中可用 `always_success()`/`always_failure()` 代替）。
+
 ## 测试
 
 `crates/playact2/tests/builtin_finally.rs`（16 个）覆盖：注册与 manifest 端口、子节点数量校验、主块成功/失败后的清理、

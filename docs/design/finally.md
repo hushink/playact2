@@ -44,6 +44,48 @@ English | [简体中文](finally.zh-CN.md)
 - Upstream notifies observers via `resetStatus()` after halt; this engine uniformly handles node state reset and events.
 - Decisions such as whether to continue ticking other children after child 0 fails are governed by the main block's own semantics; `Finally` only wraps its final result.
 
+## Usage Examples
+
+```rust
+use playact2::*;
+
+// Child 0 is the main block, child 1 is cleanup. Cleanup always runs after the main block
+// completes, fails or errors; here the main block returns Failure and cleanup preserves it.
+let mut tree = TreeBuilder::new()
+    .build(
+        finally()
+            .named("resource_guard")
+            .child(always_failure().named("work"))
+            .child(always_success().named("cleanup")),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Failure);
+```
+
+`halt_timeout_msec` can be configured with `NodeDef`/XML (literal or `{key}` pointer):
+
+```rust
+let mut factory = Factory::new();
+factory.register_builtins()?;
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Finally")
+        .with_port("halt_timeout_msec", "50") // or "{cleanup_timeout}"
+        .with_child(NodeDef::new("DoWork"))
+        .with_child(NodeDef::new("ReleaseResource")),
+);
+let mut tree = factory.instantiate_tree(&def)?;
+tree.halt()?; // cleanup is ticked once, then every 10 ms until it finishes or 50 ms elapse
+```
+
+```xml
+<Finally halt_timeout_msec="50">
+  <DoWork/>
+  <ReleaseResource/>
+</Finally>
+```
+
+`DoWork` / `ReleaseResource` stand for your own action nodes (or `always_success()`/`always_failure()` in tests).
+
 ## Tests
 
 `crates/playact2/tests/builtin_finally.rs` (16) covers: registration and manifest ports, child count validation, cleanup after main block success/failure,
