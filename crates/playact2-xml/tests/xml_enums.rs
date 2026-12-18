@@ -10,8 +10,8 @@ fn xml_script_nodes_and_conditions_share_script_enums() {
 <root BTCPP_format="4" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <Sequence>
-      <Script code="color := BLUE" />
-      <AlwaysSuccess _failureIf="mode == DANGER" _onFailure="blocked := 'yes'" />
+      <Script code="let color = BLUE" />
+      <AlwaysSuccess _failureIf="mode == DANGER" _onFailure="let blocked = &quot;yes&quot;" />
       <ScriptCondition code="color == BLUE" />
     </Sequence>
   </BehaviorTree>

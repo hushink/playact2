@@ -57,8 +57,8 @@ fn test_node_manifest_registration_and_default_status() {
 fn test_node_runs_completion_scripts_conditionally() {
     for (status, expected_branch) in [(Status::Success, "success"), (Status::Failure, "failure")] {
         let config = TestNodeConfig::new(status)
-            .with_success_script("branch := 'success'")
-            .with_failure_script("branch := 'failure'")
+            .with_success_script("let branch = \"success\"")
+            .with_failure_script("let branch = \"failure\"")
             .with_post_script("post_count += 1");
         let mut bb = Blackboard::new();
         bb.set(&Key::<i32>::new("post_count"), 0).unwrap();
@@ -87,7 +87,7 @@ fn test_node_runs_completion_scripts_conditionally() {
 fn test_node_return_status_script_resolves_status_names_numbers_and_enums() {
     let enums = Arc::new(ScriptEnums::new().with_enum("GOOD", 1));
     let config = TestNodeConfig::new(Status::Failure)
-        .with_return_status_script("mode == GOOD ? SUCCESS : FAILURE");
+        .with_return_status_script("if mode == GOOD { SUCCESS } else { FAILURE }");
     let node_instance = TestNode::new(config)
         .unwrap()
         .with_enums(Arc::clone(&enums));
@@ -104,9 +104,10 @@ fn test_node_return_status_script_resolves_status_names_numbers_and_enums() {
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
 
     // String status names and numeric status values.
-    let string_status =
-        TestNode::new(TestNodeConfig::new(Status::Failure).with_return_status_script("'SKIPPED'"))
-            .unwrap();
+    let string_status = TestNode::new(
+        TestNodeConfig::new(Status::Failure).with_return_status_script("\"SKIPPED\""),
+    )
+    .unwrap();
     let mut tree = TreeBuilder::new().build(node(string_status)).unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
 
@@ -120,7 +121,7 @@ fn test_node_return_status_script_resolves_status_names_numbers_and_enums() {
     let base = Arc::new(ScriptEnums::new().with_enum("SUCCESS", 99));
     let config = TestNodeConfig::new(Status::Failure)
         .with_return_status_script("SUCCESS")
-        .with_post_script("post_value := SUCCESS");
+        .with_post_script("let post_value = SUCCESS");
     let node_instance = TestNode::new(config).unwrap().with_enums(Arc::clone(&base));
     let mut tree = TreeBuilder::new().build(node(node_instance)).unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
@@ -135,13 +136,15 @@ fn test_node_return_status_script_resolves_status_names_numbers_and_enums() {
 #[test]
 fn test_node_return_status_script_errors_and_parse_errors() {
     assert!(
-        TestNode::new(TestNodeConfig::new(Status::Success).with_return_status_script("x :="))
+        TestNode::new(TestNodeConfig::new(Status::Success).with_return_status_script("let x ="))
             .is_err()
     );
-    assert!(TestNode::new(TestNodeConfig::new(Status::Success).with_post_script("x :=")).is_err());
+    assert!(
+        TestNode::new(TestNodeConfig::new(Status::Success).with_post_script("let x =")).is_err()
+    );
 
     for (script, needle) in [
-        ("'IDLE'", "IDLE"),
+        ("\"IDLE\"", "IDLE"),
         ("0", "invalid status"),
         ("3.5", "NodeStatus-compatible"),
     ] {
@@ -155,7 +158,7 @@ fn test_node_return_status_script_errors_and_parse_errors() {
 
     // Completion scripts do not include status aliases; referencing SUCCESS errors as an unknown variable.
     let node_instance =
-        TestNode::new(TestNodeConfig::new(Status::Success).with_post_script("seen := SUCCESS"))
+        TestNode::new(TestNodeConfig::new(Status::Success).with_post_script("let seen = SUCCESS"))
             .unwrap();
     let mut tree = TreeBuilder::new().build(node(node_instance)).unwrap();
     let err = tree.tick_once().unwrap_err();

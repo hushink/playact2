@@ -487,18 +487,75 @@ let tree = parallel_all(1)
 ### 6.4 Switch2..Switch6 / IfThenElse / WhileDoElse
 
 ```rust
-// Switch2 requires 3 children: case_1 branch, case_2 branch, and default branch
-let mut tree = TreeBuilder::new().build(
-    switch2()
-        .named("mode_switch")
-        .child(node(RunManualMode))
-        .child(node(RunAutoMode))
-        .child(node(RunDefaultMode)),
-)?;
-tree.set_blackboard(&Key::<String>::new("case_1"), "manual".into())?;
-tree.set_blackboard(&Key::<String>::new("case_2"), "auto".into())?;
-tree.set_blackboard(&Key::<String>::new("variable"), "auto".into())?;
+// Switch2 requires 3 children in order: case_1 branch, case_2 branch, default branch.
+// The switch2() builder reads the default blackboard keys `variable`, `case_1`, `case_2` (all String).
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("case_1"), "manual".into())?;
+bb.set(&Key::<String>::new("case_2"), "auto".into())?;
+bb.set(&Key::<String>::new("variable"), "auto".into())?;
+let mut tree = TreeBuilder::new()
+    .with_blackboard(bb)
+    .build(
+        switch2()
+            .named("mode_switch")
+            .child(node(RunManualMode))
+            .child(node(RunAutoMode))
+            .child(node(RunDefaultMode)),
+    )?;
 assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// Custom ports: use TreeDefinition/NodeDef or XML; children are case_1..case_N, default.
+let mut factory = Factory::new();
+factory.register_builtins()?;
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch3")
+        .with_port("variable", "{mode}")
+        .with_port("case_1", "alpha")
+        .with_port("case_2", "beta")
+        .with_port("case_3", "gamma")
+        .with_child(NodeDef::new("AlwaysFailure")) // case_1
+        .with_child(NodeDef::new("AlwaysSuccess")) // case_2
+        .with_child(NodeDef::new("AlwaysFailure")) // case_3
+        .with_child(NodeDef::new("AlwaysFailure")), // default
+);
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("mode"), "beta".into())?;
+let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// Enum names compare through the factory EnumTable; ScriptEnums implements it.
+// (`factory.register_script_nodes(Some(enums))` also sets this table automatically.)
+use std::sync::Arc;
+use playact2_script::ScriptEnums;
+let enums = Arc::new(
+    ScriptEnums::new()
+        .with_enum("MANUAL", 1)
+        .with_enum("AUTO", 2),
+);
+factory.set_enum_table(Arc::clone(&enums));
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch2")
+        .with_port("variable", "AUTO") // enum name -> 2
+        .with_port("case_1", "MANUAL")
+        .with_port("case_2", "2") // numeric string -> 2
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure")),
+);
+let mut tree = factory.instantiate_tree(&def)?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// XML equivalent:
+// <Switch2 variable="AUTO" case_1="MANUAL" case_2="2">
+//   <AlwaysFailure/><AlwaysSuccess/><AlwaysFailure/>
+// </Switch2>
+// Direct construction with a per-node enum table:
+// let switch = Switch2::from_port_values(&[
+//     PortValueDef { port: "variable".into(), value: "AUTO".into() },
+//     PortValueDef { port: "case_1".into(), value: "2".into() },
+// ])?.with_enums(Arc::clone(&enums));
 
 // IfThenElse: 2 or 3 children (condition, then, [else])
 let tree = if_then_else()
@@ -515,7 +572,9 @@ let tree = while_do_else()
     .child(node(GoIdle));
 ```
 
-`Switch3`..`Switch6` correspond to `case_1`..`case_N`; all support the `switch3()`..`switch6()` builders or instantiation by name from XML/config.
+`Switch3`..`Switch6` correspond to `case_1`..`case_N`; all support the `switch3()`..`switch6()` builders, `NodeDef`/XML instantiation by name, and `.with_enums(...)` on `SwitchN::from_port_values(...)`.
+`SwitchN` comparisons can also resolve registered enum names through the factory enum table (`Factory::set_enum_table`, or automatically when `playact2-script`'s `ScriptFactoryExt` is given `ScriptEnums`).
+See [`docs/design/extra-control-nodes.md`](design/extra-control-nodes.md#switch2--switch6) for complete Rust and XML examples, including `switch4()`..`switch6()`.
 
 ### 6.5 TryCatch / Finally / SequenceWithMemory / Async Nodes
 
@@ -544,15 +603,77 @@ let tree = async_sequence()
     .named("cooperative_sequence")
     .child(node(LongTask))
     .child(node(NextTask));
+
+let tree = async_fallback()
+    .named("cooperative_fallback")
+    .child(node(CheckPrimary))
+    .child(node(CheckBackup));
+
+// Ports can also be set via NodeDef/XML, e.g. max_failures / catch_on_halt / halt_timeout_msec:
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("TryCatch")
+        .with_port("catch_on_halt", "true")
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess")),
+);
 ```
+
+```xml
+<root BTCPP_format="4" main_tree_to_execute="Main">
+  <BehaviorTree ID="Main">
+    <Sequence>
+      <ParallelAll max_failures="1">
+        <AlwaysSuccess/>
+        <AlwaysFailure/>
+      </ParallelAll>
+      <TryCatch catch_on_halt="true">
+        <AlwaysSuccess/>
+        <AlwaysFailure/>
+        <AlwaysSuccess/>
+      </TryCatch>
+      <Finally halt_timeout_msec="50">
+        <AlwaysSuccess/>
+        <AlwaysSuccess/>
+      </Finally>
+      <SequenceWithMemory>
+        <AlwaysSuccess/>
+        <AlwaysFailure/>
+      </SequenceWithMemory>
+      <AsyncSequence>
+        <AlwaysSuccess/>
+        <AlwaysSuccess/>
+      </AsyncSequence>
+    </Sequence>
+  </BehaviorTree>
+</root>
+```
+
+- `ParallelAll`: `max_failures` supports literals or `{key}` pointers; when the child count is less than the threshold, tick returns `NodeError`.
+- `TryCatch`: at least 2 children; the first N-1 are the try sequence and the last is catch; with `catch_on_halt = true`, the catch child runs once when halted during the try phase.
+- `Finally`: `halt_timeout_msec` supports literals or `{key}` pointers. When `halt()` is called, cleanup gets one tick; with `halt_timeout_msec > 10`, it is ticked again every 10ms until complete or timeout, then halted unfinished.
+- `SequenceWithMemory`: `SequenceStar` is the upstream-compatible alias (Rust builder `sequence_with_memory()`, XML/NodeDef `SequenceWithMemory` or `SequenceStar`; `halt()` keeps the remembered child index).
+- `AsyncSequence`/`AsyncFallback`: Rust builders `async_sequence()`/`async_fallback()` or `Sequence::new().with_async(true)`/`Fallback::new().with_async(true)`; they emit a tree wake-up signal when they yield, waking a host blocked in `tree.sleep(...)`.
 
 ### 6.6 ManualSelector (Headless Selection Node)
 
 ```rust
+// Literal selection: 0-based child index or SUCCESS/FAILURE/RUNNING/SKIPPED.
+let mut tree = TreeBuilder::new()
+    .build(
+        manual_selector(false, "1")
+            .named("pick")
+            .child(node(AlwaysFailure::new()))
+            .child(node(AlwaysSuccess::new())),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// Blackboard pointer via NodeDef/Factory (or equivalent XML below).
 let def = TreeDefinition::new(
     "Main",
     NodeDef::new("ManualSelector")
-        .with_port("selection", "{choice}")          // or a literal "0"/"SUCCESS"
+        .with_port("selection", "{choice}") // or a literal "0"/"SUCCESS"
         .with_port("repeat_last_selection", "false")
         .with_child(NodeDef::new("AlwaysFailure"))
         .with_child(NodeDef::new("AlwaysSuccess")),
@@ -561,6 +682,16 @@ let mut bb = Blackboard::new();
 bb.set(&Key::<i64>::new("choice"), 1)?;
 let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
 assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// Direct Rust construction: bind the blackboard key directly.
+let pick = ManualSelector::new(false).with_selection_key("choice");
+```
+
+```xml
+<ManualSelector selection="{choice}" repeat_last_selection="false">
+  <AlwaysFailure/>
+  <AlwaysSuccess/>
+</ManualSelector>
 ```
 
 `selection` supports a child index, `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`, or a `{key}` blackboard pointer;
@@ -885,7 +1016,7 @@ let enums = Arc::new(
         .with_enum("CONTROLLER", 2),
 );
 
-let script = ScriptNode::new("count += 1; label := 'count=' .. count")?
+let script = ScriptNode::new("count += 1; let label = \"count=\" + count")?
     .with_enums(Arc::clone(&enums));
 let condition = ScriptConditionNode::new("device == BATT")?.with_enums(enums);
 
@@ -930,7 +1061,7 @@ factory.set_script_condition_compiler_with_functions(Some(enums), Some(functions
 let xml = r#"<root BTCPP_format="4" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <Sequence>
-      <AlwaysSuccess _failureIf="x == 0" _onSuccess="ok := 1"/>
+      <AlwaysSuccess _failureIf="x == 0" _onSuccess="let ok = 1"/>
     </Sequence>
   </BehaviorTree>
 </root>"#;
@@ -946,7 +1077,7 @@ let json = r#"{
     "AsyncMock": {
       "async_delay": 2000,
       "return_status": "SUCCESS",
-      "post_script": "msg := 'message SUBSTITUTED'"
+      "post_script": "let msg = \"message SUBSTITUTED\""
     }
   },
   "SubstitutionRules": {
@@ -957,9 +1088,9 @@ let json = r#"{
 factory.load_test_node_substitutions(json)?;
 ```
 
-- Syntax coverage: `:=`/`=`, compound assignments (including `%=`/`&=`/`|=`/`^=`), `//` and `/* ... */` comments, string escapes,
-  `@`-prefixed identifiers, built-in functions `abs`/`min`/`max`/`int`/`double`/`string`, chained comparisons, ternary/bitwise operations, and `..` concatenation.
-- New variables must be created with `:=`; `=` only updates existing entries.
+- Scripts use native Rhai syntax: `let` declares variables, `=`/compound assignments update existing variables, strings use double quotes, `if` expressions replace ternaries, `//` and `/* ... */` comments are supported, and built-in helpers `abs`/`min`/`max`/`int`/`double`/`string` are retained.
+- Script-referenced variables are preloaded from the blackboard/environment (including enum constants) and changed or new variables are written back; existing blackboard entry types never change.
+- Rhai booleans map to `Int(1)`/`Int(0)` at the `ScriptValue` boundary; existing blackboard `bool` entries are read as `0`/`1` and accept writes of `0`/`1`.
 - Script writes to the blackboard emit `BlackboardChanged` observer events.
 - The `Precondition` decorator's `if`/`else` ports support both literals and `{key}` blackboard pointers:
   the script or status string pointed to is read on every tick (re-parsed when the script changes); after the child completes it is reset as upstream does.
@@ -991,14 +1122,14 @@ factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
   <BehaviorTree ID="Main">
     <Sequence>
       <!-- Skip before activation; _onStart runs only if not short-circuited -->
-      <AlwaysSuccess _skipIf="already_done" _onStart="attempts := 0"/>
+      <AlwaysSuccess _skipIf="already_done" _onStart="let attempts = 0"/>
 
       <!-- _while is re-checked every tick while running; when false, halt and run _onHalted -->
       <WaitForBattery _while="battery &gt; 20"
-                      _onSuccess="status := 'done'"
-                      _onFailure="status := 'failed'"
-                      _onHalted="status := 'interrupted'"
-                      _post="completed := true"/>
+                      _onSuccess="let status = &quot;done&quot;"
+                      _onFailure="let status = &quot;failed&quot;"
+                      _onHalted="let status = &quot;interrupted&quot;"
+                      _post="let completed = true"/>
 
       <!-- Precondition decorator: does not re-evaluate while the child is running; resets after the child completes -->
       <Precondition if="battery &gt; 20" else="SKIPPED">
@@ -1026,15 +1157,15 @@ let def = TreeDefinition::new(
         .with_child(
             NodeDef::new("AlwaysSuccess")
                 .with_port("_skipIf", "already_done")
-                .with_port("_onStart", "attempts := 0"),
+                .with_port("_onStart", "let attempts = 0"),
         )
         .with_child(
             NodeDef::new("WaitForBattery")
                 .with_port("_while", "battery > 20")
-                .with_port("_onSuccess", "status := 'done'")
-                .with_port("_onFailure", "status := 'failed'")
-                .with_port("_onHalted", "status := 'interrupted'")
-                .with_port("_post", "completed := true"),
+                .with_port("_onSuccess", "let status = \"done\"")
+                .with_port("_onFailure", "let status = \"failed\"")
+                .with_port("_onHalted", "let status = \"interrupted\"")
+                .with_port("_post", "let completed = true"),
         )
         .with_child(
             NodeDef::new("Precondition")
@@ -1055,7 +1186,7 @@ let mut tree = factory.instantiate_tree_with(&def, |builder| builder.with_blackb
     "type": "AlwaysSuccess",
     "ports": {
       "_failureIf": "x == 1",
-      "_onFailure": "res := 'failed'",
+      "_onFailure": "let res = \"failed\"",
       "_post": "count += 1"
     }
   }
@@ -1601,7 +1732,7 @@ cargo test -p playact2-xml --test upstream_examples
 - **Why doesn't `_failureIf` in XML take effect?** You must explicitly call `XmlLoader::new().with_script_conditions()`,
   and inject the compiler via `ScriptFactoryExt::set_script_condition_compiler_with_functions` (or the core
   `Factory::set_condition_compiler`); the core does not depend on the script engine.
-- **Why does script `=` report "not defined"?** playact2 requires new variables to be created with `:=`; `=` only updates existing entries.
+- **How do I create a script variable?** Scripts use native Rhai syntax: `let x = ...` declares a new variable, while `=`/compound assignments update existing blackboard/environment variables. Existing blackboard entry types never change.
 - **Upstream XML without `BehaviorTree ID` / multiple trees without `main_tree_to_execute` / subtree registration from separate files?** Use the opt-in
   `with_anonymous_trees()`, `with_main_tree(id)`, and `with_runtime_subtrees()` respectively.
 - **XML remote `<include>` / XSD**: `IncludeResolver` and `XmlValidator` extension points are provided, but no built-in network download or

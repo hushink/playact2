@@ -64,7 +64,7 @@ fn script_node_emits_blackboard_change_events() {
     let mut tree = TreeBuilder::new()
         .with_observer(Box::new(recorder))
         .build(node(
-            ScriptNode::new("a := 1; b := a + 1; label := 'x'").unwrap(),
+            ScriptNode::new("let a = 1; let b = a + 1; let label = \"x\"").unwrap(),
         ))
         .unwrap();
 
@@ -85,7 +85,7 @@ fn condition_and_precondition_scripts_emit_blackboard_change_events() {
     let mut tree = TreeBuilder::new()
         .with_observer(Box::new(recorder))
         .build(node(
-            ScriptConditionNode::new("flag := 1; flag == 1").unwrap(),
+            ScriptConditionNode::new("let flag = 1; flag == 1").unwrap(),
         ))
         .unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
@@ -99,11 +99,8 @@ fn condition_and_precondition_scripts_emit_blackboard_change_events() {
         .with_observer(Box::new(recorder))
         .build(
             node(
-                PreconditionNode::with_else(
-                    "counter := counter + 1; false",
-                    playact2::Status::Failure,
-                )
-                .unwrap(),
+                PreconditionNode::with_else("counter += 1; false", playact2::Status::Failure)
+                    .unwrap(),
             )
             .child(node(playact2::AlwaysSuccess::new())),
         )
@@ -121,7 +118,7 @@ fn condition_and_precondition_scripts_emit_blackboard_change_events() {
 fn test_node_completion_script_emits_blackboard_change_events() {
     let (recorder, events) = EventRecorder::new();
     let test_node = TestNode::new(
-        TestNodeConfig::new(playact2::Status::Success).with_post_script("observed := 42"),
+        TestNodeConfig::new(playact2::Status::Success).with_post_script("let observed = 42"),
     )
     .unwrap();
     let mut tree = TreeBuilder::new()
@@ -139,7 +136,7 @@ fn test_node_completion_script_emits_blackboard_change_events() {
 fn blackboard_env_exposes_recorded_changes() {
     let mut board = Blackboard::new();
     let mut env = BlackboardEnv::new(&mut board);
-    eval_script("x := 7", &mut env).unwrap();
+    eval_script("let x = 7", &mut env).unwrap();
     let changes = env.take_changes();
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].key, "x");

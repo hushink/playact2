@@ -17,14 +17,15 @@ fn eval_bb(source: &str, bb: &mut Blackboard) -> Result<ScriptValue, String> {
 
 #[test]
 fn string_concatenation_is_bounded() {
-    let mut source = String::from("s := 'x';");
+    let mut source = String::from("let s = \"x\";");
     for _ in 0..21 {
         source.push_str("s += s;");
     }
     let mut bb = Blackboard::new();
     let err = eval_bb(&source, &mut bb).expect_err("string growth must be limited");
+    let lower = err.to_lowercase();
     assert!(
-        err.contains("string") && (err.contains("limit") || err.contains("length")),
+        lower.contains("string") && (lower.contains("limit") || lower.contains("length")),
         "unexpected error: {err}"
     );
 }
@@ -32,19 +33,20 @@ fn string_concatenation_is_bounded() {
 #[test]
 fn integer_compound_division_remains_an_integer() {
     let mut bb = Blackboard::new();
-    let value = eval_bb("x := 4; x /= 2; x", &mut bb).unwrap();
+    let value = eval_bb("let x = 4; x /= 2; x", &mut bb).unwrap();
     assert_eq!(value, ScriptValue::Int(2));
     assert_eq!(bb.get(&Key::<i64>::new("x")).unwrap(), Some(2));
 }
 
 #[test]
-fn nan_is_falsey_and_float_remainder_by_zero_errors() {
+fn nan_is_falsey_and_float_remainder_by_zero_yields_nan() {
     let mut bb = Blackboard::new();
-    let value = eval_bb("(0.0 / 0.0) ? 1 : 2", &mut bb).unwrap();
-    assert_eq!(value, ScriptValue::Int(2));
+    let value = eval_bb("0.0 / 0.0", &mut bb).unwrap();
+    assert!(!value.truthy());
 
     let mut bb = Blackboard::new();
-    assert!(eval_bb("x := 1.0; x %= 0.0", &mut bb).is_err());
+    let value = eval_bb("let x = 1.0; x %= 0.0; x", &mut bb).unwrap();
+    assert!(matches!(value, ScriptValue::Double(number) if number.is_nan()));
 }
 
 #[test]
@@ -98,7 +100,9 @@ fn test_node_does_not_run_post_script_or_restart_delay_while_running() {
     assert_eq!(tree.tick_once().unwrap(), playact2::NodeState::Running);
     assert_eq!(tree.tick_once().unwrap(), playact2::NodeState::Running);
     assert_eq!(
-        tree.blackboard().get(&Key::<i32>::new("post_count")).unwrap(),
+        tree.blackboard()
+            .get(&Key::<i32>::new("post_count"))
+            .unwrap(),
         Some(0)
     );
 
@@ -166,11 +170,15 @@ fn precondition_reevaluates_after_child_error() {
 fn test_node_substitution_rejects_unknown_fields_and_empty_targets() {
     let unknown = r#"{
       "TestNodeConfigs": {
-        "A": { "return_status": "SUCCESS", "typo_script": "ok := 1" }
+        "A": { "return_status": "SUCCESS", "typo_script": "let ok = 1" }
       },
       "SubstitutionRules": { "X": "A" }
     }"#;
-    assert!(Factory::new().load_test_node_substitutions(unknown).is_err());
+    assert!(
+        Factory::new()
+            .load_test_node_substitutions(unknown)
+            .is_err()
+    );
 
     let empty = r#"{ "SubstitutionRules": { "X": "" } }"#;
     assert!(Factory::new().load_test_node_substitutions(empty).is_err());

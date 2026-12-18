@@ -170,7 +170,6 @@ impl Node for Repeat {
                 }
                 TickOutcome::Running => return Ok(Status::Running),
                 TickOutcome::Skipped => {
-                    self.repeat_count = 0;
                     ctx.halt_child(0)?;
                     return Ok(Status::Skipped);
                 }
@@ -235,7 +234,6 @@ impl Node for RetryUntilSuccessful {
                 }
                 TickOutcome::Running => return Ok(Status::Running),
                 TickOutcome::Skipped => {
-                    self.try_count = 0;
                     ctx.halt_child(0)?;
                     return Ok(Status::Skipped);
                 }
@@ -401,7 +399,7 @@ impl Node for KeepRunningUntilFailure {
                 Ok(Status::Running)
             }
             TickOutcome::Running => Ok(Status::Running),
-            TickOutcome::Skipped => Ok(Status::Skipped),
+            TickOutcome::Skipped => Ok(Status::Running),
         }
     }
 

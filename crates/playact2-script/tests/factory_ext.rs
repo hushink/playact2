@@ -70,6 +70,32 @@ fn register_script_nodes_binds_shared_enums_for_definition_loading() {
 }
 
 #[test]
+fn script_enum_table_is_shared_with_switch_nodes() {
+    let enums = Arc::new(ScriptEnums::new().with_enum("RED", 1).with_enum("BLUE", 2));
+    let def = NodeDef::new("Switch2")
+        .with_port("variable", "RED")
+        .with_port("case_1", "1")
+        .with_port("case_2", "BLUE")
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysFailure"));
+
+    let mut factory = Factory::new();
+    factory.register_builtins().unwrap();
+    factory
+        .register_script_nodes(Some(Arc::clone(&enums)))
+        .unwrap();
+    let mut tree = build_tree(&factory, &def, Blackboard::new());
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+
+    let mut factory = Factory::new();
+    factory.register_builtins().unwrap();
+    factory.set_script_condition_compiler(Some(enums));
+    let mut tree = build_tree(&factory, &def, Blackboard::new());
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+}
+
+#[test]
 fn set_script_condition_compiler_uses_enums_when_supplied() {
     let enums = Arc::new(ScriptEnums::new().with_enum("DANGER", 2));
     let mut factory = Factory::new();
@@ -77,7 +103,7 @@ fn set_script_condition_compiler_uses_enums_when_supplied() {
     factory.set_script_condition_compiler(Some(Arc::clone(&enums)));
     let def = NodeDef::new("AlwaysSuccess")
         .with_port("_failureIf", "mode == DANGER")
-        .with_port("_onFailure", "result := 'blocked'");
+        .with_port("_onFailure", "let result = \"blocked\"");
 
     let mut bb = Blackboard::new();
     bb.set(&Key::<i64>::new("mode"), 2).unwrap();

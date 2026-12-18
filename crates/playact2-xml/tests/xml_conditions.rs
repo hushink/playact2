@@ -93,14 +93,14 @@ fn writer_roundtrips_condition_attributes() {
         NodeDef::new("AlwaysSuccess")
             .with_port("foo", "bar")
             .with_port("_failureIf", "x < 1 && y > 2")
-            .with_port("_onSuccess", "done := true"),
+            .with_port("_onSuccess", "let done = true"),
     );
     let xml = write_xml(&def).unwrap();
     assert!(
         xml.contains("_failureIf=\"x &lt; 1 &amp;&amp; y &gt; 2\""),
         "{xml}"
     );
-    assert!(xml.contains("_onSuccess=\"done := true\""), "{xml}");
+    assert!(xml.contains("_onSuccess=\"let done = true\""), "{xml}");
     let loaded = XmlLoader::new()
         .with_script_conditions()
         .load(&xml)
@@ -138,7 +138,7 @@ fn opt_in_xml_conditions_work_end_to_end_with_script_compiler() {
     let xml = r#"
 <root BTCPP_format="4" main_tree_to_execute="M">
   <BehaviorTree ID="M">
-    <AlwaysSuccess _failureIf="x == 1" _onFailure="res := 'failed'" />
+    <AlwaysSuccess _failureIf="x == 1" _onFailure="let res = &quot;failed&quot;" />
   </BehaviorTree>
 </root>
 "#;

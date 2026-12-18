@@ -1,5 +1,7 @@
 //! `NodeManifest`, `FromPortValues`, and `Factory::register_builtins` for the v1 core built-in nodes.
 
+use std::sync::Arc;
+
 use crate::api::{
     Error, Factory, FromPortValues, Node, NodeKind, NodeManifest, NodeManifestInfo, PortDirection,
     PortManifest, PortValueDef, RegistryError, configure_input, required_port_value,
@@ -280,11 +282,27 @@ impl Factory {
         // Upstream-compatible alias.
         self.register_ports_as::<SequenceWithMemory>("SequenceStar")?;
         self.register_ports::<ManualSelector>()?;
-        self.register_ports::<Switch2>()?;
-        self.register_ports::<Switch3>()?;
-        self.register_ports::<Switch4>()?;
-        self.register_ports::<Switch5>()?;
-        self.register_ports::<Switch6>()?;
+        macro_rules! register_switch {
+            ($ty:ty) => {{
+                let enum_table = Arc::clone(&self.enum_table);
+                self.register_ports_builder(<$ty>::MANIFEST, move |ports| {
+                    let mut node = <$ty>::from_port_values(ports)?;
+                    let enums = enum_table
+                        .read()
+                        .unwrap_or_else(|err| err.into_inner())
+                        .clone();
+                    if let Some(enums) = enums {
+                        node = node.with_enums(enums);
+                    }
+                    Ok(Box::new(node) as Box<dyn Node>)
+                })?;
+            }};
+        }
+        register_switch!(Switch2);
+        register_switch!(Switch3);
+        register_switch!(Switch4);
+        register_switch!(Switch5);
+        register_switch!(Switch6);
         self.register_ports::<SetBlackboard>()?;
         self.register_ports::<UnsetBlackboard>()?;
         self.register_ports::<WasEntryUpdated>()?;
@@ -601,7 +619,7 @@ impl NodeManifest for Finally {
             PortManifest::convertible::<u64>("halt_timeout_msec", PortDirection::Input)
                 .default_value("0")
                 .description(
-                    "Accepted for compatibility; the synchronous engine only ticks cleanup once on halt",
+                    "How long halt() keeps ticking cleanup before halting it unfinished (ms); 10 or less ticks cleanup once",
                 ),
         ],
     )

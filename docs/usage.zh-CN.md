@@ -487,18 +487,75 @@ let tree = parallel_all(1)
 ### 6.4 Switch2..Switch6 / IfThenElse / WhileDoElse
 
 ```rust
-// Switch2 需要 3 个子节点：case_1 分支、case_2 分支、default 分支
-let mut tree = TreeBuilder::new().build(
-    switch2()
-        .named("mode_switch")
-        .child(node(RunManualMode))
-        .child(node(RunAutoMode))
-        .child(node(RunDefaultMode)),
-)?;
-tree.set_blackboard(&Key::<String>::new("case_1"), "manual".into())?;
-tree.set_blackboard(&Key::<String>::new("case_2"), "auto".into())?;
-tree.set_blackboard(&Key::<String>::new("variable"), "auto".into())?;
+// Switch2 需要 3 个子节点，顺序固定为：case_1 分支、case_2 分支、default 分支。
+// switch2() 构建器读取默认黑板键 `variable`、`case_1`、`case_2`（均为 String）。
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("case_1"), "manual".into())?;
+bb.set(&Key::<String>::new("case_2"), "auto".into())?;
+bb.set(&Key::<String>::new("variable"), "auto".into())?;
+let mut tree = TreeBuilder::new()
+    .with_blackboard(bb)
+    .build(
+        switch2()
+            .named("mode_switch")
+            .child(node(RunManualMode))
+            .child(node(RunAutoMode))
+            .child(node(RunDefaultMode)),
+    )?;
 assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// 自定义端口：使用 TreeDefinition/NodeDef 或 XML；子节点顺序为 case_1..case_N、default。
+let mut factory = Factory::new();
+factory.register_builtins()?;
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch3")
+        .with_port("variable", "{mode}")
+        .with_port("case_1", "alpha")
+        .with_port("case_2", "beta")
+        .with_port("case_3", "gamma")
+        .with_child(NodeDef::new("AlwaysFailure")) // case_1
+        .with_child(NodeDef::new("AlwaysSuccess")) // case_2
+        .with_child(NodeDef::new("AlwaysFailure")) // case_3
+        .with_child(NodeDef::new("AlwaysFailure")), // default
+);
+let mut bb = Blackboard::new();
+bb.set(&Key::<String>::new("mode"), "beta".into())?;
+let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// 枚举名通过工厂 EnumTable 比较；ScriptEnums 实现了该 trait。
+// （`factory.register_script_nodes(Some(enums))` 也会自动设置该枚举表。）
+use std::sync::Arc;
+use playact2_script::ScriptEnums;
+let enums = Arc::new(
+    ScriptEnums::new()
+        .with_enum("MANUAL", 1)
+        .with_enum("AUTO", 2),
+);
+factory.set_enum_table(Arc::clone(&enums));
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("Switch2")
+        .with_port("variable", "AUTO") // 枚举名 -> 2
+        .with_port("case_1", "MANUAL")
+        .with_port("case_2", "2") // 数字字符串 -> 2
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure")),
+);
+let mut tree = factory.instantiate_tree(&def)?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// 等价 XML：
+// <Switch2 variable="AUTO" case_1="MANUAL" case_2="2">
+//   <AlwaysFailure/><AlwaysSuccess/><AlwaysFailure/>
+// </Switch2>
+// 直接构造并绑定节点级枚举表：
+// let switch = Switch2::from_port_values(&[
+//     PortValueDef { port: "variable".into(), value: "AUTO".into() },
+//     PortValueDef { port: "case_1".into(), value: "2".into() },
+// ])?.with_enums(Arc::clone(&enums));
 
 // IfThenElse：2 或 3 个子节点（condition, then, [else]）
 let tree = if_then_else()
@@ -515,7 +572,9 @@ let tree = while_do_else()
     .child(node(GoIdle));
 ```
 
-`Switch3`..`Switch6` 对应 `case_1`..`case_N`，均支持 `switch3()`..`switch6()` 构建器或 XML/配置按名字实例化。
+`Switch3`..`Switch6` 对应 `case_1`..`case_N`，均支持 `switch3()`..`switch6()` 构建器、`NodeDef`/XML 按名字实例化，以及 `SwitchN::from_port_values(...).with_enums(...)`。
+`SwitchN` 比较还可在工厂设置枚举表后解析已注册的枚举名（`Factory::set_enum_table`，或 `playact2-script` 的 `ScriptFactoryExt` 传入 `ScriptEnums` 时自动设置）。
+完整的 Rust 与 XML 示例（包括 `switch4()`..`switch6()`）见 [`docs/design/extra-control-nodes.zh-CN.md`](design/extra-control-nodes.zh-CN.md#switch2--switch6)。
 
 ### 6.5 TryCatch / Finally / SequenceWithMemory / Async 节点
 
@@ -544,15 +603,77 @@ let tree = async_sequence()
     .named("cooperative_sequence")
     .child(node(LongTask))
     .child(node(NextTask));
+
+let tree = async_fallback()
+    .named("cooperative_fallback")
+    .child(node(CheckPrimary))
+    .child(node(CheckBackup));
+
+// 端口也可通过 NodeDef/XML 设置，例如 max_failures / catch_on_halt / halt_timeout_msec：
+let def = TreeDefinition::new(
+    "Main",
+    NodeDef::new("TryCatch")
+        .with_port("catch_on_halt", "true")
+        .with_child(NodeDef::new("AlwaysSuccess"))
+        .with_child(NodeDef::new("AlwaysFailure"))
+        .with_child(NodeDef::new("AlwaysSuccess")),
+);
 ```
+
+```xml
+<root BTCPP_format="4" main_tree_to_execute="Main">
+  <BehaviorTree ID="Main">
+    <Sequence>
+      <ParallelAll max_failures="1">
+        <AlwaysSuccess/>
+        <AlwaysFailure/>
+      </ParallelAll>
+      <TryCatch catch_on_halt="true">
+        <AlwaysSuccess/>
+        <AlwaysFailure/>
+        <AlwaysSuccess/>
+      </TryCatch>
+      <Finally halt_timeout_msec="50">
+        <AlwaysSuccess/>
+        <AlwaysSuccess/>
+      </Finally>
+      <SequenceWithMemory>
+        <AlwaysSuccess/>
+        <AlwaysFailure/>
+      </SequenceWithMemory>
+      <AsyncSequence>
+        <AlwaysSuccess/>
+        <AlwaysSuccess/>
+      </AsyncSequence>
+    </Sequence>
+  </BehaviorTree>
+</root>
+```
+
+- `ParallelAll`：`max_failures` 支持字面量或 `{key}` 指针；子节点数量小于阈值时 tick 返回 `NodeError`。
+- `TryCatch`：至少 2 个子节点；前 N-1 个为 try 序列、最后一个为 catch；`catch_on_halt = true` 时在 try 阶段被 halt 会执行一次 catch 子节点。
+- `Finally`：`halt_timeout_msec` 支持字面量或 `{key}` 指针。调用 `halt()` 时清理块先 tick 一次；当 `halt_timeout_msec > 10` 时每 10ms 再 tick 直到完成或超时，随后 halt 未完成的清理块。
+- `SequenceWithMemory`：`SequenceStar` 为上游兼容别名（Rust 构建器 `sequence_with_memory()`，XML/NodeDef 使用 `SequenceWithMemory` 或 `SequenceStar`；`halt()` 保留记忆的子节点索引）。
+- `AsyncSequence`/`AsyncFallback`：Rust 构建器 `async_sequence()`/`async_fallback()`，或 `Sequence::new().with_async(true)`/`Fallback::new().with_async(true)`；让出时会发出树级唤醒信号，可唤醒阻塞在 `tree.sleep(...)` 的宿主。
 
 ### 6.6 ManualSelector（无头选择节点）
 
 ```rust
+// 字面量选择：从 0 开始的子节点索引，或 SUCCESS/FAILURE/RUNNING/SKIPPED。
+let mut tree = TreeBuilder::new()
+    .build(
+        manual_selector(false, "1")
+            .named("pick")
+            .child(node(AlwaysFailure::new()))
+            .child(node(AlwaysSuccess::new())),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// 通过 NodeDef/Factory 使用黑板指针（等价 XML 见下方）。
 let def = TreeDefinition::new(
     "Main",
     NodeDef::new("ManualSelector")
-        .with_port("selection", "{choice}")          // 或字面量 "0"/"SUCCESS"
+        .with_port("selection", "{choice}") // 或字面量 "0"/"SUCCESS"
         .with_port("repeat_last_selection", "false")
         .with_child(NodeDef::new("AlwaysFailure"))
         .with_child(NodeDef::new("AlwaysSuccess")),
@@ -561,6 +682,16 @@ let mut bb = Blackboard::new();
 bb.set(&Key::<i64>::new("choice"), 1)?;
 let mut tree = factory.instantiate_tree_with(&def, |b| b.with_blackboard(bb))?;
 assert_eq!(tree.tick_once()?, NodeState::Success);
+
+// 直接构造 Rust 节点：直接绑定黑板键。
+let pick = ManualSelector::new(false).with_selection_key("choice");
+```
+
+```xml
+<ManualSelector selection="{choice}" repeat_last_selection="false">
+  <AlwaysFailure/>
+  <AlwaysSuccess/>
+</ManualSelector>
 ```
 
 `selection` 支持子节点索引、`SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED` 或 `{key}` 黑板指针；
@@ -886,7 +1017,7 @@ let enums = Arc::new(
         .with_enum("CONTROLLER", 2),
 );
 
-let script = ScriptNode::new("count += 1; label := 'count=' .. count")?
+let script = ScriptNode::new("count += 1; let label = \"count=\" + count")?
     .with_enums(Arc::clone(&enums));
 let condition = ScriptConditionNode::new("device == BATT")?.with_enums(enums);
 
@@ -931,7 +1062,7 @@ factory.set_script_condition_compiler_with_functions(Some(enums), Some(functions
 let xml = r#"<root BTCPP_format="4" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <Sequence>
-      <AlwaysSuccess _failureIf="x == 0" _onSuccess="ok := 1"/>
+      <AlwaysSuccess _failureIf="x == 0" _onSuccess="let ok = 1"/>
     </Sequence>
   </BehaviorTree>
 </root>"#;
@@ -947,7 +1078,7 @@ let json = r#"{
     "AsyncMock": {
       "async_delay": 2000,
       "return_status": "SUCCESS",
-      "post_script": "msg := 'message SUBSTITUTED'"
+      "post_script": "let msg = \"message SUBSTITUTED\""
     }
   },
   "SubstitutionRules": {
@@ -958,9 +1089,9 @@ let json = r#"{
 factory.load_test_node_substitutions(json)?;
 ```
 
-- 语法覆盖：`:=`/`=`、复合赋值（含 `%=`/`&=`/`|=`/`^=`）、`//` 与 `/* ... */` 注释、字符串转义、
-  `@` 前缀标识符、`abs`/`min`/`max`/`int`/`double`/`string` 内置函数、链式比较、三元/位运算、`..` 拼接。
-- 新变量必须使用 `:=` 创建；`=` 仅更新已存在条目。
+- 脚本使用原生 Rhai 语法：`let` 声明新变量，`=`/复合赋值更新已有变量，字符串使用双引号，`if` 表达式替代三元运算符，支持 `//` 与 `/* ... */` 注释，并保留内置辅助函数 `abs`/`min`/`max`/`int`/`double`/`string`。
+- 脚本引用的变量会从黑板/环境（含枚举常量）预加载，修改或新增的变量会写回；已存在的黑板条目类型保持不变。
+- Rhai 布尔值在 `ScriptValue` 边界映射为 `Int(1)`/`Int(0)`；已有的黑板 `bool` 条目读取为 `0`/`1`，并接受 `0`/`1` 写入。
 - 脚本对黑板的写入会发出 `BlackboardChanged` 观察者事件。
 - `Precondition` 装饰器的 `if`/`else` 端口既支持字面量，也支持 `{key}` 黑板指针：
   指针指向的脚本或状态字符串每 tick 读取（脚本变化时重新解析）；子节点完成后会像上游一样被复位。
@@ -992,14 +1123,14 @@ factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
   <BehaviorTree ID="Main">
     <Sequence>
       <!-- 激活前跳过；_onStart 只有在未短路时才执行 -->
-      <AlwaysSuccess _skipIf="already_done" _onStart="attempts := 0"/>
+      <AlwaysSuccess _skipIf="already_done" _onStart="let attempts = 0"/>
 
       <!-- _while 在运行中每 tick 复查；为假时 halt 并执行 _onHalted -->
       <WaitForBattery _while="battery &gt; 20"
-                      _onSuccess="status := 'done'"
-                      _onFailure="status := 'failed'"
-                      _onHalted="status := 'interrupted'"
-                      _post="completed := true"/>
+                      _onSuccess="let status = &quot;done&quot;"
+                      _onFailure="let status = &quot;failed&quot;"
+                      _onHalted="let status = &quot;interrupted&quot;"
+                      _post="let completed = true"/>
 
       <!-- Precondition 装饰器：子节点运行中不重复求值；子节点完成后复位 -->
       <Precondition if="battery &gt; 20" else="SKIPPED">
@@ -1027,15 +1158,15 @@ let def = TreeDefinition::new(
         .with_child(
             NodeDef::new("AlwaysSuccess")
                 .with_port("_skipIf", "already_done")
-                .with_port("_onStart", "attempts := 0"),
+                .with_port("_onStart", "let attempts = 0"),
         )
         .with_child(
             NodeDef::new("WaitForBattery")
                 .with_port("_while", "battery > 20")
-                .with_port("_onSuccess", "status := 'done'")
-                .with_port("_onFailure", "status := 'failed'")
-                .with_port("_onHalted", "status := 'interrupted'")
-                .with_port("_post", "completed := true"),
+                .with_port("_onSuccess", "let status = \"done\"")
+                .with_port("_onFailure", "let status = \"failed\"")
+                .with_port("_onHalted", "let status = \"interrupted\"")
+                .with_port("_post", "let completed = true"),
         )
         .with_child(
             NodeDef::new("Precondition")
@@ -1056,7 +1187,7 @@ let mut tree = factory.instantiate_tree_with(&def, |builder| builder.with_blackb
     "type": "AlwaysSuccess",
     "ports": {
       "_failureIf": "x == 1",
-      "_onFailure": "res := 'failed'",
+      "_onFailure": "let res = \"failed\"",
       "_post": "count += 1"
     }
   }
@@ -1598,7 +1729,7 @@ cargo test -p playact2-xml --test upstream_examples
 - **为什么 XML 里的 `_failureIf` 没生效？** 需显式调用 `XmlLoader::new().with_script_conditions()`，
   并通过 `ScriptFactoryExt::set_script_condition_compiler_with_functions`（或核心
   `Factory::set_condition_compiler`）注入编译器；核心不依赖脚本引擎。
-- **脚本 `=` 报错 "not defined"？** playact2 要求新变量用 `:=` 创建，`=` 仅更新已存在条目。
+- **脚本如何创建变量？** 脚本使用原生 Rhai 语法：`let x = ...` 声明新变量，`=`/复合赋值更新已有的黑板/环境变量；已存在的黑板条目类型不会改变。
 - **上游 XML 没有 `BehaviorTree ID` / 多棵树没有 `main_tree_to_execute` / 分文件注册子树？** 分别使用
   `with_anonymous_trees()`、`with_main_tree(id)`、`with_runtime_subtrees()` opt-in。
 - **XML 远程 `<include>` / XSD**：提供 `IncludeResolver` 与 `XmlValidator` 扩展点，但未内置网络下载或

@@ -23,7 +23,7 @@ fn script_evaluates_enum_constants_and_assignments() {
     bb.set(&Key::<i32>::new("level"), 0).unwrap();
     let mut env = BlackboardEnv::with_enums(&mut bb, &enums);
     let value = eval_script(
-        "A := THE_ANSWER; color1 := RED; color2 := BLUE; color3 := GREEN; \
+        "let A = THE_ANSWER; let color1 = RED; let color2 = BLUE; let color3 = GREEN; \
          level = GREEN; A == 42 && color2 > color1",
         &mut env,
     )
@@ -64,7 +64,7 @@ fn script_nodes_use_enum_table() {
 
     let mut bb = Blackboard::new();
     bb.set(&Key::<bool>::new("is_batt"), false).unwrap();
-    let script = ScriptNode::new("device := BATT; is_batt = device == BATT")
+    let script = ScriptNode::new("let device = BATT; is_batt = device == BATT")
         .unwrap()
         .with_enums(Arc::clone(&enums));
     let mut tree = TreeBuilder::new()
@@ -126,7 +126,7 @@ fn condition_compiler_with_enums_compiles_guard_and_post_scripts() {
     ))));
     let def = NodeDef::new("AlwaysSuccess")
         .with_port("_failureIf", "mode == DANGER")
-        .with_port("_onFailure", "result := 'blocked'");
+        .with_port("_onFailure", "let result = \"blocked\"");
 
     let mut bb = Blackboard::new();
     bb.set(&Key::<i64>::new("mode"), 2).unwrap();

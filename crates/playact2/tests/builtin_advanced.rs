@@ -121,7 +121,7 @@ fn keep_running_until_failure_loops_on_success_and_stops_on_failure() {
 }
 
 #[test]
-fn keep_running_until_failure_passes_through_running_and_skipped() {
+fn keep_running_until_failure_keeps_running_on_running_and_skipped() {
     let (child, child_h) = script_leaf(&[Status::Running, Status::Success, Status::Failure]);
     let mut tree = TreeBuilder::new()
         .build(
@@ -143,7 +143,7 @@ fn keep_running_until_failure_passes_through_running_and_skipped() {
                 .child(node(child).named("c")),
         )
         .unwrap();
-    assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
 }
 
 // ---------------------------------------------------------------------------

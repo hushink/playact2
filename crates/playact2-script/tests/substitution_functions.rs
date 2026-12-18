@@ -19,7 +19,7 @@ fn test_node_substitutions_share_configured_functions() {
         "TestNodeConfigs": {
             "DoubleIt": {
                 "return_status": "SUCCESS",
-                "success_script": "x := double_it(TARGET)"
+                "success_script": "let x = double_it(TARGET)"
             }
         },
         "SubstitutionRules": { "Leaf": "DoubleIt" }

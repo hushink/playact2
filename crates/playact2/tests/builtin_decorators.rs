@@ -160,6 +160,25 @@ fn repeat_skipped_passes_through_and_resets_child() {
 }
 
 #[test]
+fn repeat_skipped_preserves_completed_cycles() {
+    let (mut tree, child) = single_child_tree(
+        repeat(2),
+        &[
+            Status::Success,
+            Status::Skipped,
+            Status::Success,
+            Status::Success,
+        ],
+    );
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
+    assert_eq!(child.ticks(), 2);
+
+    // The first success still counts: one more success completes num_cycles=2.
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+    assert_eq!(child.ticks(), 3);
+}
+
+#[test]
 fn repeat_halt_resets_counter_and_child() {
     let (mut tree, child) = single_child_tree(
         repeat(2),
@@ -232,6 +251,25 @@ fn retry_skipped_passes_through_and_resets_child() {
     assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
     assert_eq!(child.ticks(), 1);
     assert_eq!(tree.state(child_id), NodeState::Idle);
+}
+
+#[test]
+fn retry_skipped_preserves_elapsed_attempts() {
+    let (mut tree, child) = single_child_tree(
+        retry_until_successful(2),
+        &[
+            Status::Failure,
+            Status::Skipped,
+            Status::Failure,
+            Status::Success,
+        ],
+    );
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
+    assert_eq!(child.ticks(), 2);
+
+    // Attempt 1 already counted before the skip; the next failure exhausts num_attempts=2.
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
+    assert_eq!(child.ticks(), 3);
 }
 
 #[test]

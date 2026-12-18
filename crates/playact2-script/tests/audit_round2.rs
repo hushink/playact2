@@ -10,24 +10,25 @@ use playact2_script::{
 };
 
 #[test]
-fn infinity_equals_itself() {
+fn infinity_equality_follows_rhai_semantics() {
     let mut bb = Blackboard::new();
     let mut env = playact2_script::BlackboardEnv::new(&mut bb);
     let value = eval_script("(1.0 / 0.0) == (1.0 / 0.0)", &mut env).unwrap();
-    assert_eq!(value, ScriptValue::Int(1));
+    assert_eq!(value, ScriptValue::Int(0));
 }
 
 #[test]
-fn ternary_else_branch_accepts_assignment() {
+fn if_else_branch_accepts_assignment() {
     let mut bb = Blackboard::new();
+    bb.set(&Key::<i64>::new("x"), 0).unwrap();
     let mut env = playact2_script::BlackboardEnv::new(&mut bb);
-    let value = eval_script("0 ? 1 : x := 7", &mut env).unwrap();
+    let value = eval_script("if false { x = 1; } else { x = 7; } x", &mut env).unwrap();
     assert_eq!(value, ScriptValue::Int(7));
 }
 
 #[test]
-fn hex_literal_before_concat_operator_parses() {
-    validate_script("'ab' .. 0x1..2").expect("hex literal followed by '..' must parse");
+fn hex_literal_expression_parses() {
+    validate_script("\"ab\" + 0x1 + 2").expect("hex literal in expression must parse");
 }
 
 #[test]
@@ -52,25 +53,23 @@ fn nesting_limit_rejection_does_not_overflow_small_stacks() {
 }
 
 #[test]
-fn script_complexity_limits_cover_source_tokens_statements_args_and_literals() {
+fn script_complexity_limits_cover_source_depth_literals_and_operations() {
     let huge_source = format!("1 + 1 // {}", "x".repeat(300 * 1024));
     assert!(validate_script(&huge_source).is_err(), "source cap");
 
-    let many_tokens = format!("{}1", "!".repeat(5000));
-    assert!(validate_script(&many_tokens).is_err(), "token cap");
+    let deep_unary = format!("{}0", "!".repeat(5000));
+    assert!(
+        validate_script(&deep_unary).is_err(),
+        "expression depth cap"
+    );
 
-    let many_statements = "1;".repeat(400);
-    assert!(validate_script(&many_statements).is_err(), "statement cap");
-
-    let args = (0..100)
-        .map(|i| i.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    let call = format!("max({args})");
-    assert!(validate_script(&call).is_err(), "argument cap");
-
-    let literal = format!("'{}'", "a".repeat(100_000));
+    let literal = format!("\"{}\"", "a".repeat(100_000));
     assert!(validate_script(&literal).is_err(), "string literal cap");
+
+    let mut bb = Blackboard::new();
+    let mut env = playact2_script::BlackboardEnv::new(&mut bb);
+    let loop_script = "let i = 0; while i < 20000 { i += 1; } i";
+    assert!(eval_script(loop_script, &mut env).is_err(), "operation cap");
 }
 
 struct RecordingChild {

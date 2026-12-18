@@ -183,24 +183,36 @@ fn parallel_terminates_when_children_are_done_including_guarded_skips() {
 }
 
 #[test]
-fn repeat_and_retry_reset_progress_when_child_is_skipped() {
-    let (repeat_child, _) =
-        ScriptNode::leaf(&[Status::Success, Status::Running, Status::Skipped, Status::Success, Status::Running]);
+fn repeat_and_retry_preserve_progress_when_child_is_skipped() {
+    let (repeat_child, _) = ScriptNode::leaf(&[
+        Status::Success,
+        Status::Running,
+        Status::Skipped,
+        Status::Success,
+        Status::Running,
+    ]);
     let mut tree = TreeBuilder::new()
         .build(node(Repeat::new(2)).child(node(repeat_child)))
         .unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
-    assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
+    // Progress before the skip is preserved: one more success completes num_cycles=2.
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 
-    let (retry_child, _) =
-        ScriptNode::leaf(&[Status::Failure, Status::Running, Status::Skipped, Status::Failure, Status::Running]);
+    let (retry_child, _) = ScriptNode::leaf(&[
+        Status::Failure,
+        Status::Running,
+        Status::Skipped,
+        Status::Failure,
+        Status::Running,
+    ]);
     let mut tree = TreeBuilder::new()
         .build(node(RetryUntilSuccessful::new(2)).child(node(retry_child)))
         .unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
     assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
-    assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
+    // Attempt 1 already counted before the skip: the next failure exhausts num_attempts=2.
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
 }
 
 #[test]

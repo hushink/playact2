@@ -3,10 +3,12 @@
 
 use std::array;
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::api::{
-    BuildError, Error, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo,
-    PortValueDef, Status, TickOutcome, validate_ports,
+    BuildError, EnumTable, Error, Input, Key, Node, NodeContext, NodeError, NodeKind,
+    NodeManifestInfo, PortValueDef, Status, TickOutcome, validate_ports,
 };
 use crate::builtin::{children_constraint, configure_string_input, reset_children};
 
@@ -63,6 +65,7 @@ impl Node for Sequence {
                     self.current_child_idx += 1;
                     if self.asynchronous && !prev_running && self.current_child_idx < children_count
                     {
+                        ctx.emit_wake_up_signal();
                         return Ok(Status::Running);
                     }
                 }
@@ -152,6 +155,7 @@ impl Node for Fallback {
                     self.current_child_idx += 1;
                     if self.asynchronous && !prev_running && self.current_child_idx < children_count
                     {
+                        ctx.emit_wake_up_signal();
                         return Ok(Status::Running);
                     }
                 }
@@ -962,11 +966,22 @@ impl Node for SequenceWithMemory {
     }
 }
 
-#[derive(Debug)]
 struct SwitchBase<const N: usize> {
     variable: Input<String>,
     cases: [Input<String>; N],
     running_child: Option<usize>,
+    enums: Option<Arc<dyn EnumTable>>,
+}
+
+impl<const N: usize> std::fmt::Debug for SwitchBase<N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Switch")
+            .field("variable", &self.variable)
+            .field("cases", &self.cases)
+            .field("running_child", &self.running_child)
+            .field("has_enum_table", &self.enums.is_some())
+            .finish()
+    }
 }
 
 impl<const N: usize> Default for SwitchBase<N> {
@@ -977,19 +992,31 @@ impl<const N: usize> Default for SwitchBase<N> {
                 Input::new(Key::new(format!("case_{}", index + 1))).optional()
             }),
             running_child: None,
+            enums: None,
         }
     }
 }
 
+fn enum_value(enums: Option<&dyn EnumTable>, text: &str) -> Option<i64> {
+    enums.and_then(|table| table.lookup(text))
+}
+
 /// Upstream string equality rule: exact match first, then integer comparison, then approximate real-number comparison (f32 epsilon).
-fn strings_equal(left: &str, right: &str) -> bool {
+/// Enum names are resolved through the enum table before numeric parsing on both sides.
+fn strings_equal(left: &str, right: &str, enums: Option<&dyn EnumTable>) -> bool {
     if left == right {
         return true;
     }
-    if let (Ok(a), Ok(b)) = (left.parse::<i64>(), right.parse::<i64>()) {
+    let to_int = |text: &str| enum_value(enums, text).or_else(|| text.parse::<i64>().ok());
+    if let (Some(a), Some(b)) = (to_int(left), to_int(right)) {
         return a == b;
     }
-    if let (Ok(a), Ok(b)) = (left.parse::<f64>(), right.parse::<f64>()) {
+    let to_real = |text: &str| {
+        enum_value(enums, text)
+            .map(|value| value as f64)
+            .or_else(|| text.parse::<f64>().ok())
+    };
+    if let (Some(a), Some(b)) = (to_real(left), to_real(right)) {
         return (a - b).abs() <= f32::EPSILON as f64;
     }
     false
@@ -1012,7 +1039,7 @@ impl<const N: usize> SwitchBase<N> {
         if let Some(variable) = self.variable.get_optional(ctx)? {
             for (index, case) in self.cases.iter().enumerate() {
                 if let Some(case_value) = case.get_optional(ctx)?
-                    && strings_equal(&variable, &case_value)
+                    && strings_equal(&variable, &case_value, self.enums.as_deref())
                 {
                     match_index = index;
                     break;
@@ -1065,6 +1092,12 @@ macro_rules! switch_node {
             ) -> Result<Self, Error> {
                 SwitchBase::<$cases>::from_ports(ports, manifest).map(Self)
             }
+
+            /// Binds an enum constant table used when comparing `variable` with case values.
+            pub fn with_enums(mut self, enums: Arc<dyn EnumTable>) -> Self {
+                self.0.enums = Some(enums);
+                self
+            }
         }
 
         impl Node for $name {
@@ -1106,7 +1139,8 @@ switch_node!(Switch6, 6);
 /// `Finally`: child 0 is the main block and child 1 is the cleanup block; the cleanup block always runs after the main block finishes (including on error).
 ///
 /// A `Failure` result or error from the cleanup block overrides the main block's result; a main-block error is re-thrown after cleanup completes.
-/// In the synchronous engine, the `halt_timeout_msec` port is only validated; on halt, the cleanup block is ticked once (without blocking/waiting).
+/// On halt, the cleanup block gets one tick; with `halt_timeout_msec > 10` it is ticked again every 10ms (wall clock) until
+/// it completes or the timeout expires, then an unfinished cleanup block is halted.
 #[derive(Debug)]
 pub struct Finally {
     in_cleanup: bool,
@@ -1208,7 +1242,29 @@ impl Node for Finally {
             {
                 first_error = Some(err);
             }
-            if let Ok(TickOutcome::Running) = ctx.tick_child(1) {
+            let mut cleanup_running = matches!(ctx.tick_child(1), Ok(TickOutcome::Running));
+            if cleanup_running {
+                let timeout_msec = self.halt_timeout_msec.get(ctx).unwrap_or(0);
+                if timeout_msec > 10 {
+                    let deadline = Instant::now() + Duration::from_millis(timeout_msec);
+                    loop {
+                        // Check the scheduled tick time before sleeping, so a delayed wake-up still ticks once.
+                        let next_tick = Instant::now() + Duration::from_millis(10);
+                        if next_tick > deadline {
+                            break;
+                        }
+                        std::thread::sleep(next_tick.saturating_duration_since(Instant::now()));
+                        match ctx.tick_child(1) {
+                            Ok(TickOutcome::Running) => {}
+                            _ => {
+                                cleanup_running = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if cleanup_running {
                 let _ = ctx.halt_child(1);
             }
             let _ = ctx.halt_child(0);

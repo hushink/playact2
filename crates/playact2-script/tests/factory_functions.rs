@@ -24,7 +24,7 @@ fn factory_registers_script_nodes_with_shared_functions() {
         .unwrap();
     let def = TreeDefinition::new(
         "Main",
-        NodeDef::new("Script").with_port("code", "x := double_it(21)"),
+        NodeDef::new("Script").with_port("code", "let x = double_it(21)"),
     );
     let mut tree = factory.instantiate_tree(&def).unwrap();
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);

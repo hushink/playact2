@@ -2,65 +2,66 @@
 
 English | [简体中文](scripting.zh-CN.md)
 
-Optional standalone crate providing parsing/evaluation for a BehaviorTree.CPP v4-like scripting language, along with the `Script` / `ScriptCondition` nodes. It has no additional third-party dependencies beyond the core `playact2`; the core library and runtime remain zero-dependency.
+Optional standalone crate providing a [Rhai](https://rhai.rs)-based scripting engine, blackboard adapter, and the `Script` / `ScriptCondition` / `Precondition` / `TestNode` nodes. The crate depends on `rhai` (with the `sync` and `internals` features); the core `playact2` library and runtime remain dependency-free.
 
 ## Supported Syntax
 
+Scripts use **native Rhai syntax** (the previous BehaviorTree.CPP-style script dialect has been replaced; see "Differences from Upstream" below).
+
 ### Literals and Variables
 
-- Integers: decimal (`42`), `0x`/`0X` hexadecimal (`0X100`); values outside the `i64` range report a parse error.
-- Floats: `3.14`, `1.5e-3`, `3e2`; there must be digits after the decimal point (`65.` is invalid), and a number cannot be immediately followed by an identifier character (`3foo`/`0X100g` are invalid).
-- Booleans: `true` → `Int(1)`, `false` → `Int(0)` (consistent with upstream; booleans are represented as integers).
-- Strings: single or double quotes; may contain the other quote type inside (`'say "hello"'`, `"it's ready"`); supports escape sequences `\\`, `\'`, `\"`, `\n`, `\r`, `\t`, `\0`, `\xNN` (two hex-digit code point), and `\u{...}` (1..=6 hex-digit Unicode scalar); unknown/invalid escapes or a trailing lone backslash report a parse error.
-- Variables: `[A-Za-z_][A-Za-z0-9_]*`, dynamically read and written by name in the current `ScriptEnv`.
-- Comments: `//` line comments to end of line/end of input, and `/* ... */` block comments (may span lines); an unclosed block comment reports a parse error; comments may appear between any tokens (e.g. `1/**/+2`).
+- Integers: decimal (`42`), `0x` hexadecimal; floats (`3.14`, `1.5e-3`, `3e2`); Booleans `true`/`false` (Rhai `bool`, mapped to `ScriptValue::Int(1)`/`Int(0)` at the evaluation boundary).
+- Strings: double-quoted (`"hello"`, `"it's ready"`, `"say \"hello\""`); supported escapes are Rhai's `\\`, `\"`, `\'`, `\n`, `\r`, `\t`, `\xNN`, `\uNNNN`, `\UNNNNNNNN`. Single quotes denote Rhai character literals (e.g. `'a'`, mapped to a one-character string in `ScriptValue`).
+- Variables: Rhai identifiers; `let x = ...;` / `const x = ...;` declare variables; `x = ...` assigns.
+- Comments: `//` line comments and `/* ... */` block comments; an unclosed block comment is a parse error.
+- Rhai standard statements/expressions are supported, including `if`/`else` expressions, `while`/`loop`/`for` loops, `fn` declarations, arrays, object maps, strings/numbers and their standard methods.
 
 ### Statements and Assignment
 
-- Multiple statements are separated by `;`, with an optional trailing `;`; an empty script reports a parse error; the value of the last statement is the script's return value.
-- `x := expr`: create or update a variable (`Create`).
-- `x = expr`: assign only when the variable already exists (`Set`); otherwise an evaluation error prompts to use `:=`.
-- `x += expr`, `x -= expr`, `x *= expr`, `x /= expr`, `x %= expr`, `x &= expr`, `x |= expr`, `x ^= expr`: the variable must already exist; the result is written back (`%=` division by zero/overflow is treated as an evaluation error; bitwise compound assignment accepts only integers).
-- Assignment is an expression (right-associative), and the left-hand side must be an identifier; `3.0 = 2.0` and `'hello' = 'world'` report parse errors.
-- Variable types are immutable: enforced by `ScriptEnv::set` (the blackboard adapter preserves the native type of existing blackboard entries).
+- Multiple statements are separated by `;`; the last expression/statement value is the script result. An empty/whitespace-only script is a parse error.
+- `let x = expr` creates a variable; `x = expr`, `x += expr`, `x -= expr`, `x *= expr`, `x /= expr`, `x %= expr`, `x &= expr`, `x |= expr`, `x ^= expr` update an existing variable (assignment to an undefined variable is an evaluation error).
+- Existing variables referenced by the script (including blackboard entries) are preloaded from `ScriptEnv`; script results are written back through `ScriptEnv::set` (see "Environment Integration").
+- Variable types are enforced by the environment: existing blackboard entries keep their native Rust type; incompatible writes error without overwriting.
 
 ### Built-in Functions
 
-- Function call syntax: `name(arg1, arg2, ...)`; arguments are evaluated left to right; nested calls and arithmetic combinations are allowed (e.g. `max(abs(-3), 2)`, `min(1,2)+3`).
-- `abs(x)`: absolute value of a number (or numeric string); integers use `checked_abs`, and `i64::MIN` overflow reports an evaluation error.
-- `min(a, b)` / `max(a, b)`: return the smaller/larger value; if both are integers, returns an integer, otherwise returns a float; NaN participating in the comparison reports an evaluation error.
-- `int(x)`: returns `Int` as-is; `Double` is truncated toward zero and must be finite and within the `i64` range; `String` first tries to parse an integer, then tries to parse a float and truncate it; failure reports an evaluation error.
-- `double(x)`: converts `Int` to `f64`; returns `Double` as-is; parses `String` as `f64`; failure reports an evaluation error.
-- `string(x)`: converts any value to a string using the same formatting rules as `..`.
-- Unknown functions, wrong argument counts (fixed arity is required except for zero arguments), and invalid argument types return `ScriptError::Eval` at evaluation time; syntax errors such as a missing closing parenthesis, empty arguments, or trailing commas report errors at parse time.
-- Environment custom functions: `ScriptEnv::call_function(&mut self, name, args) -> Option<Result<ScriptValue, ScriptError>>` (returns `None` by default); unknown function names fall back to calling this environment method, and built-in function names always take precedence (the environment cannot override `abs`/`min`/`max`/`int`/`double`/`string`).
-- Shared function table `ScriptFunctions`: `new()`, `with_function(name, |&[ScriptValue]| ...)`, `contains`/`len`/`is_empty`/`call` (registering the same name overrides the old function; closures must be `Fn + Send + Sync + 'static`); `BlackboardEnv::with_functions(Arc<ScriptFunctions>)`, `.with_functions(Arc<ScriptFunctions>)` on `ScriptNode`/`ScriptConditionNode`/`PreconditionNode`/`TestNode`, and `ScriptConditionCompilerWithEnums::with_functions(Arc<ScriptFunctions>)` can all bind this table (the condition compiler base class `ScriptConditionCompiler` has no mutable configuration and still uses a function-less environment).
+- Rhai's standard library is available (string/array/map methods, `print`, `debug`, `type_of`, etc.).
+- Playact2 registers/retains these helpers with typed conversion and checked behavior:
+  - `abs(x)`: absolute value of a number or numeric string; integer uses `checked_abs` so `i64::MIN` reports an overflow evaluation error.
+  - `min(a, b)` / `max(a, b)`: smaller/larger value; integer inputs return an integer, otherwise a float; NaN comparison reports an evaluation error.
+  - `int(x)`: `Int` unchanged; `Double` truncated toward zero (must be finite and in `i64` range); `String` parsed as integer first, then float truncated; failures are evaluation errors.
+  - `double(x)`: `Int` to `f64`; `Double` unchanged; `String` parsed as `f64`; failures are evaluation errors.
+  - `string(x)`: converts any `ScriptValue` to a string using the shortest-general double format (`1e-05`, `0.0001`, `0`, `nan`, `inf`, `-inf`).
+- Unknown function names fall back to the environment:
+  - `ScriptEnv::call_function(&mut self, name, args) -> Option<Result<ScriptValue, ScriptError>>` (defaults to `None`); built-in function names take precedence.
+  - Shared table `ScriptFunctions`: `new()`, `with_function(name, |&[ScriptValue]| ...)`, `contains`/`len`/`is_empty`/`call` (`Fn + Send + Sync + 'static`; re-registering a name overrides it). Bind it with `BlackboardEnv::with_functions`, `.with_functions` on `ScriptNode`/`ScriptConditionNode`/`PreconditionNode`/`TestNode`, and `ScriptConditionCompilerWithEnums::with_functions`.
+  - Unresolved function calls report `ScriptError::Eval` with Rhai's "function not found" message; errors returned by environment functions propagate as `ScriptError::Eval`.
 
-### Operator Precedence (High → Low)
+### Rhai Semantics Notes
 
-1. Literals, variables, parentheses `( ... )`
-2. Unary `-` `+` `!` `~`
-3. `*` `/` `%`
-4. `+` `-` (when both operands are strings, `+` means concatenation)
-5. `..` (string concatenation, formats any value)
-6. `&` (bitwise AND)
-7. `^` `|` (same precedence, left-associative)
-8. Comparison `==` `!=` `<` `<=` `>` `>=` (supports chained comparisons such as `1 < x < 10`; evaluated pairwise and yields `1` when all hold)
-9. `&&` (short-circuit)
-10. `||` (short-circuit)
-11. Ternary `cond ? a : b` (right-associative)
-12. Assignment `:=` `=` `+=` `-=` `*=` `/=` `%=` `&=` `|=` `^=`
+- Numeric model at the API boundary: `ScriptValue::{Int(i64), Double(f64), String(String)}`. Rhai results are converted: `int` → `Int`, `float` → `Double`, `string` → `String`, `bool` → `Int(0/1)`, `char` → one-character `String`, `()` (unit, e.g. from a trailing assignment statement) → `Int(0)`. Arrays, maps, and other custom values are rejected with `unsupported script value type`.
+- Rhai arithmetic is used natively: integer `/` truncates (`7 / 2 == 3`); mixing with a float produces a float; integer overflow and division/modulo by zero report evaluation errors; float arithmetic follows IEEE (division by zero yields `inf`/`nan`).
+- `+` on strings concatenates and formats the other operand (e.g. `"v" + 1.5` → `"v1.5"`); there is no numeric-string coercion in arithmetic/comparisons (`"42" + 1` → `"421"`, `"3" * "4"` is an error).
+- Comparisons, logical operators (`&&`/`||` short-circuit and require `bool` operands), and precedence follow Rhai (`if cond { a } else { b }` replaces the old ternary; `..` is Rhai's range operator). Blackboard `bool` entries are exposed as `Int(0/1)`, so inside Rhai scripts compare them with `0`/`1` (e.g. `if flag != 0 { ... }`); `ScriptValue::truthy()` still treats non-zero numbers and non-empty strings as true.
 
-### Evaluation Semantics
+## Environment Integration
 
-- Numeric model: `ScriptValue::{Int(i64), Double(f64), String(String)}`. Integer arithmetic overflow (`+`/`-`/`*`/unary `-`/`%`) returns an evaluation error; `/` always produces `Double` (IEEE floating-point division; division by zero yields `inf`/`nan`).
-- Numeric string coercion: `+ - * / %` and comparisons attempt to parse a string operand as a number in its entirety (`'42' + 1` → `43`, `'2.5' + 1` → `3.5`, `'3' == 3` → `1`; `' 42'`, `'42abc'`, and `'true'` fail to parse and report errors). Using `+` on two strings always concatenates; `'3' * '4'` multiplies numerically.
-- Bitwise operators `& | ^` and unary bitwise NOT `~` accept only `Int` (both strings and floats error; upstream allows NOT on integer-valued floats, while this implementation strictly rejects by type).
-- Comparisons: when both sides can be converted to numbers, compare numerically (integer vs integer is exact; when floats are involved, `==`/`!=` use an `f32::EPSILON` tolerance, consistent with upstream `IsSame`); otherwise, when both sides are strings, compare lexicographically; when types are incompatible, `==`/`!=` return `0`/`1`, while ordering comparisons error. Chained comparison `a < b <= c` is equivalent to all adjacent pairs holding simultaneously; if any pair fails, it returns `0`.
-- Truthiness: non-zero integers, non-zero floats, and non-empty strings are true; `&&`/`||` short-circuit and return `Int(0/1)`; `!` returns `Int(0/1)`.
-- `..` formatting: integers in decimal; floats use the shortest round-trip representation (when the exponent is outside `[-4, 16)`, scientific notation is used with at least two exponent digits, e.g. `1e-05`, `2.5e+16`; otherwise decimal form is used, with integral values not written with `.0`), `-0.0` outputs `0`, `NaN`/infinity output `nan`/`inf`/`-inf`; strings are output as-is.
-- Complexity limits: nesting depth limit **128** (parentheses/unary prefix/ternary/assignment chain), operator count limit **256** (binary/ternary/assignment). Exceeding them returns a parse error to avoid stack overflow.
-  - Note: the upstream depth limit is 256; the recursive-descent parser here uses more stack frames with deeply nested parentheses, so it is lowered to 128 to stay safe on the default Windows stack and in debug builds.
+- `ScriptEnv` trait: `get(name) -> Result<Option<ScriptValue>, ScriptError>`, `set(name, &ScriptValue) -> Result<(), ScriptError>`, plus `get_enum(name) -> Option<i64>` and `call_function(name, args)` (both default to `None`).
+- During `Script::eval`:
+  1. Identifiers referenced in the source are preloaded into a Rhai `Scope`: values from `env.get(name)` take precedence; otherwise `env.get_enum(name)` provides enum constants as integers. Identifier reads outside the preloaded set resolve lazily through the same environment.
+  2. The compiled Rhai AST runs against this scope; unknown functions fall back to `env.call_function`.
+  3. Final scope values are compared with the preloaded values; new or changed variables are written back via `env.set` in order (including variables declared with `let`). Unchanged preloaded values (including enum constants that were not modified) are not written. On a script evaluation error, writes that already happened before the error are still applied on a best-effort basis.
+- `BlackboardEnv::new(&mut Blackboard)`:
+  - Reads: `bool` → `Int(0/1)`, all integer widths → `Int(i64)` (`u64` out of `i64` range errors), `f32`/`f64` → `Double`, `String` → `String`; custom types report `unsupported type` errors when accessed.
+  - Writes: existing entry types are preserved (integer bounds checks; floats accept `Int`/`Double`; `bool` accepts only `Int(0)`/`Int(1)`; `String` accepts only `String`); new entries are created as `Int` → `i64`, `Double` → `f64`, `String` → `String`; type mismatches error without overwriting.
+  - Every successful write records a `BlackboardChange::Written`, retrievable via `take_changes()`; the script nodes and condition Guards/Hooks notify observers as `ObserverEvent::BlackboardChanged` after evaluation.
+- `ScriptEnums`: enum constant table (`new()`, `with_enum(name, value)`, `insert`, `get`, `contains`, `len`, `is_empty`, `iter`). `BlackboardEnv::with_enums(&mut Blackboard, &ScriptEnums)` exposes constants as integer script variables; variables take precedence over same-named enum constants. Unknown identifiers report an evaluation error.
+
+## Limits and Security
+
+- Static source cap: 256 KiB; empty script rejected; unclosed block comments rejected.
+- Rhai engine limits: 64/32 expression depth (global/function), 32 call levels, 10,000 operations per evaluation, 64 KiB string length, 4,096 array/map entries, 256 variables, 64 script functions, 0 module imports.
+- Rhai parsing enforces its own literal/escape/syntax rules; deep nesting, oversized literals, and loop scripts exceeding the operation limit return `ScriptError::Parse` or `ScriptError::Eval` errors instead of hanging or overflowing the stack.
 
 ## Rust API
 
@@ -71,29 +72,20 @@ use playact2_script::{BlackboardEnv, Script, ScriptValue};
 let mut bb = Blackboard::new();
 bb.set(&Key::<i32>::new("count"), 10)?;
 
-let script = Script::parse("count += 5; label := 'n=' .. count")?;
+let script = Script::parse("count += 5; let label = \"n=\" + count; label")?;
 let mut env = BlackboardEnv::new(&mut bb);
 assert_eq!(script.eval(&mut env)?, ScriptValue::String("n=15".into()));
 ```
 
-- `Script::parse(source)` / `parse_script(source)`: compiles a script (can be evaluated repeatedly).
-- `validate_script(source)`: validates syntax only.
+- `Script::parse(source)` / `parse_script(source)`: compiles a Rhai script (can be evaluated repeatedly; `Clone`/`Debug` preserved).
+- `validate_script(source)`: compiles without executing.
 - `Script::eval(&mut dyn ScriptEnv)` / `eval_script(source, env)`: evaluates.
-- `ScriptEnv` trait: `get(name) -> Result<Option<ScriptValue>, ScriptError>`, `set(name, &ScriptValue) -> Result<(), ScriptError>`, `get_enum(name) -> Option<i64>` and `call_function(name, args)` which return `None` by default; supports integration with arbitrary custom containers and function extensions.
-- `BlackboardEnv::new(&mut Blackboard)`:
-  - Reading: `bool` → `Int(0/1)`, all integer widths → `Int(i64)` (`u64` values outside the `i64` range error), `f32`/`f64` → `Double`, `String` → `String`; custom types report an "unsupported type" error.
-  - Writing: preserves the native type of existing entries (range checks for integers; floats accept `Int`/`Double`; `bool` accepts only `Int(0)`/`Int(1)`; `String` accepts only `String`); new variables are created as `Int` → `i64`, `Double` → `f64`, `String` → `String`; incompatible types error without overwriting.
-  - Each successful write records a `BlackboardChange::Written`, retrievable and cleared via `take_changes()`; after evaluation, `Script`/`ScriptCondition`/`Precondition`/`TestNode` nodes and condition script Guards/Hooks notify observers of recorded changes as `ObserverEvent::BlackboardChanged` (including writes that occurred before a mid-script error).
-- `ScriptEnums`: script enum constant table (`new()`, `with_enum(name, value)`, `insert`, `get`, `contains`, `len`, `is_empty`, `iter`).
-  - After using `BlackboardEnv::with_enums(&mut Blackboard, &ScriptEnums)` or implementing `get_enum` on any `ScriptEnv`, identifiers not bound as variables fall back to enum constant lookup and evaluate to `Int(value)`; variables take precedence over enums (a variable of the same name shadows the enum).
-  - Unknown identifiers (neither variable nor enum) still report an evaluation error.
 - `ScriptValue`: `truthy()`, `type_name()`, `as_i64()`, `as_f64()`, `as_str()`.
 - `ScriptError::{Parse(String), Eval(String)}`, implementing `Display` / `std::error::Error`.
 
 Enum example:
 
 ```rust
-use std::sync::Arc;
 use playact2::{Blackboard, Key};
 use playact2_script::{BlackboardEnv, Script, ScriptEnums};
 
@@ -101,30 +93,29 @@ let enums = ScriptEnums::new().with_enum("RED", 1).with_enum("BLUE", 3);
 let mut bb = Blackboard::new();
 bb.set(&Key::<i32>::new("color"), 0)?;
 let mut env = BlackboardEnv::with_enums(&mut bb, &enums);
-let script = Script::parse("color = BLUE")?;
-script.eval(&mut env)?;
+Script::parse("color = BLUE")?.eval(&mut env)?;
 assert_eq!(bb.get(&Key::<i32>::new("color"))?, Some(3));
 ```
 
 ## Nodes
 
-The three nodes implement the core `Node` / `NodeManifest` / `FromPortValues`:
+The nodes implement the core `Node` / `NodeManifest` / `FromPortValues` contracts:
 
 | Node | Type | Ports | Behavior |
 |---|---|---|---|
-| `ScriptNode` (`Script`) | Action | `code: String` (required) | Executes the script, returns `Success` on success; evaluation errors return `NodeError` (`script error: ...`) |
-| `ScriptConditionNode` (`ScriptCondition`) | Condition | `code: String` (required) | Executes the script, returns `Success`/`Failure` according to the result's truthiness; evaluation errors return `NodeError` |
-| `PreconditionNode` (`Precondition`) | Decorator | `if: String` (required), `else: String` (default `FAILURE`) | Evaluates the condition once only when the child is not being resumed; if false, returns the `else` status (`SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`); if true, ticks the child |
+| `ScriptNode` (`Script`) | Action | `code: String` (required) | Executes the script and returns `Success`; errors become `NodeError` (`script error: ...`) |
+| `ScriptConditionNode` (`ScriptCondition`) | Condition | `code: String` (required) | Executes the script and returns `Success`/`Failure` from `ScriptValue::truthy()`; errors become `NodeError` |
+| `PreconditionNode` (`Precondition`) | Decorator | `if: String` (required), `else: String` (default `FAILURE`) | Evaluates `if` once when not resuming; returns the `else` status (`SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`) when false, ticks the child when true |
 
 `Precondition` details:
-- Once the child returns `Running`, it enters the resume state: subsequent ticks directly tick the child without re-evaluating `if`; only the tick after the child completes re-evaluates the condition.
+- Once the child returns `Running`, subsequent ticks directly tick the child without re-evaluating `if`; the tick after the child completes re-evaluates the condition.
 - `halt` clears the resume state and halts the child.
-- The `if` script is evaluated through the blackboard environment, so expressions with side effects are allowed (e.g. `counter += 1; counter > 1`); evaluation errors return `NodeError`.
+- `if` is evaluated through the blackboard environment, allowing side effects (e.g. `counter += 1; counter > 1`); evaluation errors return `NodeError`.
 - `else` accepts only `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED` (`IDLE` and other strings report `PortError::ParseFailed` at build time).
 
 Enum table binding:
-- All three nodes provide a `.with_enums(Arc<ScriptEnums>)` builder method; during ticks the nodes then evaluate using `BlackboardEnv::with_enums`.
-- `ScriptConditionCompilerWithEnums::new(Arc<ScriptEnums>)` provides an enum table for the pre/postcondition script compiler (`ScriptConditionCompiler` remains enum-less).
+- All three nodes provide `.with_enums(Arc<ScriptEnums>)`; ticks evaluate with `BlackboardEnv::with_enums`.
+- `ScriptConditionCompilerWithEnums::new(Arc<ScriptEnums>)` provides an enum table for the pre/postcondition compiler (`ScriptConditionCompiler` remains enum-less).
 
 Registration and XML usage:
 
@@ -137,16 +128,14 @@ factory.register_ports::<ScriptNode>()?;
 factory.register_ports::<ScriptConditionNode>()?;
 factory.register_ports::<PreconditionNode>()?;
 
-// XML nodes (can be instantiated through a loader once registered in the factory):
+// XML nodes (once registered; scripts use Rhai syntax):
 // <Script code="count += 1" />
 // <ScriptCondition code="count &gt; 3" />
 // <Precondition if="A == B" else="FAILURE"><Child/></Precondition>
 ```
 
-`Script` does not implement `Default` (the source code must come from a port), so use `register_ports`, not `register`.
-XML pre/postcondition attributes (`_failureIf`, `_successIf`, `_skipIf`, `_while`, `_onlyIf`, `_onStart`, `_onSuccess`, `_onFailure`, `_onHalted`, `_post`)
-are compiled by `ScriptConditionCompiler` into `Guard`/`Hook`: inject it via `Factory::set_condition_compiler(Arc::new(ScriptConditionCompiler))`,
-and enable loading with `XmlLoader::new().with_script_conditions()` (still rejected by default for backward compatibility); see [Pre/postconditions](conditions.md).
+`Script` does not implement `Default` (source must come from a port), so use `register_ports`, not `register`.
+XML pre/postcondition attributes (`_failureIf`, `_successIf`, `_skipIf`, `_while`, `_onlyIf`, `_onStart`, `_onSuccess`, `_onFailure`, `_onHalted`, `_post`) are compiled by `ScriptConditionCompiler` into `Guard`/`Hook`; inject via `Factory::set_condition_compiler(Arc::new(ScriptConditionCompiler))` and enable with `XmlLoader::new().with_script_conditions()` (rejected by default for compatibility); see [Pre/postconditions](conditions.md).
 
 ### Convenience Factory Extension: `ScriptFactoryExt`
 
@@ -158,29 +147,27 @@ use playact2_script::{ScriptEnums, ScriptFactoryExt};
 let enums = Arc::new(ScriptEnums::new().with_enum("BLUE", 3).with_enum("DANGER", 2));
 let mut factory = Factory::new();
 factory.register_builtins()?;
-factory.register_script_nodes(Some(Arc::clone(&enums)))?;      // register Script/ScriptCondition/Precondition/TestNode and share enums
-factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML condition scripts use the same enum table
+factory.register_script_nodes(Some(Arc::clone(&enums)))?;      // Script/ScriptCondition/Precondition/TestNode + enums
+factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML condition scripts share the enum table
 ```
 
-- `register_script_nodes(enums: Option<Arc<ScriptEnums>>)`: registers the four nodes through `register_ports_builder` (duplicate names error by default); when `enums` is provided, all nodes share the same enum table via `.with_enums`.
-- `register_script_nodes_with_functions(enums, functions)`: same as above, and can additionally share `ScriptFunctions` via `.with_functions`.
+- `register_script_nodes(enums: Option<Arc<ScriptEnums>>)`: registers the four nodes through `register_ports_builder` (duplicate names error by default); when `enums` is provided all nodes share the enum table via `.with_enums`.
+- `register_script_nodes_with_functions(enums, functions)`: same plus shared `ScriptFunctions` via `.with_functions`.
 - `set_script_condition_compiler(enums: Option<Arc<ScriptEnums>>)`: `Some` uses `ScriptConditionCompilerWithEnums`; `None` uses the enum-less `ScriptConditionCompiler`.
-- `set_script_condition_compiler_with_functions(enums, functions)`: can also bind a shared `ScriptFunctions`; when there are functions but no enums, uses a `ScriptConditionCompilerWithEnums` with an empty enum table.
-- `load_test_node_substitutions_with_functions(json, enums, functions)`: when loading JSON substitution rules, shares both the enum table and custom function table with the generated `TestNode` (`load_test_node_substitutions_with_enums` is equivalent to providing only enums).
-- Applies to `<Script>`, `<ScriptCondition>`, `<Precondition>`, and `<TestNode>` loaded from XML/config, and to condition attribute scripts, letting them all resolve against the same enum constants/custom functions.
+- `set_script_condition_compiler_with_functions(enums, functions)`: can also bind shared `ScriptFunctions`; with functions but no enums, uses an empty enum table.
+- `load_test_node_substitutions_with_functions(json, enums, functions)`: shares both tables with substituted `TestNode` nodes (`load_test_node_substitutions_with_enums` provides only enums).
+- Applies to `<Script>`, `<ScriptCondition>`, `<Precondition>`, and `<TestNode>` loaded from XML/config, and to condition attribute scripts.
+- Whenever these helpers receive an enum table (`register_script_nodes*`, `set_script_condition_compiler*`, `load_test_node_substitutions*`), it is also stored via `Factory::set_enum_table`, so `Switch2`..`Switch6` resolve enum names (`ScriptEnums` implements `playact2::EnumTable`). See [extra-control-nodes.md](extra-control-nodes.md#switch2--switch6) for Switch2..Switch6 Rust/XML usage examples with `ScriptEnums`.
 
 ## Differences from Upstream BehaviorTree.CPP Scripts
 
-- Booleans are always represented as `Int(0/1)`, with no separate `Any` type-erasure layer.
-- Supports built-in function calls (`abs`/`min`/`max`/`int`/`double`/`string`) and host custom functions via `ScriptEnv::call_function`; does not support advanced syntax such as function declarations or type declarations within scripts, only the expression subset above (including `//` and `/* ... */` comments).
-- Identifiers match upstream: the first character may be a letter, underscore, or `@` (subsequent characters are letters/digits/underscores), and the identifier text includes `@` (e.g. `@value` is looked up/written to the blackboard as the complete variable name).
-- The enum constant table is provided through `ScriptEnums` / `ScriptEnv::get_enum` (variables take precedence over enums); note that enum values return `Int(i64)`, and when written to existing `i32`/`bool` blackboard entries they are written back as the existing entry type, while new entries are created as `i64` (unlike upstream C++ `int`).
-- Strings support common backslash escape sequences (`\\ \' \" \n \r \t \0`, `\xNN`, and `\u{...}`) and can still embed the other quote type (consistent with upstream test usage).
-- The string rules for `+` are narrowed to: concatenate when both sides are strings, otherwise convert numerically (including numeric strings).
-- Variable type immutability is enforced by the environment rather than relying on upstream `Any` conversion details; when writing to the blackboard, the native Rust type of existing entries is preserved.
-- Precedence: the binding of bitwise `&` / `^` / `|` relative to comparisons and the same-precedence, left-associative `^` and `|` are consistent with upstream; `..` remains one level lower than `+`/`-` (same level upstream), preserving the existing contract test `'v' .. 1 + 1 == 'v2'`.
-- Complexity limits: depth 128, operators 256 (both approximately 256 upstream).
-- Not automatically registered in the core `Factory::register_builtins`; register on demand in the standalone crate.
+- The script dialect is **Rhai**, not the upstream BehaviorTree.CPP scripting language: `let` declares variables (no `:=`), strings use double quotes, strings concatenate with `+` (no `..`), `if` expressions replace `?:`, chained comparisons use `&&`, `@`-prefixed identifiers and `~` bitwise complement are not valid Rhai syntax, and loops/functions/arrays/maps are available through Rhai.
+- `ScriptValue` still exposes only `Int(i64)`/`Double(f64)`/`String(String)`; Rhai booleans and `()` map to `Int(0/1)`. There is no `Any` type erasure layer.
+- Built-in helpers `abs`/`min`/`max`/`int`/`double`/`string` retain the previous conversion/formatting behavior (including numeric-string arguments), while all other operators and functions follow Rhai.
+- Variables referenced by a script are preloaded from the environment and updated/new values are written back after evaluation; existing blackboard entry types are preserved by `BlackboardEnv::set`.
+- Enum constants are provided through `ScriptEnums` / `ScriptEnv::get_enum` (variables take precedence); enum values are `Int(i64)` and write back using existing blackboard entry types while new entries use `i64`.
+- Identifiers follow Rhai rules; `@`-prefixed names are rejected at parse time.
+- The crate depends on `rhai`; the core `playact2` crate remains free of third-party dependencies. Scripts are still not registered by core `Factory::register_builtins`.
 
 ## Tests
 
@@ -188,11 +175,4 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML conditio
 cargo test -p playact2-script
 ```
 
-Coverage includes literals/invalid literals, string escapes (including `\xNN` / `\u{...}`), assignment and type immutability, `//`/`/* ... */` comments and `%=`/`&=`/`|=`/`^=` compound assignment, built-in functions (`abs`/`min`/`max`/`int`/`double`/`string` and their errors/parse errors), and `ScriptEnv::call_function` / `ScriptFunctions` custom function extensions (environment, script nodes, TestNode, condition compiler, `ScriptFactoryExt` registration and TestNode JSON substitution rules), arithmetic/precedence (including bitwise operations and comparisons, logical/arithmetic associativity)/overflow/numeric string coercion, bitwise operations, comparisons (including float tolerance and chained comparisons),
-logical short-circuiting, ternary, bitwise NOT `~`, `..` formatting (including scientific notation), depth and operator limits, upstream compatibility regressions (associativity, negative number comparisons, newlines, lexical boundaries, large inputs not crashing),
-top-level API, `BlackboardEnv` type mapping and errors, execution and error propagation of `Script`/`ScriptCondition` nodes in a tree,
-and `Precondition` manifest/port validation, `else` status, not recomputing the condition during resume, recomputing after completion, halt cleanup, and blackboard side effects;
-`blackboard_events.rs` (4 tests): writes from `Script`/`ScriptCondition`/`Precondition`/`TestNode` scripts emit `BlackboardChanged` events (including preserving existing entry types) and `BlackboardEnv::take_changes`;
-`at_identifiers.rs` (2 tests): `@`-prefixed identifier parsing and evaluation/blackboard writes using the full name, returning an evaluation error when not found;
-`ScriptEnums` enum constant evaluation/assignment type preservation/variable shadowing/unknown identifiers, `.with_enums` on script nodes and `Precondition`, the condition compiler with an enum table,
-`ScriptFactoryExt` batch registration and condition compiler switching (`playact2-xml` also has an end-to-end test `tests/xml_enums.rs` for XML nodes/conditions sharing enums).
+Coverage includes Rhai literal/syntax/escape handling, `let` declarations and assignments, Rhai semantics (integer division, overflow, string/number operations, `if` expressions, short-circuiting), blackboard environment preload/write-back and native type preservation, enum constants and variable shadowing, built-in helpers, `ScriptEnv::call_function` / `ScriptFunctions` custom function extensions (environment, script nodes, TestNode, condition compiler, `ScriptFactoryExt` registration and TestNode JSON substitution rules), Rhai expression-depth/string/operation limits and stack safety, `Script`/`ScriptCondition` node execution and error propagation, `Precondition` manifest/port validation/state transitions/side effects, `blackboard_events.rs` observer notifications, and XML enum/condition end-to-end integration.

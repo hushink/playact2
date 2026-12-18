@@ -3,11 +3,12 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use crate::api::config::{
     FromPortValues, parse_port_literal, resolve_port_pointer, validate_ports,
 };
+use crate::api::enums::EnumTable;
 use crate::api::error::{Error, LoaderError, PortError, RegistryError};
 use crate::api::guard::ConditionCompiler;
 use crate::api::key::Key;
@@ -80,6 +81,7 @@ impl fmt::Debug for NodeRegistration {
 pub struct Factory {
     entries: HashMap<String, NodeRegistration>,
     pub(crate) condition_compiler: Option<Arc<dyn ConditionCompiler>>,
+    pub(crate) enum_table: Arc<RwLock<Option<Arc<dyn EnumTable>>>>,
     pub(crate) tree_definitions: HashMap<String, TreeDefinition>,
     pub(crate) runtime_subtree_remapping: bool,
     pub(crate) strict_subtree_ports: bool,
@@ -110,6 +112,17 @@ impl Factory {
     /// Sets the precondition/postcondition script compiler (used to instantiate NodeDefs with reserved attributes such as `_failureIf`).
     pub fn set_condition_compiler(&mut self, compiler: Arc<dyn ConditionCompiler>) {
         self.condition_compiler = Some(compiler);
+    }
+
+    /// Sets (or replaces) the enum constant table consulted by nodes such as `Switch2`..`Switch6`.
+    pub fn set_enum_table<T>(&mut self, table: Arc<T>)
+    where
+        T: EnumTable + 'static,
+    {
+        *self
+            .enum_table
+            .write()
+            .unwrap_or_else(|err| err.into_inner()) = Some(table);
     }
 
     /// Registers a subtree definition; `NodeDefKind::SubTreeRef { tree_id }` is looked up by `def.id` during instantiation.

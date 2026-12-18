@@ -1,9 +1,12 @@
 mod common;
 
+use std::sync::Arc;
+
 use common::ScriptNode;
 use playact2::{
-    Blackboard, Factory, FromPortValues, Key, NodeKind, NodeState, ParallelAll, PortValueDef,
-    SequenceWithMemory, Status, Switch2, Switch3, Switch4, Switch5, Switch6, TreeBuilder, node,
+    Blackboard, EnumTable, Factory, FromPortValues, Key, NodeDef, NodeKind, NodeState, ParallelAll,
+    PortValueDef, SequenceWithMemory, Status, Switch2, Switch3, Switch4, Switch5, Switch6,
+    TreeBuilder, TreeDefinition, node,
 };
 
 fn port(name: &str, value: &str) -> PortValueDef {
@@ -280,6 +283,38 @@ fn switch_default_case_and_numeric_string_equality() {
     assert_eq!(first_handle.ticks(), 0);
     assert_eq!(second_handle.ticks(), 0);
     assert_eq!(default_handle.ticks(), 1);
+}
+
+struct TestEnums;
+
+impl EnumTable for TestEnums {
+    fn lookup(&self, name: &str) -> Option<i64> {
+        match name {
+            "RED" => Some(1),
+            "BLUE" => Some(2),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn switch_uses_factory_enum_table_for_comparison() {
+    let mut factory = Factory::new();
+    factory.register_builtins().unwrap();
+    factory.set_enum_table(Arc::new(TestEnums));
+
+    let def = TreeDefinition::new(
+        "Main",
+        NodeDef::new("Switch2")
+            .with_port("variable", "RED")
+            .with_port("case_1", "1")
+            .with_port("case_2", "BLUE")
+            .with_child(NodeDef::new("AlwaysSuccess"))
+            .with_child(NodeDef::new("AlwaysFailure"))
+            .with_child(NodeDef::new("AlwaysFailure")),
+    );
+    let mut tree = factory.instantiate_tree(&def).unwrap();
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 }
 
 #[test]

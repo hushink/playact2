@@ -89,7 +89,7 @@
   - 元信息：`node_id() -> NodeId`、`name() -> &str`、`full_path() -> &str`、`child_count() -> usize`。
   - 子节点调度：`tick_child(index) -> Result<TickOutcome, NodeError>`（越界为 `NodeError`）、`halt_child(index) -> Result<(), NodeError>`。
   - 数据：`blackboard() -> &Blackboard`、`blackboard_mut() -> &mut Blackboard`。
-  - 扩展点：`notify(ObserverEvent)`、`clock() -> &dyn Clock`、`executor() -> &dyn Executor`、`tick_seq() -> u64`（当前 tick 序号，自定义上下文默认返回 0）。
+  - 扩展点：`notify(ObserverEvent)`、`emit_wake_up_signal()`（唤醒阻塞在 `Tree::sleep` 的宿主；默认空实现）、`clock() -> &dyn Clock`、`executor() -> &dyn Executor`、`tick_seq() -> u64`（当前 tick 序号，自定义上下文默认返回 0）。
 
 ### 2.7 观察者：`Observer`
 
@@ -183,7 +183,7 @@
   - `Repeat`：`num_cycles`（Input i32，必填）；`RetryUntilSuccessful`：`num_attempts`（Input i32，必填）。
   - `SubTree`：`ID`（Input String，必填）；`Sleep`：`msec`（Input u64，必填）。
   - `Factory::register_builtins(&mut self)` 注册全部 16 个（重名默认报错）。
-  - 标量参数端口支持 `{key}` / `=` 黑板指针与字面量（按宏生成代码相同规则，由 `configure_input` 配置 `Input<T>`）：`Parallel`、`ParallelAll`、`Repeat`、`RetryUntilSuccessful`、`Timeout`、`Delay`、`Sleep`、`RunOnce`、`TryCatch`、`Finally`（`halt_timeout_msec` 仅作兼容端口，不阻塞等待）、`Loop*`（`if_empty` 指针在队列为空时读取黑板 `String`）均支持指针；`SubTree` 的 `ID` 仍为静态字面量参数。
+  - 标量参数端口支持 `{key}` / `=` 黑板指针与字面量（按宏生成代码相同规则，由 `configure_input` 配置 `Input<T>`）：`Parallel`、`ParallelAll`、`Repeat`、`RetryUntilSuccessful`、`Timeout`、`Delay`、`Sleep`、`RunOnce`、`TryCatch`、`Finally`（`halt_timeout_msec` 控制 halt 时清理块的持续 tick 循环）、`Loop*`（`if_empty` 指针在队列为空时读取黑板 `String`）均支持指针；`SubTree` 的 `ID` 仍为静态字面量参数。
 - **端口感知构造**（`api/config.rs`）：
   - trait `FromPortValues: NodeManifest + Sized { fn from_port_values(&[PortValueDef]) -> Result<Self, Error>; }`（`#[derive(BTNode)]` 自动生成；也可手写）。
   - 校验：`validate_ports(manifest, ports)` 拒绝未知端口，并要求必填且无默认值的端口已提供。

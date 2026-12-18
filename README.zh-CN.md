@@ -115,7 +115,7 @@ fn main() -> Result<(), Error> {
 - `Status { Success, Failure, Running, Skipped }` 与引擎态 `NodeState { Idle, Running, Success, Failure, Skipped }` 分离：节点不返回 `Idle`，控制节点可传播 `Skipped`。
 - 前置/后置条件既可使用 Rust 原生 `Guard`/`Hook`，也可由 `playact2-script::ScriptConditionCompiler` 编译 XML 脚本属性；`XmlLoader` 默认拒绝脚本属性，需 `with_script_conditions()` 显式启用。
 - 子树采用共享黑板模型与加载期端口重映射，`_autoremap` 视为恒等；与上游每子树独立黑板的差异见交叉验证报告。
-- 脚本要求使用 `:=` 创建新变量，`=` 仅更新已有条目。
+- 脚本使用原生 Rhai 语法（`let` 声明变量，黑板变量会预加载并写回）；这取代了上游 BehaviorTree.CPP 脚本方言。
 - 不实现 Groot2 线协议，提供自有 WebSocket + JSON 监控协议；错误统一为 `Error` / `NodeError`。
 
 ## 开发

@@ -35,43 +35,46 @@ fn eval_err(source: &str) -> ScriptError {
 }
 
 #[test]
-fn bitwise_complement_operator() {
-    assert_eq!(eval("~0"), ScriptValue::Int(-1));
-    assert_eq!(eval("~5"), ScriptValue::Int(-6));
-    assert_eq!(eval("~-1"), ScriptValue::Int(0));
-    assert_eq!(eval("~(2 * 3)"), ScriptValue::Int(-7));
-    assert_eq!(eval("~~5"), ScriptValue::Int(5));
-    assert_eq!(eval("~true"), ScriptValue::Int(-2));
-    assert_eq!(eval("~0x0F"), ScriptValue::Int(-16));
-    assert_eq!(eval("x := 3; ~x"), ScriptValue::Int(-4));
-}
-
-#[test]
-fn bitwise_complement_rejects_non_integers() {
-    for source in ["~1.5", "~(0.0 / 0.0)", "~(1.0 / 0.0)", "~'3'", "~missing"] {
-        let err = eval_err(source);
-        if source == "~missing" {
-            assert!(err.to_string().contains("unknown variable"), "{err}");
-        } else {
-            assert!(matches!(err, ScriptError::Eval(_)), "{source}: {err}");
-        }
+fn bitwise_complement_is_not_supported_by_rhai_syntax() {
+    for source in ["~0", "~5", "~x"] {
+        assert!(
+            matches!(Script::parse(source), Err(ScriptError::Parse(_))),
+            "expected parse error for `{source}`"
+        );
     }
 }
 
 #[test]
-fn concat_double_formatting_uses_shortest_general_form() {
-    assert_eq!(eval("'' .. 0.00001"), ScriptValue::String("1e-05".into()));
-    assert_eq!(eval("'' .. -0.00001"), ScriptValue::String("-1e-05".into()));
+fn missing_variable_is_reported() {
+    let err = eval_err("missing");
+    assert!(matches!(err, ScriptError::Eval(_)), "{err}");
+    assert!(err.to_string().contains("missing"), "{err}");
+}
+
+#[test]
+fn string_builtin_formats_doubles_with_shortest_general_form() {
+    assert_eq!(eval("string(0.00001)"), ScriptValue::String("1e-05".into()));
     assert_eq!(
-        eval("'' .. 0.000025"),
+        eval("string(-0.00001)"),
+        ScriptValue::String("-1e-05".into())
+    );
+    assert_eq!(
+        eval("string(0.000025)"),
         ScriptValue::String("2.5e-05".into())
     );
-    assert_eq!(eval("'' .. 0.0001"), ScriptValue::String("0.0001".into()));
+    assert_eq!(eval("string(0.0001)"), ScriptValue::String("0.0001".into()));
     assert_eq!(
-        eval("'' .. (1.0 / 100000.0)"),
+        eval("string(1.0 / 100000.0)"),
         ScriptValue::String("1e-05".into())
     );
-    assert_eq!(eval("'' .. 1.0"), ScriptValue::String("1".into()));
-    assert_eq!(eval("'' .. 100.0"), ScriptValue::String("100".into()));
-    assert_eq!(eval("'' .. 0.25"), ScriptValue::String("0.25".into()));
+    assert_eq!(eval("string(1.0)"), ScriptValue::String("1".into()));
+    assert_eq!(eval("string(100.0)"), ScriptValue::String("100".into()));
+    assert_eq!(eval("string(0.25)"), ScriptValue::String("0.25".into()));
+    assert_eq!(eval("string(0.0 * -1.0)"), ScriptValue::String("0".into()));
+    assert_eq!(eval("string(0.0 / 0.0)"), ScriptValue::String("nan".into()));
+    assert_eq!(eval("string(1.0 / 0.0)"), ScriptValue::String("inf".into()));
+    assert_eq!(
+        eval("string(-1.0 / 0.0)"),
+        ScriptValue::String("-inf".into())
+    );
 }

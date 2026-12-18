@@ -42,7 +42,7 @@ factory.register_builtins()?;
 factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
 ```
 
-Scripts are parsed at compile time (errors map to `PortError::ParseFailed` with a `port` such as `"_failureIf"`), and at evaluation time access the blackboard through `BlackboardEnv` and support expression side effects.
+Scripts use native Rhai syntax (see [scripting.md](scripting.md)) and are parsed at compile time (errors map to `PortError::ParseFailed` with a `port` such as `"_failureIf"`); at evaluation time they access the blackboard through `BlackboardEnv` and support side effects.
 
 | Attribute | GuardScope | Behavior |
 |---|---|---|
@@ -77,7 +77,7 @@ Side-by-side XML vs Rust example (full version in [`docs/usage.md`](../usage.md)
 
 ```xml
 <Precondition if="battery &gt; 20" else="SKIPPED">
-  <MoveToGoal _while="battery &gt; 20" _onHalted="status := 'interrupted'"/>
+  <MoveToGoal _while="battery &gt; 20" _onHalted="let status = &quot;interrupted&quot;"/>
 </Precondition>
 ```
 

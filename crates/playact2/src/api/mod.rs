@@ -4,6 +4,7 @@ pub use config::{
     FromPortValues, configure_input, optional_port_value, parse_port_literal, port_value,
     required_port_value, resolve_port_pointer, validate_ports,
 };
+pub use enums::EnumTable;
 pub use error::{
     BlackboardError, BuildError, Error, LoaderError, NodeError, PortError, RegistryError,
 };
@@ -37,6 +38,7 @@ pub use wakeup::WakeUpSignal;
 mod blackboard;
 mod clock;
 mod config;
+mod enums;
 mod error;
 mod executor;
 mod guard;

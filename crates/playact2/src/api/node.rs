@@ -110,6 +110,9 @@ pub trait NodeContext {
     /// Forwards an event to all observers.
     fn notify(&mut self, event: ObserverEvent);
 
+    /// Emits this tree's wake-up signal (wakes a host blocked in `Tree::sleep`); mock/test contexts may ignore it.
+    fn emit_wake_up_signal(&self) {}
+
     /// Injected clock.
     fn clock(&self) -> &dyn Clock;
 

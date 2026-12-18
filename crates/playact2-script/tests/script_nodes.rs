@@ -11,7 +11,7 @@ fn script_node_executes_and_mutates_blackboard() {
 
     let mut tree = TreeBuilder::new()
         .with_blackboard(bb)
-        .build(node(ScriptNode::new("x := 3; x += count").unwrap()))
+        .build(node(ScriptNode::new("let x = 3; x += count").unwrap()))
         .unwrap();
 
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
@@ -73,7 +73,7 @@ fn script_nodes_expose_manifests_and_build_from_code_port() {
 
     let _ = ScriptNode::from_port_values(&[PortValueDef {
         port: "code".into(),
-        value: "x := 1".into(),
+        value: "let x = 1".into(),
     }])
     .unwrap();
     let empty = ScriptNode::from_port_values(&[]);
@@ -91,7 +91,7 @@ fn script_nodes_expose_manifests_and_build_from_code_port() {
             "Script",
             &[PortValueDef {
                 port: "code".into(),
-                value: "answer := 42".into(),
+                value: "let answer = 42".into(),
             }],
         )
         .unwrap();
@@ -102,7 +102,7 @@ fn script_nodes_expose_manifests_and_build_from_code_port() {
                 "Script",
                 &[PortValueDef {
                     port: "code".into(),
-                    value: "x := ".into(),
+                    value: "let x =".into(),
                 }],
             )
             .is_err()

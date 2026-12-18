@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use playact2::*;
 
 #[test]
@@ -35,6 +37,31 @@ fn async_builder_helpers_yield_between_children() {
         .unwrap();
     assert!(tree.node_id("AsyncFallback").is_some());
     assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+}
+
+#[test]
+fn async_nodes_emit_wake_up_signal_on_yield() {
+    let mut tree = TreeBuilder::new()
+        .build(
+            async_sequence()
+                .child(node(AlwaysSuccess::new()))
+                .child(node(AlwaysSuccess::new())),
+        )
+        .unwrap();
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
+    assert!(tree.sleep(Duration::ZERO));
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+
+    let mut tree = TreeBuilder::new()
+        .build(
+            async_fallback()
+                .child(node(AlwaysFailure::new()))
+                .child(node(AlwaysSuccess::new())),
+        )
+        .unwrap();
+    assert_eq!(tree.tick_once().unwrap(), NodeState::Running);
+    assert!(tree.sleep(Duration::ZERO));
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
 }
 

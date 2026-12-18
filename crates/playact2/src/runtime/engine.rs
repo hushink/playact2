@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::api::{
     Blackboard, Clock, EventMeta, Executor, Guard, GuardId, GuardOutcome, GuardScope, Hook, HookId,
     Node, NodeContext, NodeError, NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange,
-    Observer, ObserverEvent, Status, TickMonitorInfo, TickOutcome,
+    Observer, ObserverEvent, Status, TickMonitorInfo, TickOutcome, WakeUpSignal,
 };
 
 pub(crate) type TickMonitorCallback = Box<dyn FnMut(&TickMonitorInfo)>;
@@ -16,6 +16,7 @@ pub(crate) struct Runtime<'a> {
     pub clock: &'a dyn Clock,
     pub executor: &'a dyn Executor,
     pub started_at: Instant,
+    pub wake_up: &'a WakeUpSignal,
 }
 
 pub(crate) struct Slot {
@@ -126,6 +127,7 @@ struct RuntimeCtx<'a> {
     clock: &'a dyn Clock,
     executor: &'a dyn Executor,
     started_at: Instant,
+    wake_up: &'a WakeUpSignal,
     tick_seq: u64,
 }
 
@@ -161,6 +163,7 @@ impl NodeContext for RuntimeCtx<'_> {
                 clock: self.clock,
                 executor: self.executor,
                 started_at: self.started_at,
+                wake_up: self.wake_up,
             },
             self.tick_seq,
             child,
@@ -182,6 +185,7 @@ impl NodeContext for RuntimeCtx<'_> {
                 clock: self.clock,
                 executor: self.executor,
                 started_at: self.started_at,
+                wake_up: self.wake_up,
             },
             self.tick_seq,
             child,
@@ -198,6 +202,10 @@ impl NodeContext for RuntimeCtx<'_> {
 
     fn notify(&mut self, event: ObserverEvent) {
         emit(self.observers, &event, self.clock, self.started_at);
+    }
+
+    fn emit_wake_up_signal(&self) {
+        self.wake_up.emit();
     }
 
     fn clock(&self) -> &dyn Clock {
@@ -225,6 +233,7 @@ pub(crate) fn execute_tick(
         clock,
         executor,
         started_at,
+        wake_up,
     } = runtime;
     let idx = id.raw() as usize;
     let full_path = slots[idx].full_path.clone();
@@ -241,6 +250,7 @@ pub(crate) fn execute_tick(
             clock,
             executor,
             started_at,
+            wake_up,
             tick_seq,
         };
         let mut out: Result<Option<GuardOutcome>, NodeError> = Ok(None);
@@ -287,6 +297,7 @@ pub(crate) fn execute_tick(
                         clock,
                         executor,
                         started_at,
+                        wake_up,
                     },
                     tick_seq,
                     id,
@@ -309,6 +320,7 @@ pub(crate) fn execute_tick(
                         clock,
                         executor,
                         started_at,
+                        wake_up,
                         tick_seq,
                     };
                     let mut current = status;
@@ -368,6 +380,7 @@ pub(crate) fn execute_tick(
             clock,
             executor,
             started_at,
+            wake_up,
             tick_seq,
         };
         let mut out: Result<(), NodeError> = Ok(());
@@ -405,6 +418,7 @@ pub(crate) fn execute_tick(
             clock,
             executor,
             started_at,
+            wake_up,
             tick_seq,
         };
         node.tick(&mut ctx)
@@ -450,6 +464,7 @@ pub(crate) fn execute_tick(
             clock,
             executor,
             started_at,
+            wake_up,
             tick_seq,
         };
         let mut current = status;
@@ -511,6 +526,7 @@ pub(crate) fn halt_node(
         clock,
         executor,
         started_at,
+        wake_up,
     } = runtime;
     let idx = id.raw() as usize;
     let full_path = slots[idx].full_path.clone();
@@ -538,6 +554,7 @@ pub(crate) fn halt_node(
             clock,
             executor,
             started_at,
+            wake_up,
             tick_seq,
         };
         node.halt(&mut ctx)
@@ -587,6 +604,7 @@ pub(crate) fn halt_node(
             clock,
             executor,
             started_at,
+            wake_up,
             tick_seq,
         };
         let mut out: Result<(), NodeError> = Ok(());

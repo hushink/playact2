@@ -82,8 +82,8 @@ fn failure_if_short_circuits_and_runs_on_failure_and_post_scripts() {
     bb.set(&Key::<i32>::new("count"), 0).unwrap();
     let def = NodeDef::new("AlwaysSuccess")
         .with_port("_failureIf", "x == 1")
-        .with_port("_onSuccess", "ok_flag := 1")
-        .with_port("_onFailure", "res := 'failed'")
+        .with_port("_onSuccess", "let ok_flag = 1")
+        .with_port("_onFailure", "let res = \"failed\"")
         .with_port("_post", "count += 1");
     let mut tree = build_tree(&factory, &def, bb);
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
@@ -105,9 +105,9 @@ fn success_if_short_circuits_success_and_runs_on_success_and_post_scripts() {
     bb.set(&Key::<i32>::new("count"), 0).unwrap();
     let def = NodeDef::new("AlwaysFailure")
         .with_port("_successIf", "true")
-        .with_port("_onSuccess", "res := 'ok'; count += 1")
-        .with_port("_onFailure", "res := 'bad'")
-        .with_port("_post", "res += '!'");
+        .with_port("_onSuccess", "let res = \"ok\"; count += 1")
+        .with_port("_onFailure", "let res = \"bad\"")
+        .with_port("_post", "res += \"!\"");
     let mut tree = build_tree(&factory, &def, bb);
     assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
     assert_eq!(
@@ -127,7 +127,7 @@ fn skip_if_and_only_if_skip_without_running_post_hooks() {
     bb.set(&Key::<i32>::new("count"), 0).unwrap();
     let def = NodeDef::new("AlwaysSuccess")
         .with_port("_skipIf", "true")
-        .with_port("_onSuccess", "done := 1")
+        .with_port("_onSuccess", "let done = 1")
         .with_port("_post", "count += 1");
     let mut tree = build_tree(&factory, &def, bb);
     assert_eq!(tree.tick_once().unwrap(), NodeState::Skipped);
@@ -220,7 +220,7 @@ fn on_start_runs_only_on_activation_and_not_while_running() {
 fn on_start_does_not_run_when_earlier_precondition_short_circuits() {
     let factory = factory();
     let def = NodeDef::new("AlwaysSuccess")
-        .with_port("_onStart", "x := 1")
+        .with_port("_onStart", "let x = 1")
         .with_port("_failureIf", "true");
     let mut tree = build_tree(&factory, &def, Blackboard::new());
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
@@ -331,7 +331,7 @@ fn post_script_does_not_run_on_halt_but_on_halted_does() {
 #[test]
 fn condition_parse_errors_and_eval_errors_are_reported() {
     let factory = factory();
-    let bad_parse = NodeDef::new("AlwaysSuccess").with_port("_failureIf", "x := ");
+    let bad_parse = NodeDef::new("AlwaysSuccess").with_port("_failureIf", "let x =");
     let err = match factory.build_definition(&bad_parse) {
         Ok(_) => panic!("expected parse error"),
         Err(err) => err,
@@ -343,7 +343,7 @@ fn condition_parse_errors_and_eval_errors_are_reported() {
     let err = tree.tick_once().unwrap_err();
     assert!(err.to_string().contains("script error"), "{err}");
 
-    let hook_parse = NodeDef::new("AlwaysSuccess").with_port("_onSuccess", "x := ");
+    let hook_parse = NodeDef::new("AlwaysSuccess").with_port("_onSuccess", "let x =");
     let err = match factory.build_definition(&hook_parse) {
         Ok(_) => panic!("expected parse error"),
         Err(err) => err,

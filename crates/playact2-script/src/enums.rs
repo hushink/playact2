@@ -48,3 +48,9 @@ impl ScriptEnums {
             .map(|(name, value)| (name.as_str(), *value))
     }
 }
+
+impl playact2::EnumTable for ScriptEnums {
+    fn lookup(&self, name: &str) -> Option<i64> {
+        self.get(name)
+    }
+}
