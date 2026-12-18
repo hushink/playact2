@@ -58,13 +58,10 @@ impl WakeUpSignal {
                     if remaining.is_zero() {
                         return false;
                     }
-                    let (guard, wait_result) = condvar
+                    let (guard, _) = condvar
                         .wait_timeout(state, remaining)
                         .unwrap_or_else(|err| err.into_inner());
                     state = guard;
-                    if wait_result.timed_out() && state.generation == start_generation {
-                        return false;
-                    }
                 }
                 None => {
                     state = condvar.wait(state).unwrap_or_else(|err| err.into_inner());
