@@ -249,7 +249,7 @@ fn upstream_t03_generic_ports() {
         <Sequence name="root">
             <CalculateGoal   goal="{GoalPosition}" />
             <PrintTarget     target="{GoalPosition}" />
-            <Script          code="OtherGoal:='-1;3'" />
+            <Script          code="let OtherGoal = &quot;-1;3&quot;" />
             <PrintTarget     target="{OtherGoal}" />
         </Sequence>
      </BehaviorTree>
@@ -441,7 +441,7 @@ fn upstream_t06_subtree_port_remapping() {
 <root BTCPP_format="4">
     <BehaviorTree ID="MainTree">
         <Sequence>
-            <Script code=" move_goal:='1;2;3' " />
+            <Script code="let move_goal = &quot;1;2;3&quot;" />
             <SubTree ID="MoveRobot" target="{move_goal}" result="{move_result}" />
             <SaySomething message="{move_result}"/>
         </Sequence>
@@ -577,8 +577,8 @@ fn upstream_t09_scripting() {
  <root BTCPP_format="4">
      <BehaviorTree>
         <Sequence>
-            <Script code=" msg:='hello world' " />
-            <Script code=" A:=THE_ANSWER; B:=3.14; color:=RED " />
+            <Script code="let msg = &quot;hello world&quot;" />
+            <Script code="let A = THE_ANSWER; let B = 3.14; let color = RED" />
             <Precondition if="A&gt;-B &amp;&amp; color != BLUE" else="FAILURE">
                 <Sequence>
                   <SaySomething message="{A}"/>
@@ -727,7 +727,7 @@ fn upstream_t15_nodes_mocking() {
 
       <SubTree ID="MySub" name="mysub"/>
 
-      <Script name="set_message" code="msg:= 'the original message' "/>
+      <Script name="set_message" code="let msg = &quot;the original message&quot;" />
       <SaySomething message="{msg}"/>
 
       <Sequence name="counting">
@@ -806,14 +806,14 @@ fn upstream_t15_nodes_mocking() {
         )
         .unwrap();
 
-    // Adaptation points: upstream path wildcard `mysub/action_*` and `=` auto-creation changed to playact2's
-    // `*mysub*/action_*` and `:=` (see the cross-validation report).
+    // Adaptation points: upstream path wildcard `mysub/action_*` changed to `*mysub*/action_*` and
+    // scripts use Rhai syntax (`let`) (see the cross-validation report).
     let json = r#"{
       "TestNodeConfigs": {
         "NewMessage": {
           "async_delay": 2000,
           "return_status": "SUCCESS",
-          "post_script": "msg := 'message SUBSTITUTED'"
+          "post_script": "let msg = \"message SUBSTITUTED\""
         },
         "NoCounting": {
           "return_status": "SUCCESS"
@@ -864,8 +864,8 @@ fn upstream_t17_blackboard_backup() {
 <root BTCPP_format="4">
   <BehaviorTree ID="MainTree">
     <Sequence>
-      <Script code="val_A:= 'john' "/>
-      <Script code="val_B:= 42 "/>
+      <Script code="let val_A = &quot;john&quot;" />
+      <Script code="let val_B = 42" />
       <SaySomething message="{val_A}" />
       <SaySomething message="hello world" />
       <SubTree ID="Sub" val="{val_A}" _autoremap="true" />
@@ -876,7 +876,7 @@ fn upstream_t17_blackboard_backup() {
     <Sequence>
       <SaySomething message="{val}" />
       <SaySomething message="{val_B}" />
-      <Script code="reply:= 'done' "/>
+      <Script code="let reply = &quot;done&quot;" />
     </Sequence>
   </BehaviorTree>
 </root>

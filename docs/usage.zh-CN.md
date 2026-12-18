@@ -890,7 +890,7 @@ let enums = Arc::new(
         .with_enum("CONTROLLER", 2),
 );
 
-let script = ScriptNode::new("count += 1; label := 'count=' .. count")?
+let script = ScriptNode::new("count += 1; let label = \"count=\" + count")?
     .with_enums(Arc::clone(&enums));
 let condition = ScriptConditionNode::new("device == BATT")?.with_enums(enums);
 
@@ -935,7 +935,7 @@ factory.set_script_condition_compiler_with_functions(Some(enums), Some(functions
 let xml = r#"<root BTCPP_format="4" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <Sequence>
-      <AlwaysSuccess _failureIf="x == 0" _onSuccess="ok := 1"/>
+      <AlwaysSuccess _failureIf="x == 0" _onSuccess="let ok = 1"/>
     </Sequence>
   </BehaviorTree>
 </root>"#;
@@ -951,7 +951,7 @@ let json = r#"{
     "AsyncMock": {
       "async_delay": 2000,
       "return_status": "SUCCESS",
-      "post_script": "msg := 'message SUBSTITUTED'"
+      "post_script": "let msg = \"message SUBSTITUTED\""
     }
   },
   "SubstitutionRules": {
@@ -962,9 +962,9 @@ let json = r#"{
 factory.load_test_node_substitutions(json)?;
 ```
 
-- 语法覆盖：`:=`/`=`、复合赋值（含 `%=`/`&=`/`|=`/`^=`）、`//` 与 `/* ... */` 注释、字符串转义、
-  `@` 前缀标识符、`abs`/`min`/`max`/`int`/`double`/`string` 内置函数、链式比较、三元/位运算、`..` 拼接。
-- 新变量必须使用 `:=` 创建；`=` 仅更新已存在条目。
+- 脚本使用原生 Rhai 语法：`let` 声明新变量，`=`/复合赋值更新已有变量，字符串使用双引号，`if` 表达式替代三元运算符，支持 `//` 与 `/* ... */` 注释，并保留内置辅助函数 `abs`/`min`/`max`/`int`/`double`/`string`。
+- 脚本引用的变量会从黑板/环境（含枚举常量）预加载，修改或新增的变量会写回；已存在的黑板条目类型保持不变。
+- Rhai 布尔值在 `ScriptValue` 边界映射为 `Int(1)`/`Int(0)`；已有的黑板 `bool` 条目读取为 `0`/`1`，并接受 `0`/`1` 写入。
 - 脚本对黑板的写入会发出 `BlackboardChanged` 观察者事件。
 - `Precondition` 装饰器的 `if`/`else` 端口既支持字面量，也支持 `{key}` 黑板指针：
   指针指向的脚本或状态字符串每 tick 读取（脚本变化时重新解析）；子节点完成后会像上游一样被复位。
@@ -996,14 +996,14 @@ factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
   <BehaviorTree ID="Main">
     <Sequence>
       <!-- 激活前跳过；_onStart 只有在未短路时才执行 -->
-      <AlwaysSuccess _skipIf="already_done" _onStart="attempts := 0"/>
+      <AlwaysSuccess _skipIf="already_done" _onStart="let attempts = 0"/>
 
       <!-- _while 在运行中每 tick 复查；为假时 halt 并执行 _onHalted -->
       <WaitForBattery _while="battery &gt; 20"
-                      _onSuccess="status := 'done'"
-                      _onFailure="status := 'failed'"
-                      _onHalted="status := 'interrupted'"
-                      _post="completed := true"/>
+                      _onSuccess="let status = &quot;done&quot;"
+                      _onFailure="let status = &quot;failed&quot;"
+                      _onHalted="let status = &quot;interrupted&quot;"
+                      _post="let completed = true"/>
 
       <!-- Precondition 装饰器：子节点运行中不重复求值；子节点完成后复位 -->
       <Precondition if="battery &gt; 20" else="SKIPPED">
@@ -1031,15 +1031,15 @@ let def = TreeDefinition::new(
         .with_child(
             NodeDef::new("AlwaysSuccess")
                 .with_port("_skipIf", "already_done")
-                .with_port("_onStart", "attempts := 0"),
+                .with_port("_onStart", "let attempts = 0"),
         )
         .with_child(
             NodeDef::new("WaitForBattery")
                 .with_port("_while", "battery > 20")
-                .with_port("_onSuccess", "status := 'done'")
-                .with_port("_onFailure", "status := 'failed'")
-                .with_port("_onHalted", "status := 'interrupted'")
-                .with_port("_post", "completed := true"),
+                .with_port("_onSuccess", "let status = \"done\"")
+                .with_port("_onFailure", "let status = \"failed\"")
+                .with_port("_onHalted", "let status = \"interrupted\"")
+                .with_port("_post", "let completed = true"),
         )
         .with_child(
             NodeDef::new("Precondition")
@@ -1060,7 +1060,7 @@ let mut tree = factory.instantiate_tree_with(&def, |builder| builder.with_blackb
     "type": "AlwaysSuccess",
     "ports": {
       "_failureIf": "x == 1",
-      "_onFailure": "res := 'failed'",
+      "_onFailure": "let res = \"failed\"",
       "_post": "count += 1"
     }
   }
@@ -1602,7 +1602,7 @@ cargo test -p playact2-xml --test upstream_examples
 - **为什么 XML 里的 `_failureIf` 没生效？** 需显式调用 `XmlLoader::new().with_script_conditions()`，
   并通过 `ScriptFactoryExt::set_script_condition_compiler_with_functions`（或核心
   `Factory::set_condition_compiler`）注入编译器；核心不依赖脚本引擎。
-- **脚本 `=` 报错 "not defined"？** playact2 要求新变量用 `:=` 创建，`=` 仅更新已存在条目。
+- **脚本如何创建变量？** 脚本使用原生 Rhai 语法：`let x = ...` 声明新变量，`=`/复合赋值更新已有的黑板/环境变量；已存在的黑板条目类型不会改变。
 - **上游 XML 没有 `BehaviorTree ID` / 多棵树没有 `main_tree_to_execute` / 分文件注册子树？** 分别使用
   `with_anonymous_trees()`、`with_main_tree(id)`、`with_runtime_subtrees()` opt-in。
 - **XML 远程 `<include>` / XSD**：提供 `IncludeResolver` 与 `XmlValidator` 扩展点，但未内置网络下载或

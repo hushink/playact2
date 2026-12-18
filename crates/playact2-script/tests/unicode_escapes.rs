@@ -11,24 +11,27 @@ fn eval(source: &str) -> ScriptValue {
 
 #[test]
 fn hex_and_unicode_escapes_decode() {
-    assert_eq!(eval(r"'\x41\x42'"), ScriptValue::String("AB".into()));
-    assert_eq!(eval(r"'\u{1F600}'"), ScriptValue::String("😀".into()));
-    assert_eq!(eval(r"'\u{0041}'"), ScriptValue::String("A".into()));
-    assert_eq!(eval(r"'\x7f'"), ScriptValue::String("\u{7f}".into()));
-    assert_eq!(eval(r"'a\u{20AC}b'"), ScriptValue::String("a€b".into()));
+    assert_eq!(eval(r#""\x41\x42""#), ScriptValue::String("AB".into()));
+    assert_eq!(eval("\"😀\""), ScriptValue::String("😀".into()));
+    assert_eq!(eval(r#""\u0041""#), ScriptValue::String("A".into()));
+    assert_eq!(eval(r#""\x7f""#), ScriptValue::String("\u{7f}".into()));
+    assert_eq!(eval(r#""a\u20ACb""#), ScriptValue::String("a€b".into()));
+    assert_eq!(
+        eval(r#""\u1234567""#),
+        ScriptValue::String("\u{1234}567".into())
+    );
 }
 
 #[test]
 fn invalid_hex_and_unicode_escapes_are_parse_errors() {
     for source in [
-        r"'\x4'",
-        r"'\xGG'",
-        r"'\u{}'",
-        r"'\u{110000}'",
-        r"'\u{D800}'",
-        r"'\u{1234567}'",
-        r"'\u41'",
-        r"'\u{41'",
+        r#""\x4""#,
+        r#""\xGG""#,
+        r#""\u{}""#,
+        r#""\u{110000}""#,
+        r#""\uD800""#,
+        r#""\u41""#,
+        r#""\u{41""#,
     ] {
         let err = Script::parse(source).unwrap_err();
         assert!(

@@ -48,8 +48,8 @@ factory.register_builtins()?;
 factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
 ```
 
-编译期解析脚本（错误映射为 `PortError::ParseFailed { port: "_failureIf" 等, .. }`），求值时通过
-`BlackboardEnv` 访问黑板并支持表达式副作用。
+脚本使用原生 Rhai 语法（见 [scripting.zh-CN.md](scripting.zh-CN.md)），在编译期解析（错误映射为 `PortError::ParseFailed { port: "_failureIf" 等, .. }`），求值时通过
+`BlackboardEnv` 访问黑板并支持副作用。
 
 | 属性 | GuardScope | 行为 |
 |---|---|---|
@@ -89,7 +89,7 @@ XML vs Rust 对照示例（完整版见 [`docs/usage.md`](../usage.zh-CN.md) 第
 
 ```xml
 <Precondition if="battery &gt; 20" else="SKIPPED">
-  <MoveToGoal _while="battery &gt; 20" _onHalted="status := 'interrupted'"/>
+  <MoveToGoal _while="battery &gt; 20" _onHalted="let status = &quot;interrupted&quot;"/>
 </Precondition>
 ```
 

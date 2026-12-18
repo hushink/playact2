@@ -45,7 +45,7 @@ fn script_nodes_use_configured_functions() {
         .named("root")
         .child(
             node(
-                ScriptNode::new("x := double_it(21)")
+                ScriptNode::new("let x = double_it(21)")
                     .unwrap()
                     .with_functions(Arc::clone(&functions)),
             )

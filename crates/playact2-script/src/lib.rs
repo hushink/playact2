@@ -1,24 +1,23 @@
-//! playact2-script: script expression engine (parsing/evaluation/blackboard adapter) and `Script` / `ScriptCondition` nodes.
+//! playact2-script: Rhai-backed scripting engine, blackboard adapter, and `Script` / `ScriptCondition` nodes.
 //!
-//! Syntax follows the BehaviorTree.CPP v4 script language with type-safety tightening:
-//! - Literals: integers (decimal/`0x` hex), floats (including exponents), `true`/`false` (evaluate to `1`/`0`), single/double-quoted strings (supporting `\\ \' \" \n \r \t \0`, `\xNN`, and `\u{...}` escapes);
-//! - Statements are separated by `;`; the last statement's value is the result;
-//! - Assignment: `:=` creates/updates a variable, while `=` and `+= -= *= /= %= &= |= ^=` require the variable to already exist;
-//! - Operators: `+ - * / %`, bitwise `& | ^` (integers only), comparisons `== != < <= > >=`, logical `&& || !`, ternary `?:`, string concatenation `..`;
-//! - Built-in functions: `abs(x)`, `min(a,b)`, `max(a,b)`, `int(x)`, `double(x)`, `string(x)`;
-//! - Comments: `//` line comments and `/* ... */` block comments (unclosed block comments produce a parse error);
-//! - Variable types are immutable (consistent with blackboard entry types); numeric strings are parsed as numbers in arithmetic/comparisons;
-//! - Safety limits: nesting depth 128, operator count 256.
+//! Scripts use native Rhai syntax; `let`/`const` declare variables, assignments (`=`, `+=`, ...) update them,
+//! strings use double quotes, booleans map to `Int(0/1)` at the `ScriptValue` boundary, and comments use
+//! `//` / `/* ... */`. Playact2 bindings:
+//! - Variables referenced by the script are preloaded from `ScriptEnv` (including blackboard entries) and enum
+//!   constants (`ScriptEnv::get_enum`), then changed/new variables are written back through `ScriptEnv::set`;
+//! - Unknown functions fall back to `ScriptEnv::call_function` (or the bound `ScriptFunctions` table);
+//! - Built-in helpers: `abs(x)`, `min(a,b)`, `max(a,b)`, `int(x)`, `double(x)`, `string(x)`;
+//! - Runaway scripts are bounded by Rhai limits (64/32 expression depth, 32 call levels, 10,000 operations,
+//!   64 KiB string size, 4,096 array/map entries, 256 variables, 64 functions, and a 256 KiB source cap).
 
 mod conditions;
 mod enums;
 mod env;
 mod error;
-mod eval;
 mod factory_ext;
 mod functions;
 mod nodes;
-mod parser;
+mod script;
 mod substitution;
 mod test_node;
 mod value;
@@ -27,11 +26,10 @@ pub use conditions::{ScriptConditionCompiler, ScriptConditionCompilerWithEnums};
 pub use enums::ScriptEnums;
 pub use env::{BlackboardEnv, ScriptEnv};
 pub use error::ScriptError;
-pub use eval::eval_script;
 pub use factory_ext::ScriptFactoryExt;
 pub use functions::ScriptFunctions;
 pub use nodes::{PreconditionNode, ScriptConditionNode, ScriptNode};
-pub use parser::{Script, validate_script};
+pub use script::{Script, eval_script, validate_script};
 pub use test_node::{TestNode, TestNodeConfig};
 pub use value::ScriptValue;
 

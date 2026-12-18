@@ -18,8 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bb.set(&Key::<i64>::new("count"), 4)?;
     bb.set(&Key::<i64>::new("device"), 1)?;
 
-    let script =
-        ScriptNode::new("count += 1; label := 'count=' .. count")?.with_enums(Arc::clone(&enums));
+    let script = ScriptNode::new("count += 1; let label = \"count=\" + count")?
+        .with_enums(Arc::clone(&enums));
     let condition = ScriptConditionNode::new("device == BATT")?.with_enums(enums);
 
     let mut tree = TreeBuilder::new()

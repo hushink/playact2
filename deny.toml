@@ -57,6 +57,7 @@ unused-allowed-license = "allow"
 # LGPL/GPL/AGPL (copyleft) are intentionally absent; add one only as a
 # deliberate policy decision, preferably as a per-crate exception.
 # `Unicode-3.0` is required by unicode-ident's AND expression.
+# `CC0-1.0` is required by tiny-keccak (pulled in by ahash -> rhai).
 allow = [
     "MIT",
     "Apache-2.0",
@@ -66,6 +67,7 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
+    "CC0-1.0",
 ]
 
 # Per-crate additions. Prefer an exception over adding a license globally.
@@ -73,5 +75,6 @@ allow = [
 # table: TOML treats both spellings as the same key.
 exceptions = [
     # Reason belongs in a comment here; this table has no `reason` field.
-    # { crate = "some-crate", allow = ["MPL-2.0"] },
+    # smartstring is a hard dependency of rhai and is licensed MPL-2.0+.
+    { crate = "smartstring", allow = ["MPL-2.0"] },
 ]

@@ -58,7 +58,7 @@ fn eval_err(source: &str) -> ScriptError {
 fn custom_env_functions_extend_builtins() {
     assert_eq!(eval("double_it(21)"), ScriptValue::Int(42));
     assert_eq!(eval("max(double_it(2), 3)"), ScriptValue::Int(4));
-    assert_eq!(eval("x := double_it(5); x"), ScriptValue::Int(10));
+    assert_eq!(eval("let x = double_it(5); x"), ScriptValue::Int(10));
     assert_eq!(
         eval("string(double_it(3))"),
         ScriptValue::String("6".into())
@@ -69,7 +69,7 @@ fn custom_env_functions_extend_builtins() {
 
 #[test]
 fn custom_env_function_errors_are_reported() {
-    let err = eval_err("double_it('x')");
+    let err = eval_err("double_it(\"x\")");
     assert!(
         matches!(&err, ScriptError::Eval(message) if message.contains("double_it")),
         "{err:?}"
@@ -81,7 +81,7 @@ fn custom_env_function_errors_are_reported() {
     );
     let err = eval_err("missing(1)");
     assert!(
-        matches!(&err, ScriptError::Eval(message) if message.contains("unknown function")),
+        matches!(&err, ScriptError::Eval(message) if message.contains("missing")),
         "{err:?}"
     );
 }

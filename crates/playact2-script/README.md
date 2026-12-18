@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Script expression engine and node crate for `playact2`, providing BehaviorTree.CPP-style script syntax, blackboard adaptation, script action/condition nodes, XML pre/post condition compilation, and a configurable `TestNode`.
+Script expression engine and node crate for `playact2`, providing a [Rhai](https://rhai.rs)-based scripting language, blackboard adaptation, script action/condition nodes, XML pre/post condition compilation, and a configurable `TestNode`.
 
 [Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [Scripting Design Document](https://github.com/hushink/playact2/blob/main/docs/design/scripting.md) · [Pre/Post Conditions](https://github.com/hushink/playact2/blob/main/docs/design/conditions.md) · [TestNode](https://github.com/hushink/playact2/blob/main/docs/design/test-node.md)
 
@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bb.set(&Key::<i64>::new("device"), 1)?;
 
     let script =
-        ScriptNode::new("count += 1; label := 'count=' .. count")?.with_enums(Arc::clone(&enums));
+        ScriptNode::new("count += 1; let label = \"count=\" + count")?.with_enums(Arc::clone(&enums));
     let condition = ScriptConditionNode::new("device == BATT")?.with_enums(enums);
 
     let mut tree = TreeBuilder::new()
@@ -60,11 +60,12 @@ cargo run -p playact2-script --example script_nodes
 
 ## Capabilities Overview
 
-- **Expression engine**: literals (integers, hexadecimal, floating-point/exponential, booleans, string escapes), `;` statement sequences, `:=` to create or update variables, `=` and compound assignment (which require the variable to exist), arithmetic/bitwise/comparison/logical/ternary/`..` concatenation, `//` and `/* ... */` comments, and `@`-prefixed identifiers.
+- **Expression engine**: native Rhai syntax (`let`/`const` declarations, `=`, compound assignments, arithmetic/bitwise/comparison/logical operators, `if` expressions, `while`/`for` loops, functions, arrays/maps, `//` and `/* ... */` comments). Strings use double quotes; Rhai `true`/`false` map to `Int(1)`/`Int(0)` at the `ScriptValue` boundary.
+- **Playact2 bindings**: variables referenced by a script are preloaded from `ScriptEnv` (including typed blackboard entries) and enum constants; new or changed variables are written back through `ScriptEnv::set`. Unknown functions fall back to `ScriptEnv::call_function` / `ScriptFunctions`.
 - **Functions and enums**: built-in `abs`, `min`, `max`, `int`, `double`, and `string`; `ScriptFunctions` / `ScriptEnv::call_function` support shared custom functions; `ScriptEnums` provides an enum constant table.
 - **Nodes and factory integration**: `ScriptNode`, `ScriptConditionNode`, `PreconditionNode`, `TestNode`/`TestNodeConfig`; `ScriptFactoryExt` for convenient registration and TestNode JSON replacement rules. Script writes trigger blackboard observer events.
 - **Pre/post conditions**: `ScriptConditionCompiler` compiles XML condition attributes (`_failureIf`, `_successIf`, `_skipIf`, `_while`, `_onlyIf`, `_onStart`, `_onSuccess`, `_onFailure`, `_onHalted`, `_post`) into Guards/Hooks; enabled in `playact2-xml` via `XmlLoader::with_script_conditions()`.
-- **Limits**: variable types are determined by the blackboard entry and never change; nesting depth is capped at 128 and operator count at 256.
+- **Limits**: variable types of existing blackboard entries never change; Rhai engine limits are 256 KiB source, 64 KiB strings, expression depth 64/32, 32 call levels, 10,000 operations, 256 variables, 64 functions, and 4,096 array/map entries.
 
 ## Related Documentation and License
 

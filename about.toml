@@ -22,6 +22,7 @@ accepted = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
+    "CC0-1.0",
 ]
 
 # Must match deny.toml [graph].targets.
@@ -36,3 +37,8 @@ targets = [
 # included, matching cargo-deny's defaults.
 ignore-dev-dependencies = true
 ignore-build-dependencies = false
+
+# Per-crate additions mirroring deny.toml exceptions.
+# smartstring is a hard dependency of rhai and is licensed MPL-2.0+.
+[smartstring]
+accepted = ["MPL-2.0"]

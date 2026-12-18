@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-`playact2` 的脚本表达式引擎与节点 crate，提供类 BehaviorTree.CPP 脚本语法、黑板适配、脚本动作/条件节点、XML 前后置条件编译与可配置 `TestNode`。
+`playact2` 的脚本表达式引擎与节点 crate，提供基于 [Rhai](https://rhai.rs) 的脚本语言、黑板适配、脚本动作/条件节点、XML 前后置条件编译与可配置 `TestNode`。
 
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [脚本设计文档](https://github.com/hushink/playact2/blob/main/docs/design/scripting.zh-CN.md) · [前后置条件](https://github.com/hushink/playact2/blob/main/docs/design/conditions.zh-CN.md) · [TestNode](https://github.com/hushink/playact2/blob/main/docs/design/test-node.zh-CN.md)
 
@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bb.set(&Key::<i64>::new("device"), 1)?;
 
     let script =
-        ScriptNode::new("count += 1; label := 'count=' .. count")?.with_enums(Arc::clone(&enums));
+        ScriptNode::new("count += 1; let label = \"count=\" + count")?.with_enums(Arc::clone(&enums));
     let condition = ScriptConditionNode::new("device == BATT")?.with_enums(enums);
 
     let mut tree = TreeBuilder::new()
@@ -60,11 +60,12 @@ cargo run -p playact2-script --example script_nodes
 
 ## 能力概览
 
-- **表达式引擎**：字面量（整数、十六进制、浮点/指数、布尔、字符串转义）、`;` 语句序列、`:=` 创建或更新变量、`=` 与复合赋值（要求变量已存在）、算术/位运算/比较/逻辑/三元/`..` 拼接、`//` 与 `/* ... */` 注释、`@` 前缀标识符。
+- **表达式引擎**：原生 Rhai 语法（`let`/`const` 声明、`=` 与复合赋值、算术/位运算/比较/逻辑运算符、`if` 表达式、`while`/`for` 循环、函数、数组/映射、`//` 与 `/* ... */` 注释）。字符串使用双引号；Rhai 的 `true`/`false` 在 `ScriptValue` 边界映射为 `Int(1)`/`Int(0)`。
+- **playact2 绑定**：脚本中引用的变量会从 `ScriptEnv`（含强类型黑板条目）与枚举常量预加载；新增或修改的变量通过 `ScriptEnv::set` 写回。未知函数回退到 `ScriptEnv::call_function` / `ScriptFunctions`。
 - **函数与枚举**：内置 `abs`、`min`、`max`、`int`、`double`、`string`；`ScriptFunctions` / `ScriptEnv::call_function` 支持共享自定义函数；`ScriptEnums` 提供枚举常量表。
 - **节点与工厂集成**：`ScriptNode`、`ScriptConditionNode`、`PreconditionNode`、`TestNode`/`TestNodeConfig`；`ScriptFactoryExt` 便捷注册与 TestNode JSON 替换规则。脚本写入触发黑板观察者事件。
 - **前后置条件**：`ScriptConditionCompiler` 将 XML 条件属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）编译为 Guard/Hook；在 `playact2-xml` 中通过 `XmlLoader::with_script_conditions()` 启用。
-- **边界**：变量类型由黑板条目决定且保持不变；嵌套深度上限 128、运算符数上限 256。
+- **边界**：已存在的黑板条目类型保持不变；Rhai 引擎限制为源码 256 KiB、字符串 64 KiB、表达式深度 64/32、调用层级 32、操作数 10,000、变量 256、函数 64、数组/映射条目 4,096。
 
 ## 相关文档与许可
 

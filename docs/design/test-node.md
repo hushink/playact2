@@ -78,12 +78,12 @@ factory.register_ports_builder(TestNode::MANIFEST, move |_| {
   "TestNodeConfigs": {
     "SuccessMock": {
       "return_status": "SUCCESS",
-      "post_script": "observed := 42",
+      "post_script": "let observed = 42",
       "async_delay": 5
     },
     "ConditionalMock": {
-      "return_status_script": "(mock_should_fail == true) ? FAILURE : SUCCESS",
-      "failure_script": "branch := 'failure'"
+      "return_status_script": "if mock_should_fail != 0 { FAILURE } else { SUCCESS }",
+      "failure_script": "let branch = \"failure\""
     }
   },
   "SubstitutionRules": {

@@ -889,7 +889,7 @@ let enums = Arc::new(
         .with_enum("CONTROLLER", 2),
 );
 
-let script = ScriptNode::new("count += 1; label := 'count=' .. count")?
+let script = ScriptNode::new("count += 1; let label = \"count=\" + count")?
     .with_enums(Arc::clone(&enums));
 let condition = ScriptConditionNode::new("device == BATT")?.with_enums(enums);
 
@@ -934,7 +934,7 @@ factory.set_script_condition_compiler_with_functions(Some(enums), Some(functions
 let xml = r#"<root BTCPP_format="4" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <Sequence>
-      <AlwaysSuccess _failureIf="x == 0" _onSuccess="ok := 1"/>
+      <AlwaysSuccess _failureIf="x == 0" _onSuccess="let ok = 1"/>
     </Sequence>
   </BehaviorTree>
 </root>"#;
@@ -950,7 +950,7 @@ let json = r#"{
     "AsyncMock": {
       "async_delay": 2000,
       "return_status": "SUCCESS",
-      "post_script": "msg := 'message SUBSTITUTED'"
+      "post_script": "let msg = \"message SUBSTITUTED\""
     }
   },
   "SubstitutionRules": {
@@ -961,9 +961,9 @@ let json = r#"{
 factory.load_test_node_substitutions(json)?;
 ```
 
-- Syntax coverage: `:=`/`=`, compound assignments (including `%=`/`&=`/`|=`/`^=`), `//` and `/* ... */` comments, string escapes,
-  `@`-prefixed identifiers, built-in functions `abs`/`min`/`max`/`int`/`double`/`string`, chained comparisons, ternary/bitwise operations, and `..` concatenation.
-- New variables must be created with `:=`; `=` only updates existing entries.
+- Scripts use native Rhai syntax: `let` declares variables, `=`/compound assignments update existing variables, strings use double quotes, `if` expressions replace ternaries, `//` and `/* ... */` comments are supported, and built-in helpers `abs`/`min`/`max`/`int`/`double`/`string` are retained.
+- Script-referenced variables are preloaded from the blackboard/environment (including enum constants) and changed or new variables are written back; existing blackboard entry types never change.
+- Rhai booleans map to `Int(1)`/`Int(0)` at the `ScriptValue` boundary; existing blackboard `bool` entries are read as `0`/`1` and accept writes of `0`/`1`.
 - Script writes to the blackboard emit `BlackboardChanged` observer events.
 - The `Precondition` decorator's `if`/`else` ports support both literals and `{key}` blackboard pointers:
   the script or status string pointed to is read on every tick (re-parsed when the script changes); after the child completes it is reset as upstream does.
@@ -995,14 +995,14 @@ factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
   <BehaviorTree ID="Main">
     <Sequence>
       <!-- Skip before activation; _onStart runs only if not short-circuited -->
-      <AlwaysSuccess _skipIf="already_done" _onStart="attempts := 0"/>
+      <AlwaysSuccess _skipIf="already_done" _onStart="let attempts = 0"/>
 
       <!-- _while is re-checked every tick while running; when false, halt and run _onHalted -->
       <WaitForBattery _while="battery &gt; 20"
-                      _onSuccess="status := 'done'"
-                      _onFailure="status := 'failed'"
-                      _onHalted="status := 'interrupted'"
-                      _post="completed := true"/>
+                      _onSuccess="let status = &quot;done&quot;"
+                      _onFailure="let status = &quot;failed&quot;"
+                      _onHalted="let status = &quot;interrupted&quot;"
+                      _post="let completed = true"/>
 
       <!-- Precondition decorator: does not re-evaluate while the child is running; resets after the child completes -->
       <Precondition if="battery &gt; 20" else="SKIPPED">
@@ -1030,15 +1030,15 @@ let def = TreeDefinition::new(
         .with_child(
             NodeDef::new("AlwaysSuccess")
                 .with_port("_skipIf", "already_done")
-                .with_port("_onStart", "attempts := 0"),
+                .with_port("_onStart", "let attempts = 0"),
         )
         .with_child(
             NodeDef::new("WaitForBattery")
                 .with_port("_while", "battery > 20")
-                .with_port("_onSuccess", "status := 'done'")
-                .with_port("_onFailure", "status := 'failed'")
-                .with_port("_onHalted", "status := 'interrupted'")
-                .with_port("_post", "completed := true"),
+                .with_port("_onSuccess", "let status = \"done\"")
+                .with_port("_onFailure", "let status = \"failed\"")
+                .with_port("_onHalted", "let status = \"interrupted\"")
+                .with_port("_post", "let completed = true"),
         )
         .with_child(
             NodeDef::new("Precondition")
@@ -1059,7 +1059,7 @@ let mut tree = factory.instantiate_tree_with(&def, |builder| builder.with_blackb
     "type": "AlwaysSuccess",
     "ports": {
       "_failureIf": "x == 1",
-      "_onFailure": "res := 'failed'",
+      "_onFailure": "let res = \"failed\"",
       "_post": "count += 1"
     }
   }
@@ -1605,7 +1605,7 @@ cargo test -p playact2-xml --test upstream_examples
 - **Why doesn't `_failureIf` in XML take effect?** You must explicitly call `XmlLoader::new().with_script_conditions()`,
   and inject the compiler via `ScriptFactoryExt::set_script_condition_compiler_with_functions` (or the core
   `Factory::set_condition_compiler`); the core does not depend on the script engine.
-- **Why does script `=` report "not defined"?** playact2 requires new variables to be created with `:=`; `=` only updates existing entries.
+- **How do I create a script variable?** Scripts use native Rhai syntax: `let x = ...` declares a new variable, while `=`/compound assignments update existing blackboard/environment variables. Existing blackboard entry types never change.
 - **Upstream XML without `BehaviorTree ID` / multiple trees without `main_tree_to_execute` / subtree registration from separate files?** Use the opt-in
   `with_anonymous_trees()`, `with_main_tree(id)`, and `with_runtime_subtrees()` respectively.
 - **XML remote `<include>` / XSD**: `IncludeResolver` and `XmlValidator` extension points are provided, but no built-in network download or

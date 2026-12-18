@@ -17,15 +17,15 @@ fn json_rules_substitute_test_nodes_and_node_types() {
       "TestNodeConfigs": {
         "SuccessMock": {
           "return_status": "SUCCESS",
-          "post_script": "observed := 42"
+          "post_script": "let observed = 42"
         },
         "FailureMock": {
           "return_status": "FAILURE",
-          "failure_script": "branch := 'failure'"
+          "failure_script": "let branch = \"failure\""
         },
         "ScriptMock": {
-          "return_status_script": "(flag == true) ? FAILURE : SUCCESS",
-          "failure_script": "branch := 'failure'"
+          "return_status_script": "if flag != 0 { FAILURE } else { SUCCESS }",
+          "failure_script": "let branch = \"failure\""
         },
         "AsyncMock": {
           "return_status": "SUCCESS",
@@ -112,7 +112,7 @@ fn json_validation_rejects_invalid_documents() {
     let cases: Vec<(String, &str)> = vec![
         ("{}".into(), "SubstitutionRules"),
         (
-            r#"{"TestNodeConfigs":{"Broken":{"post_script":"x := 1"}},"SubstitutionRules":{"a":"Broken"}}"#.into(),
+            r#"{"TestNodeConfigs":{"Broken":{"post_script":"let x = 1"}},"SubstitutionRules":{"a":"Broken"}}"#.into(),
             "return_status",
         ),
         (
@@ -132,7 +132,7 @@ fn json_validation_rejects_invalid_documents() {
             "async_delay",
         ),
         (
-            r#"{"TestNodeConfigs":{"BadScript":{"return_status":"SUCCESS","post_script":"x :="}},"SubstitutionRules":{"a":"BadScript"}}"#.into(),
+            r#"{"TestNodeConfigs":{"BadScript":{"return_status":"SUCCESS","post_script":"let x ="}},"SubstitutionRules":{"a":"BadScript"}}"#.into(),
             "BadScript",
         ),
         (
@@ -168,11 +168,11 @@ fn subtree_substitution_uses_shared_enums_and_blackboard_status_names() {
       "TestNodeConfigs": {
         "EnumMock": {
           "return_status": "SUCCESS",
-          "post_script": "observed := EXPECTED_VALUE"
+          "post_script": "let observed = EXPECTED_VALUE"
         },
         "StatusMock": {
           "return_status": "SUCCESS",
-          "post_script": "observed2 := SUCCESS"
+          "post_script": "let observed2 = SUCCESS"
         }
       },
       "SubstitutionRules": {

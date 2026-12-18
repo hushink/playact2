@@ -115,7 +115,7 @@ Common examples (run from the repository root):
 - `Status { Success, Failure, Running, Skipped }` is separated from runtime `NodeState { Idle, Running, Success, Failure, Skipped }`: nodes never return `Idle`, and control nodes may propagate `Skipped`.
 - Pre/postconditions can be native Rust `Guard`/`Hook` or XML script attributes compiled by `playact2-script::ScriptConditionCompiler`; `XmlLoader` rejects script attributes by default unless `with_script_conditions()` is enabled.
 - Subtrees use a shared blackboard with load-time port remapping, and `_autoremap` is treated as identity; see the cross-validation report for differences from upstream's per-subtree blackboards.
-- Scripts require `:=` to create new entries; `=` only updates existing entries.
+- Scripts use native Rhai syntax (`let` declares variables; blackboard variables are preloaded and written back); this replaces the upstream BehaviorTree.CPP script dialect.
 - The Groot2 wire protocol is intentionally not implemented; playact2 provides its own WebSocket + JSON monitoring protocol. Errors use unified `Error` / `NodeError` results.
 
 ## Development

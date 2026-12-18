@@ -21,7 +21,7 @@ fn double_functions() -> Arc<ScriptFunctions> {
 #[test]
 fn test_node_scripts_use_configured_functions() {
     let functions = double_functions();
-    let config = TestNodeConfig::new(Status::Success).with_success_script("x := double_it(21)");
+    let config = TestNodeConfig::new(Status::Success).with_success_script("let x = double_it(21)");
     let mut tree = TreeBuilder::new()
         .build(
             node(
@@ -60,7 +60,7 @@ fn condition_compiler_scripts_use_configured_functions() {
     assert_eq!(tree.tick_once().unwrap(), NodeState::Failure);
 
     let hook = compiler
-        .compile_postcondition(PostconditionKind::OnSuccess, "x := double_it(21)")
+        .compile_postcondition(PostconditionKind::OnSuccess, "let x = double_it(21)")
         .unwrap();
     let mut tree = TreeBuilder::new()
         .build(node(AlwaysSuccess::new()).with_hook(hook))

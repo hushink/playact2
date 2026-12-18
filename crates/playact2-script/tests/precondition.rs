@@ -101,7 +101,7 @@ fn precondition_manifest_registration_and_ports() {
     assert!(factory.build_with_ports("Precondition", &[]).is_err());
     assert!(
         factory
-            .build_with_ports("Precondition", &[port("if", "x := ")])
+            .build_with_ports("Precondition", &[port("if", "let x =")])
             .is_err()
     );
     assert!(

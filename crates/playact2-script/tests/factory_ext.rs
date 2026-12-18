@@ -103,7 +103,7 @@ fn set_script_condition_compiler_uses_enums_when_supplied() {
     factory.set_script_condition_compiler(Some(Arc::clone(&enums)));
     let def = NodeDef::new("AlwaysSuccess")
         .with_port("_failureIf", "mode == DANGER")
-        .with_port("_onFailure", "result := 'blocked'");
+        .with_port("_onFailure", "let result = \"blocked\"");
 
     let mut bb = Blackboard::new();
     bb.set(&Key::<i64>::new("mode"), 2).unwrap();

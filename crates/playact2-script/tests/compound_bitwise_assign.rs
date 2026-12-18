@@ -20,20 +20,17 @@ fn eval_err(source: &str) -> ScriptError {
 
 #[test]
 fn bitwise_compound_assignments_update_existing_variable() {
-    assert_eq!(eval("x := 6; x &= 3; x"), ScriptValue::Int(2));
-    assert_eq!(eval("x := 1; x |= 6; x"), ScriptValue::Int(7));
-    assert_eq!(eval("x := 5; x ^= 3; x"), ScriptValue::Int(6));
+    assert_eq!(eval("let x = 6; x &= 3; x"), ScriptValue::Int(2));
+    assert_eq!(eval("let x = 1; x |= 6; x"), ScriptValue::Int(7));
+    assert_eq!(eval("let x = 5; x ^= 3; x"), ScriptValue::Int(6));
 
     let err = eval_err("x &= 1");
     assert!(
-        matches!(&err, ScriptError::Eval(message) if message.contains("not defined")),
+        matches!(&err, ScriptError::Eval(message) if message.contains('x')),
         "{err:?}"
     );
-    let err = eval_err("x := 1.5; x &= 1");
-    assert!(
-        matches!(&err, ScriptError::Eval(message) if message.contains("bitwise")),
-        "{err:?}"
-    );
+    let err = eval_err("let x = 1.5; x &= 1");
+    assert!(matches!(err, ScriptError::Eval(_)), "{err:?}");
     assert!(matches!(
         Script::parse("1 &= 2"),
         Err(ScriptError::Parse(_))
