@@ -161,12 +161,12 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML conditio
 
 ## Differences from Upstream BehaviorTree.CPP Scripts
 
-- The script dialect is **Rhai**, not the upstream BehaviorTree.CPP scripting language: `let` declares variables (no `:=`), strings use double quotes, strings concatenate with `+` (no `..`), `if` expressions replace `?:`, chained comparisons use `&&`, `@`-prefixed identifiers and `~` bitwise complement are not valid Rhai syntax, and loops/functions/arrays/maps are available through Rhai.
+- The script dialect is **Rhai**, not the upstream BehaviorTree.CPP scripting language: `let` declares variables (no `:=`), strings use double quotes, strings concatenate with `+` (no `..`), `if` expressions replace `?:`, chained comparisons use `&&`, `~` bitwise complement is not valid Rhai syntax, and loops/functions/arrays/maps are available through Rhai. The upstream `@key` root-blackboard identifier prefix is accepted and resolved to the plain `key` on playact2's single shared (root) blackboard (outside string/char literals and comments).
 - `ScriptValue` still exposes only `Int(i64)`/`Double(f64)`/`String(String)`; Rhai booleans and `()` map to `Int(0/1)`. There is no `Any` type erasure layer.
 - Built-in helpers `abs`/`min`/`max`/`int`/`double`/`string` retain the previous conversion/formatting behavior (including numeric-string arguments), while all other operators and functions follow Rhai.
 - Variables referenced by a script are preloaded from the environment and updated/new values are written back after evaluation; existing blackboard entry types are preserved by `BlackboardEnv::set`.
 - Enum constants are provided through `ScriptEnums` / `ScriptEnv::get_enum` (variables take precedence); enum values are `Int(i64)` and write back using existing blackboard entry types while new entries use `i64`.
-- Identifiers follow Rhai rules; `@`-prefixed names are rejected at parse time.
+- Identifiers otherwise follow Rhai rules; `@key` identifiers are rewritten to `key` before Rhai compilation (`@` followed by an invalid identifier still fails to parse).
 - The crate depends on `rhai`; the core `playact2` crate remains free of third-party dependencies. Scripts are still not registered by core `Factory::register_builtins`.
 
 ## Tests

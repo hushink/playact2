@@ -25,7 +25,12 @@ pub fn rewrite_script_keys(source: &str, remap: &HashMap<String, String>) -> Str
         let target = if trimmed == "=" || trimmed == "{=}" {
             internal.as_str()
         } else if trimmed.len() >= 3 && trimmed.starts_with('{') && trimmed.ends_with('}') {
-            &trimmed[1..trimmed.len() - 1]
+            let inner = &trimmed[1..trimmed.len() - 1];
+            // `{@key}` addresses the root blackboard; on the shared blackboard that is `key`.
+            match inner.strip_prefix('@') {
+                Some(rest) if !rest.is_empty() => rest,
+                _ => inner,
+            }
         } else {
             continue;
         };

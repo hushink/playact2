@@ -405,7 +405,7 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 let parser_extra = if auto_convertible
                     && matches!(meta.direction, Direction::Input | Direction::InOut)
                 {
-                    quote!(.with_parser(<#inner_ty as ::playact2::PortValue>::from_port_str))
+                    quote!(.with_parser(::playact2::parse_port_text::<#inner_ty>))
                 } else {
                     quote!()
                 };
@@ -415,7 +415,7 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                     } else {
                         validate_builtin_default(&inner_ty, default)?;
                         quote!(#base #init_extra #parser_extra.with_default_result(
-                            <#inner_ty as ::playact2::PortValue>::from_port_str(#default)
+                            ::playact2::parse_port_text::<#inner_ty>(#default)
                         ))
                     }
                 } else {

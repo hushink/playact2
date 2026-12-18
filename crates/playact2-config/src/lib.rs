@@ -36,9 +36,14 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 mod blackboard_json;
+mod blackboard_json_compat;
 pub use blackboard_json::{
     BlackboardJsonCodec, export_blackboard_json, export_tree_json, import_blackboard_json,
     import_tree_json,
+};
+pub use blackboard_json_compat::{
+    export_blackboard_json_compat, export_tree_json_compat, import_blackboard_json_compat,
+    import_tree_json_compat,
 };
 
 /// Supported config file formats.

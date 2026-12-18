@@ -949,7 +949,9 @@ impl ParseContext {
                     }
                 }
                 stack.push(tree_id.clone());
-                let expanded_child = self.expand_node(tree_root, &inner_remap, stack, depth + 1);
+                // Upstream counts a SubTree as two nesting levels (the node plus the recursive
+                // subtree frame), so deeply chained subtrees consume the depth limit twice as fast.
+                let expanded_child = self.expand_node(tree_root, &inner_remap, stack, depth + 2);
                 stack.pop();
                 let expanded_child = expanded_child?;
 

@@ -161,12 +161,12 @@ factory.set_script_condition_compiler(Some(Arc::clone(&enums))); // XML 条件�
 
 ## 与上游 BehaviorTree.CPP 脚本的差异
 
-- 脚本方言为 **Rhai**，而非上游 BehaviorTree.CPP 脚本语言：`let` 声明变量（无 `:=`）、字符串使用双引号、字符串拼接使用 `+`（无 `..`）、`if` 表达式替代 `?:`、链式比较使用 `&&`、`@` 前缀标识符与 `~` 按位取反不是合法 Rhai 语法，同时可通过 Rhai 使用循环、函数、数组/映射等能力。
+- 脚本方言为 **Rhai**，而非上游 BehaviorTree.CPP 脚本语言：`let` 声明变量（无 `:=`）、字符串使用双引号、字符串拼接使用 `+`（无 `..`）、`if` 表达式替代 `?:`、链式比较使用 `&&`、`~` 按位取反不是合法 Rhai 语法，同时可通过 Rhai 使用循环、函数、数组/映射等能力。上游的 `@key` 根黑板标识符前缀可接受，在 playact2 单一共享（根）黑板上解析为普通键 `key`（字符串/字符字面量与注释内的 `@` 不改写）。
 - `ScriptValue` 仍只暴露 `Int(i64)`/`Double(f64)`/`String(String)`；Rhai 布尔值与 `()` 映射为 `Int(0/1)`；没有 `Any` 类型擦除层。
 - 内置辅助函数 `abs`/`min`/`max`/`int`/`double`/`string` 保留原有转换/格式化行为（含数值字符串参数），其余运算符与函数遵循 Rhai 语义。
 - 脚本引用的变量会从环境预加载，求值后写回新增/变化的变量；`BlackboardEnv::set` 保留已有黑板条目类型。
 - 枚举常量通过 `ScriptEnums` / `ScriptEnv::get_enum` 提供（变量优先）；枚举值为 `Int(i64)`，写入已有黑板条目时按现有条目类型写回，新条目按 `i64` 创建。
-- 标识符遵循 Rhai 规则；`@` 前缀名称在解析期被拒绝。
+- 其余标识符遵循 Rhai 规则；`@key` 标识符在 Rhai 编译前改写为 `key`（`@` 后不是合法标识符时仍按 Rhai 规则报解析错误）。
 - 本 crate 依赖 `rhai`；核心 `playact2` crate 仍不引入第三方依赖。脚本节点仍不自动注册到核心 `Factory::register_builtins`。
 
 ## 测试

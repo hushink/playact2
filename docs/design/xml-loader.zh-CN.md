@@ -58,7 +58,7 @@ impl IncludeResolver for MyResolver {
 ## 2. 支持的 XML 特性
 
 - XML 命名空间：支持默认命名空间与带前缀的元素/属性（按 local name 匹配 `BTCPP_format`、`ID`、端口等）；
-  `xmlns`/`xmlns:*` 声明不会泄漏为端口或元数据。提供 `verify_xml` 结构/名称/端口校验与 `write_tree_xsd` / `write_tree_schematron` 生成器，也可通过 `XmlValidator` 接入外部校验。
+  `xmlns`/`xmlns:*` 声明不会泄漏为端口或元数据。提供 `verify_xml` 结构/名称/端口校验（错误带 1 起始的 `Error at line N:` 行号，与上游 `VerifyXML` 一致）与 `write_tree_xsd` / `write_tree_schematron` 生成器（XSD 含 `include/@ros_pkg` 与上游 `BehaviorTree` 形状），也可通过 `XmlValidator` 接入外部校验。
 - `<root BTCPP_format="4" main_tree_to_execute="...">`：
   - `BTCPP_format` 必须为 `"4"`，否则报错；
   - `main_tree_to_execute` 缺省时，若只定义了一个 `<BehaviorTree>` 则取它，否则报错；
@@ -98,7 +98,7 @@ impl IncludeResolver for MyResolver {
     `canonical_id`（去重键）、`xml` 与嵌套 include 的 `base_dir`；其错误原样传播，且同样适用于 `load_models`。
 - `<SubTree ID="..." .../>`：
   - 引用同文档/include 中的 `<BehaviorTree ID="...">`；
-  - 其他属性为端口重映射：`port="{name}"` 在子树内替换 `{port}` 指针；`port="literal"` 替换为字面量；嵌套子树的重映射会被外层重映射复合；
+  - 其他属性为端口重映射：`port="{name}"` 在子树内替换 `{port}` 指针；`port="literal"` 替换为字面量；嵌套子树的重映射会被外层重映射复合；上游根/全局指针 `{@key}` 在共享黑板上解析为普通键 `key`（脚本与 `Blackboard` API 中的 `@key` 同理）；
   - `_autoremap` 在 playact2 共享黑板模型下保持恒等映射，并跳过模型默认端口重映射；
   - 展开结果为一个 `SubTree` 节点（`NodeDefKind::Node { registration_name: "SubTree" }`，端口 `ID=<tree_id>`，实例名取 `name` 属性，缺省为被引用树 ID），其唯一子节点为展开后的子树根——保留子树边界以便路径/快照/监控可见；
   - 未定义子树 ID → 报错；递归子树引用（A → B → A）→ 报错。
@@ -129,7 +129,8 @@ impl IncludeResolver for MyResolver {
   树嵌套深度上限 256。
 - 加载安全上限：`<include>` 默认文件解析被限制在初始基准目录内（不允许 `..`/绝对路径逃逸）；
   包含深度上限 64、包含文件数上限 1024、单个包含文件大小上限 16 MiB；忽略 `xml:*` 命名空间属性，
-  重复本地属性名报错；XML 节点深度上限 256；子树展开深度上限 256、展开节点总数上限 100000；
+  重复本地属性名报错；XML 节点深度上限 256；子树展开深度上限 256，其中每层 `SubTree` 按两层嵌套计入
+  （与上游 4.11.2 一致；运行期 `SubTreeRef` 展开同样按两层计数）、展开节点总数上限 100000；
   `roxmltree` 禁止 DTD 并限制节点数上限 1000000。
 
 ## 4. 明确不支持（v1）
@@ -147,8 +148,13 @@ impl IncludeResolver for MyResolver {
 | 项 | BehaviorTree.CPP 4.11.2 | playact2 XML 加载器 |
 |---|---|---|
 | 子树黑板块 | 每棵子树独立黑板 + 端口重映射/`_autoremap` | 单一共享黑板；重映射在加载期展开为端口指针替换；`_autoremap` 视为恒等 |
+| 根/全局 `@` 键 | `@key` 解析到根黑板 | 单一共享黑板即根，故 `{@key}` 指针、脚本 `@key` 与 `Blackboard` API 键（`Key::new("@key")`、`unset`、`copy_entry`、订阅）都解析为 `key` |
+| `_autoremap` 与模型默认端口 | 未显式重映射且有字面量默认值的模型输入端口，在创建时父黑板无同名条目则应用默认值 | `_autoremap="true"` 保持恒等映射并完全跳过模型默认端口（加载期确定性行为） |
+| 子树嵌套深度 | 每层 `SubTree` 按两层计入 256 上限 | 展开与运行期 `SubTreeRef` 同样每层加 2；XML 节点深度与子树链深度分别以 256 为上限 |
 | 节点实例名 | 未显式命名时自动生成 | 取 `name` 属性；缺省交由 `Factory` 用注册名（子树缺省用树 ID） |
 | 前后置条件 | 字符串脚本属性 | 默认拒绝；opt-in 加载为保留属性并由 `ScriptConditionCompiler` 编译为 Guard/Hook |
+| 校验 / XSD | `VerifyXML` 报 `Error at line N`；XSD 允许 `include/@ros_pkg`、要求 `BehaviorTree/@ID` 与单个根节点 | `verify_xml` 带行号并额外校验端口存在性/名称；XSD 对齐 `ros_pkg` 与 `BehaviorTree` 形状，同时在 `treeNodesModelNodeGroup` 保留 `SubTree`（模型化子树所需） |
+| XML 写出布局 | 总写 `name`、`<TreeNodesModel>`（含空模型）与 `<BehaviorTree _fullpath>`；`BTCPP_version` 为库 major.minor | 仅在设置时写 `name`、省略空 `<TreeNodesModel>`、不写 `<BehaviorTree _fullpath>`；`write_tree_xml` 的 `BTCPP_version` 写 playact2 crate 版本 |
 | 校验时机 | 运行时 getInput/XML 校验 | 加载期结构错误 + 实例化期 manifest 端口校验 |
 
 ## 6. 测试覆盖

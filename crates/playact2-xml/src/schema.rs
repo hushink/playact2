@@ -14,7 +14,7 @@ const MAX_XML_NODES: u32 = 1_000_000;
 /// Validates a BT.CPP v4 XML text against the node types registered in `factory`: root/tree
 /// structure, node recognition and kind-specific child counts, explicit node syntax (`<Action
 /// ID="...">`), ReactiveSequence async-child limits, port attribute existence, model sections and
-/// upstream name rules.
+/// upstream name rules. Errors include the 1-based source line (`Error at line N: ...`).
 pub fn verify_xml(xml: &str, factory: &Factory) -> Result<(), LoaderError> {
     let doc = roxmltree::Document::parse_with_options(
         xml,
@@ -27,7 +27,9 @@ pub fn verify_xml(xml: &str, factory: &Factory) -> Result<(), LoaderError> {
     .map_err(|err| LoaderError::new(format!("XML parse error: {err}")))?;
     let root = doc.root_element();
     if root.tag_name().name() != "root" {
-        return Err(LoaderError::new(
+        return Err(error_at(
+            xml,
+            &root,
             "the XML must have a root element named <root>",
         ));
     }
@@ -38,7 +40,9 @@ pub fn verify_xml(xml: &str, factory: &Factory) -> Result<(), LoaderError> {
             "BehaviorTree" => behavior_tree_count += 1,
             "TreeNodesModel" => {
                 if models_root.is_some() {
-                    return Err(LoaderError::new(
+                    return Err(error_at(
+                        xml,
+                        &child,
                         "only a single node <TreeNodesModel> is supported",
                     ));
                 }
@@ -46,44 +50,66 @@ pub fn verify_xml(xml: &str, factory: &Factory) -> Result<(), LoaderError> {
             }
             "include" => {}
             other => {
-                return Err(LoaderError::new(format!(
-                    "unknown element <{other}> inside <root>"
-                )));
+                return Err(error_at(
+                    xml,
+                    &child,
+                    format!("unknown element <{other}> inside <root>"),
+                ));
             }
         }
     }
     if let Some(models_root) = &models_root {
-        verify_tree_nodes_model(models_root)?;
+        verify_tree_nodes_model(xml, models_root)?;
     }
     for child in root.children().filter(|node| node.is_element()) {
         if child.tag_name().name() == "BehaviorTree" {
-            verify_behavior_tree(&child, behavior_tree_count, factory)?;
+            verify_behavior_tree(xml, &child, behavior_tree_count, factory)?;
         }
     }
     Ok(())
 }
 
-fn verify_tree_nodes_model(models_root: &roxmltree::Node<'_, '_>) -> Result<(), LoaderError> {
+fn line_of(xml: &str, node: &roxmltree::Node<'_, '_>) -> usize {
+    let start = node.range().start.min(xml.len());
+    xml[..start].bytes().filter(|byte| *byte == b'\n').count() + 1
+}
+
+fn error_at(xml: &str, node: &roxmltree::Node<'_, '_>, message: impl AsRef<str>) -> LoaderError {
+    LoaderError::new(format!(
+        "Error at line {}: {}",
+        line_of(xml, node),
+        message.as_ref()
+    ))
+}
+
+fn verify_tree_nodes_model(
+    xml: &str,
+    models_root: &roxmltree::Node<'_, '_>,
+) -> Result<(), LoaderError> {
     for model in models_root.children().filter(|node| node.is_element()) {
         let tag = model.tag_name().name();
         if !matches!(
             tag,
             "Action" | "Condition" | "Control" | "Decorator" | "SubTree"
         ) {
-            return Err(LoaderError::new(format!(
-                "unknown element <{tag}> in <TreeNodesModel>"
-            )));
+            return Err(error_at(
+                xml,
+                &model,
+                format!("unknown element <{tag}> in <TreeNodesModel>"),
+            ));
         }
         let id = model
             .attribute("ID")
             .filter(|value| !value.is_empty())
             .ok_or_else(|| {
-                LoaderError::new(format!(
-                    "<{tag}> in <TreeNodesModel> requires a non-empty ID attribute"
-                ))
+                error_at(
+                    xml,
+                    &model,
+                    format!("<{tag}> in <TreeNodesModel> requires a non-empty ID attribute"),
+                )
             })?;
         validate_model_name(id)
-            .map_err(|message| LoaderError::new(format!("node model '{id}': {message}")))?;
+            .map_err(|message| error_at(xml, &model, format!("node model '{id}': {message}")))?;
         for child in model.children().filter(|node| node.is_element()) {
             let child_tag = child.tag_name().name();
             match child_tag {
@@ -92,19 +118,29 @@ fn verify_tree_nodes_model(models_root: &roxmltree::Node<'_, '_>) -> Result<(), 
                         .attribute("name")
                         .filter(|value| !value.is_empty())
                         .ok_or_else(|| {
-                            LoaderError::new(format!(
-                                "<{child_tag}> in node model '{id}' requires a non-empty 'name' attribute"
-                            ))
+                            error_at(
+                                xml,
+                                &child,
+                                format!(
+                                    "<{child_tag}> in node model '{id}' requires a non-empty 'name' attribute"
+                                ),
+                            )
                         })?;
                     validate_port_name(name).map_err(|message| {
-                        LoaderError::new(format!("port '{name}' in node model '{id}': {message}"))
+                        error_at(
+                            xml,
+                            &child,
+                            format!("port '{name}' in node model '{id}': {message}"),
+                        )
                     })?;
                 }
                 "description" | "MetadataFields" => {}
                 other => {
-                    return Err(LoaderError::new(format!(
-                        "unknown element <{other}> in node model '{id}'"
-                    )));
+                    return Err(error_at(
+                        xml,
+                        &child,
+                        format!("unknown element <{other}> in node model '{id}'"),
+                    ));
                 }
             }
         }
@@ -113,64 +149,78 @@ fn verify_tree_nodes_model(models_root: &roxmltree::Node<'_, '_>) -> Result<(), 
 }
 
 fn verify_behavior_tree(
+    xml: &str,
     element: &roxmltree::Node<'_, '_>,
     behavior_tree_count: usize,
     factory: &Factory,
 ) -> Result<(), LoaderError> {
     let id = element.attribute("ID").filter(|id| !id.is_empty());
     if id.is_none() && behavior_tree_count > 1 {
-        return Err(LoaderError::new(
+        return Err(error_at(
+            xml,
+            element,
             "the tag <BehaviorTree> must have the attribute [ID]",
         ));
     }
     if let Some(id) = id {
         validate_model_name(id)
-            .map_err(|message| LoaderError::new(format!("BehaviorTree '{id}': {message}")))?;
+            .map_err(|message| error_at(xml, element, format!("BehaviorTree '{id}': {message}")))?;
         if factory.contains(id) {
-            return Err(LoaderError::new(format!(
-                "the ID '{id}' of <BehaviorTree> must not use the name of a registered node"
-            )));
+            return Err(error_at(
+                xml,
+                element,
+                format!(
+                    "the ID '{id}' of <BehaviorTree> must not use the name of a registered node"
+                ),
+            ));
         }
     }
     let mut children = element.children().filter(|node| node.is_element());
     let Some(root_child) = children.next() else {
-        return Err(LoaderError::new(
+        return Err(error_at(
+            xml,
+            element,
             "the tag <BehaviorTree> must have exactly 1 child",
         ));
     };
     if children.next().is_some() {
-        return Err(LoaderError::new(
+        return Err(error_at(
+            xml,
+            element,
             "the tag <BehaviorTree> must have exactly 1 child",
         ));
     }
-    verify_element(&root_child, 1, factory)
+    verify_element(xml, &root_child, 1, factory)
 }
 
 fn verify_element(
+    xml: &str,
     node: &roxmltree::Node<'_, '_>,
     depth: usize,
     factory: &Factory,
 ) -> Result<(), LoaderError> {
     if depth > MAX_VERIFY_DEPTH {
-        return Err(LoaderError::new(format!(
-            "maximum XML nesting depth exceeded (limit: {MAX_VERIFY_DEPTH})"
-        )));
+        return Err(error_at(
+            xml,
+            node,
+            format!("maximum XML nesting depth exceeded (limit: {MAX_VERIFY_DEPTH})"),
+        ));
     }
     let tag = node.tag_name().name();
     if tag == "SubTree" {
-        return verify_subtree(node, factory);
+        return verify_subtree(xml, node, factory);
     }
     let explicit = is_explicit_tag(tag);
-    let lookup = lookup_name(node, tag, explicit)?;
+    let lookup = lookup_name(xml, node, tag, explicit)?;
     validate_model_name(&lookup)
-        .map_err(|message| LoaderError::new(format!("node at <{tag}>: {message}")))?;
+        .map_err(|message| error_at(xml, node, format!("node at <{tag}>: {message}")))?;
     let manifest = factory
         .manifest(&lookup)
-        .ok_or_else(|| LoaderError::new(format!("Node not recognized: {lookup}")))?;
-    verify_children_policy(node, &lookup, manifest.kind, factory)?;
-    verify_node_attributes(node, tag, explicit, manifest)?;
+        .ok_or_else(|| error_at(xml, node, format!("Node not recognized: {lookup}")))?;
+    verify_children_policy(xml, node, &lookup, manifest.kind, factory)?;
+    verify_node_attributes(xml, node, tag, explicit, manifest)?;
     for child in node.children().filter(|child| child.is_element()) {
-        verify_element(&child, depth + 1, factory)?;
+        verify_element(xml, &child, depth + 1, factory)?;
     }
     Ok(())
 }
@@ -180,6 +230,7 @@ fn is_explicit_tag(tag: &str) -> bool {
 }
 
 fn lookup_name(
+    xml: &str,
     node: &roxmltree::Node<'_, '_>,
     tag: &str,
     explicit: bool,
@@ -189,29 +240,41 @@ fn lookup_name(
             .filter(|id| !id.is_empty())
             .map(str::to_string)
             .ok_or_else(|| {
-                LoaderError::new(format!("the tag <{tag}> must have the attribute [ID]"))
+                error_at(
+                    xml,
+                    node,
+                    format!("the tag <{tag}> must have the attribute [ID]"),
+                )
             })
     } else {
         Ok(tag.to_string())
     }
 }
 
-fn verify_subtree(node: &roxmltree::Node<'_, '_>, factory: &Factory) -> Result<(), LoaderError> {
+fn verify_subtree(
+    xml: &str,
+    node: &roxmltree::Node<'_, '_>,
+    factory: &Factory,
+) -> Result<(), LoaderError> {
     let id = node
         .attribute("ID")
         .filter(|id| !id.is_empty())
-        .ok_or_else(|| LoaderError::new("the tag <SubTree> must have the attribute [ID]"))?;
+        .ok_or_else(|| error_at(xml, node, "the tag <SubTree> must have the attribute [ID]"))?;
     if node.children().any(|child| child.is_element()) {
-        return Err(LoaderError::new(format!(
-            "<SubTree> with ID '{id}' should not have any child"
-        )));
+        return Err(error_at(
+            xml,
+            node,
+            format!("<SubTree> with ID '{id}' should not have any child"),
+        ));
     }
     validate_model_name(id)
-        .map_err(|message| LoaderError::new(format!("<SubTree> ID '{id}': {message}")))?;
+        .map_err(|message| error_at(xml, node, format!("<SubTree> ID '{id}': {message}")))?;
     if factory.contains(id) {
-        return Err(LoaderError::new(format!(
-            "the ID '{id}' of <SubTree> must not use the name of a registered node"
-        )));
+        return Err(error_at(
+            xml,
+            node,
+            format!("the ID '{id}' of <SubTree> must not use the name of a registered node"),
+        ));
     }
     for attr in node.attributes() {
         if attr.namespace().is_some() {
@@ -221,21 +284,24 @@ fn verify_subtree(node: &roxmltree::Node<'_, '_>, factory: &Factory) -> Result<(
         match name {
             "ID" | "_autoremap" | "_description" | "_fullpath" | "_uid" => {}
             "name" => validate_instance_name(attr.value())
-                .map_err(|message| LoaderError::new(format!("<SubTree>: {message}")))?,
+                .map_err(|message| error_at(xml, node, format!("<SubTree>: {message}")))?,
             _ if is_condition_attribute(name) => {}
             _ if name.starts_with('_') => {
-                return Err(LoaderError::new(format!(
-                    "unknown reserved attribute '{name}' on <SubTree>"
-                )));
+                return Err(error_at(
+                    xml,
+                    node,
+                    format!("unknown reserved attribute '{name}' on <SubTree>"),
+                ));
             }
             _ => validate_allowed_port_name(name)
-                .map_err(|message| LoaderError::new(format!("<SubTree>: {message}")))?,
+                .map_err(|message| error_at(xml, node, format!("<SubTree>: {message}")))?,
         }
     }
     Ok(())
 }
 
 fn verify_children_policy(
+    xml: &str,
     node: &roxmltree::Node<'_, '_>,
     lookup: &str,
     kind: NodeKind,
@@ -245,36 +311,46 @@ fn verify_children_policy(
     match kind {
         NodeKind::Action | NodeKind::Condition => {
             if child_count != 0 {
-                return Err(LoaderError::new(format!(
-                    "the node '{lookup}' must not have any child"
-                )));
+                return Err(error_at(
+                    xml,
+                    node,
+                    format!("the node '{lookup}' must not have any child"),
+                ));
             }
         }
         NodeKind::Decorator => {
             if child_count != 1 {
-                return Err(LoaderError::new(format!(
-                    "the node '{lookup}' must have exactly 1 child"
-                )));
+                return Err(error_at(
+                    xml,
+                    node,
+                    format!("the node '{lookup}' must have exactly 1 child"),
+                ));
             }
         }
         NodeKind::Control => {
             if child_count == 0 {
-                return Err(LoaderError::new(format!(
-                    "the node '{lookup}' must have 1 or more children"
-                )));
+                return Err(error_at(
+                    xml,
+                    node,
+                    format!("the node '{lookup}' must have 1 or more children"),
+                ));
             }
             if lookup == "TryCatch" && child_count < 2 {
-                return Err(LoaderError::new(
+                return Err(error_at(
+                    xml,
+                    node,
                     "the node 'TryCatch' must have at least 2 children",
                 ));
             }
             if lookup == "Finally" && child_count != 2 {
-                return Err(LoaderError::new(
+                return Err(error_at(
+                    xml,
+                    node,
                     "the node 'Finally' must have exactly 2 children",
                 ));
             }
             if lookup == "ReactiveSequence" {
-                verify_reactive_sequence_children(node, factory)?;
+                verify_reactive_sequence_children(xml, node, factory)?;
             }
         }
     }
@@ -282,6 +358,7 @@ fn verify_children_policy(
 }
 
 fn verify_reactive_sequence_children(
+    xml: &str,
     node: &roxmltree::Node<'_, '_>,
     factory: &Factory,
 ) -> Result<(), LoaderError> {
@@ -292,16 +369,18 @@ fn verify_reactive_sequence_children(
             continue;
         }
         let explicit = is_explicit_tag(child_tag);
-        let child_name = lookup_name(&child, child_tag, explicit)?;
+        let child_name = lookup_name(xml, &child, child_tag, explicit)?;
         let child_manifest = factory
             .manifest(&child_name)
-            .ok_or_else(|| LoaderError::new(format!("Unknown node type: {child_name}")))?;
+            .ok_or_else(|| error_at(xml, &child, format!("Unknown node type: {child_name}")))?;
         if child_manifest.kind == NodeKind::Control
             && matches!(child_name.as_str(), "AsyncSequence" | "AsyncFallback")
         {
             async_count += 1;
             if async_count > 1 {
-                return Err(LoaderError::new(
+                return Err(error_at(
+                    xml,
+                    node,
                     "A ReactiveSequence cannot have more than one async child.",
                 ));
             }
@@ -311,6 +390,7 @@ fn verify_reactive_sequence_children(
 }
 
 fn verify_node_attributes(
+    xml: &str,
     node: &roxmltree::Node<'_, '_>,
     tag: &str,
     explicit: bool,
@@ -324,22 +404,28 @@ fn verify_node_attributes(
         match name {
             "ID" if explicit => {}
             "name" => validate_instance_name(attr.value())
-                .map_err(|message| LoaderError::new(format!("<{tag}>: {message}")))?,
+                .map_err(|message| error_at(xml, node, format!("<{tag}>: {message}")))?,
             "_description" | "_fullpath" | "_uid" => {}
             _ if is_condition_attribute(name) => {}
             _ if name.starts_with('_') => {
-                return Err(LoaderError::new(format!(
-                    "unknown reserved attribute '{name}' on <{tag}>"
-                )));
+                return Err(error_at(
+                    xml,
+                    node,
+                    format!("unknown reserved attribute '{name}' on <{tag}>"),
+                ));
             }
             _ => {
                 validate_allowed_port_name(name)
-                    .map_err(|message| LoaderError::new(format!("<{tag}>: {message}")))?;
+                    .map_err(|message| error_at(xml, node, format!("<{tag}>: {message}")))?;
                 if manifest.port(name).is_none() {
-                    return Err(LoaderError::new(format!(
-                        "a port with name [{name}] is found in the XML (<{tag}>) but not in the manifest of node '{}'",
-                        manifest.name
-                    )));
+                    return Err(error_at(
+                        xml,
+                        node,
+                        format!(
+                            "a port with name [{name}] is found in the XML (<{tag}>) but not in the manifest of node '{}'",
+                            manifest.name
+                        ),
+                    ));
                 }
             }
         }
@@ -583,15 +669,15 @@ const ROOT_XSD: &str = r#"  <xs:element name="root">
 const INCLUDE_XSD: &str = r#"  <xs:element name="include">
     <xs:complexType>
       <xs:attribute name="path" type="xs:string" use="required"/>
+      <xs:attribute name="ros_pkg" type="xs:string" use="optional"/>
     </xs:complexType>
   </xs:element>
 "#;
 
 const BEHAVIOR_TREE_XSD: &str = r#"  <xs:element name="BehaviorTree">
     <xs:complexType>
-      <xs:group ref="oneNodeGroup" minOccurs="0" maxOccurs="unbounded"/>
-      <xs:attribute name="ID" type="xs:string" use="optional"/>
-      <xs:attribute name="name" type="xs:string" use="optional"/>
+      <xs:group ref="oneNodeGroup"/>
+      <xs:attribute name="ID" type="xs:string" use="required"/>
     </xs:complexType>
   </xs:element>
 "#;

@@ -76,7 +76,7 @@ fn main() -> Result<(), Error> {
 
 - **类型安全的行为树建模**：`Key<T>` 类型化黑板键、`Input<T>` / `Output<T>` / `InOut<T>` 强类型端口、`#[derive(BTNode)]` 自动生成节点清单与默认值，`Status` 与引擎态 `NodeState` 分离，核心运行时默认无第三方依赖（`playact2-macros` 的构建期 proc-macro 依赖除外；可选 `serde` 特性为状态/元数据枚举提供序列化）。
 - **完整的运行时与节点库**：内置组合、装饰、循环、队列、黑板、异步与子树节点；支持注入 `Clock`（含 `ManualClock`）、`Executor`（含 `ManualExecutor`）与 `Observer`，运行期 Guard/Hook、逐节点状态订阅、输入端口订阅（`Input::subscribe`）、`Blackboard::get_stamped` 写入时间戳、`Tree::nodes_by_path`/`nodes_by_kind`/`nodes_where` 路径与谓词查询、`BlackboardSnapshot::get_as`、tick monitor、快照与备份恢复、可中断 sleep/wakeup；强类型端口可从字符串黑板条目按 `PortValue` 转换（内置数值/布尔自动转换）；闭包节点与回调适配器（`action_fn`/`condition_fn`/`decorator_fn`、`FnNode`、`guard_fn`/`hook_fn`/`before_tick_fn` 等、`observer_fn`/`ObserverFn`、`async_action_fn`/`AsyncNodeAdapter::from_fns`）支持 `FnMut` 捕获每实例状态；`future_action`/`AsyncNodeAdapter::from_future` 直接适配 `Future`（Waker 唤醒 `WakeUpSignal`）；控制节点辅助 `RunningChild`/`ChildStatusCounts`/`halt_children`/`reset_children`。
-- **BT.CPP v4 互操作与多格式定义**：`playact2-xml` 读写 BT.CPP v4 兼容 XML（命名空间、`<include>`、显式节点语法 `<Action ID="...">`、子树端口重映射与脚本裸键重写、模型/元数据、可选名称校验、`verify_xml` 校验与 XSD/Schematron 生成、`write_tree_xml` 运行期树写出）；`playact2-config` 支持 JSON、YAML、TOML、RON 以及带类型信封的黑板/树 JSON 导出导入（`BlackboardJsonCodec`）；`playact2-script` 提供脚本表达式、条件与动作节点。
+- **BT.CPP v4 互操作与多格式定义**：`playact2-xml` 读写 BT.CPP v4 兼容 XML（命名空间、`<include>`、显式节点语法 `<Action ID="...">`、子树端口重映射与脚本裸键重写、端口/脚本/黑板 API 的 `@key` 根/全局黑板前缀、模型/元数据、可选名称校验、带行号的 `verify_xml` 校验与 XSD/Schematron 生成、`write_tree_xml` 运行期树写出）；`playact2-config` 支持 JSON、YAML、TOML、RON、带类型信封的黑板/树 JSON 导出导入（`BlackboardJsonCodec`）以及上游线格式辅助函数（`export_blackboard_json_compat` 等）；`playact2-script` 提供脚本表达式、条件与动作节点。
 - **决策与执行分离**：`AsyncNodeAdapter` 把异步/长时动作包装为普通节点，配合 `ThreadExecutor`、取消令牌与延迟任务实现协作式取消和抢占。
 - **自有监控协议**：WebSocket + JSON（`protocol_version = 1`，不兼容 Groot2），单一协议覆盖树/黑板观测、暂停/单步/断点/在线编辑/halt、事件录制与回放、审计录制与回放，并支持心跳、统一握手超时、跨站 Origin 校验、连接/消息/队列上限以及可选 TLS / mTLS。
 - **可选日志、统计与回放**：`playact2-logger` 提供 JSON Lines 日志与离线回放、`StatisticsObserver`、`StdCoutLogger`、`MinitraceLogger`、`FileLogger2`（`.btlog`）以及 feature `sqlite` 下的 `SqliteLogger`；文件日志支持轮转与跨进程锁；`playact2-tracing` 提供基于 `tracing` 的 `TracingObserver`（tick span、节点状态、黑板与错误事件）。
@@ -97,7 +97,7 @@ fn main() -> Result<(), Error> {
 ## 文档与示例
 
 - [使用指南](docs/usage.zh-CN.md)：安装与 crate 选择、自定义节点、运行时、组合/装饰/Loop/子树、XML/配置、脚本、监控、日志审计、游戏战斗案例、决策与执行分离案例及常见问题。
-- [上游 v4.11.2 官方示例交叉验证](docs/design/upstream-examples-cross-validation.zh-CN.md)：10 个上游示例的行为对照、XML opt-in 选项与差异说明。
+- [上游 v4.11.2 官方示例交叉验证](docs/design/upstream-examples-cross-validation.zh-CN.md)：11 个上游示例的行为对照、XML opt-in 选项与差异说明。
 - 设计文档位于 [docs/design/](docs/design/)，各 crate README 列出相关设计文档；完整示例清单见使用指南与各 crate README。
 
 常用示例（在仓库根目录运行）：
@@ -118,7 +118,10 @@ fn main() -> Result<(), Error> {
 - `Status { Success, Failure, Running, Skipped }` 与引擎态 `NodeState { Idle, Running, Success, Failure, Skipped }` 分离：节点不返回 `Idle`，控制节点可传播 `Skipped`。
 - 前置/后置条件既可使用 Rust 原生 `Guard`/`Hook`，也可由 `playact2-script::ScriptConditionCompiler` 编译 XML 脚本属性；`XmlLoader` 默认拒绝脚本属性，需 `with_script_conditions()` 显式启用。
 - 子树采用共享黑板模型与加载期端口重映射，`_autoremap` 视为恒等；子树内脚本（条件属性与 `Script`/`ScriptCondition`/`Precondition`）中的裸键在展开/运行期按 `{port}` 指针重写（字面量端口重映射不重写）；与上游每子树独立黑板的差异见交叉验证报告。
-- 脚本使用原生 Rhai 语法（`let` 声明变量，黑板变量会预加载并写回）；这取代了上游 BehaviorTree.CPP 脚本方言。
+- 脚本使用原生 Rhai 语法（`let` 声明变量，黑板变量会预加载并写回）；这取代了上游 BehaviorTree.CPP 脚本方言。上游 `@key` 根/全局标识符前缀可接受并在共享黑板上解析为 `key`；`{@key}` 端口指针、`Key::new("@key")` 与黑板 API 行为一致。
+- JSON 导出导入提供两种格式：类型信封（`BlackboardJsonCodec`：每条 `{"__type","value"}`，支持自定义转换器）与 BehaviorTree.CPP 兼容的普通 JSON（`export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`）。由于 playact2 使用单一共享黑板，树 JSON 只有一个以树 ID 为键的条目，而非上游的每子树映射。
+- 端口文本解析支持上游 `json:` 字面量前缀（`parse_port_text` 路由至 `PortValue::from_port_json`，默认回退 `from_port_str`）。上游多态端口（`registerPolymorphicCast`）、`AnyTypeAllowed` 泛型端口与锁定端口内容（`getLockedPortContent`）在 Rust 类型模型下无等价物（请使用强类型端口、`PortValue`、`SimplePorts` 或 `InOut::modify`）。
+- `ManualSelector` 使用 `selection` 端口替代上游 ncurses 交互界面；`StdCoutLogger` 保留 playact2 自有行文本格式（API/角色对齐，非逐字节一致）。
 - 不实现 Groot2 线协议，提供自有 WebSocket + JSON 监控协议；错误统一为 `Error` / `NodeError`。
 
 ## 开发

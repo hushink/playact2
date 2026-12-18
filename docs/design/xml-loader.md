@@ -57,7 +57,7 @@ impl IncludeResolver for MyResolver {
 
 ## 2. Supported XML Features
 
-- XML namespaces: supports default namespaces and prefixed elements/attributes (matching `BTCPP_format`, `ID`, ports, etc. by local name); `xmlns`/`xmlns:*` declarations do not leak into ports or metadata. `verify_xml` provides structural/name/port validation and `write_tree_xsd` / `write_tree_schematron` generate schemas; external validators can still be plugged in via `XmlValidator`.
+- XML namespaces: supports default namespaces and prefixed elements/attributes (matching `BTCPP_format`, `ID`, ports, etc. by local name); `xmlns`/`xmlns:*` declarations do not leak into ports or metadata. `verify_xml` provides structural/name/port validation with 1-based `Error at line N:` messages (matching upstream `VerifyXML`) and `write_tree_xsd` / `write_tree_schematron` generate schemas (XSD includes `include/@ros_pkg` and the upstream `BehaviorTree` shape); external validators can still be plugged in via `XmlValidator`.
 - `<root BTCPP_format="4" main_tree_to_execute="...">`:
   - `BTCPP_format` must be `"4"`, otherwise an error is reported;
   - when `main_tree_to_execute` is omitted, if only one `<BehaviorTree>` is defined it is used, otherwise an error is reported;
@@ -88,7 +88,7 @@ impl IncludeResolver for MyResolver {
   - `XmlLoader::with_include_resolver` can substitute a custom `IncludeResolver` (virtual paths/remote loading, etc.): the resolver returns `canonical_id` (deduplication key), `xml`, and `base_dir` for nested includes; its errors propagate unchanged, and it also applies to `load_models`.
 - `<SubTree ID="..." .../>`:
   - References a `<BehaviorTree ID="...">` in the same document/includes;
-  - Other attributes are port remappings: `port="{name}"` replaces `{port}` pointers inside the subtree; `port="literal"` replaces with a literal; remappings of nested subtrees are composed with outer remappings;
+  - Other attributes are port remappings: `port="{name}"` replaces `{port}` pointers inside the subtree; `port="literal"` replaces with a literal; remappings of nested subtrees are composed with outer remappings; upstream root/global pointers `{@key}` resolve to the plain key `key` on the shared blackboard (likewise `@key` in scripts and `Blackboard` APIs);
   - `_autoremap` keeps identity mapping under playact2's shared blackboard model and skips model default-port remapping;
   - The expansion result is a `SubTree` node (`NodeDefKind::Node { registration_name: "SubTree" }`, port `ID=<tree_id>`, instance name taken from the `name` attribute and defaulting to the referenced tree ID) whose only child is the expanded subtree root—preserving the subtree boundary for path/snapshot/monitoring visibility;
   - Undefined subtree ID → error; recursive subtree references (A → B → A) → error.
@@ -112,7 +112,7 @@ impl IncludeResolver for MyResolver {
 - Unexpanded `SubTreeRef` nodes, `SubTree` wrapper nodes missing the `ID` port or not having exactly one child return `LoaderError`.
 - Output does not include an XML declaration or comments.
 - Write validation: `& < > " '` in attributes/text as well as `\t`/`\n`/`\r` are escaped as entities/numeric character references to preserve round-trip consistency; XML 1.0 illegal characters (such as NUL) error; reserved port names (`name`, `xmlns`, unknown `_` prefixes) and empty/duplicate model IDs error; tree nesting depth limit is 256.
-- Load safety limits: default `<include>` file resolution is confined to the initial base directory (no `..`/absolute-path escape); include depth limit 64, included file count limit 1024, single included file size limit 16 MiB; `xml:*` namespace attributes are ignored, duplicate local attribute names error; XML node depth limit 256; subtree expansion depth limit 256, total expanded node count limit 100000; `roxmltree` disallows DTDs and limits the node count to 1000000.
+- Load safety limits: default `<include>` file resolution is confined to the initial base directory (no `..`/absolute-path escape); include depth limit 64, included file count limit 1024, single included file size limit 16 MiB; `xml:*` namespace attributes are ignored, duplicate local attribute names error; XML node depth limit 256; subtree expansion depth limit 256 where each `SubTree` level counts as two nesting levels (matching upstream 4.11.2; runtime `SubTreeRef` expansion uses the same two-level rule), total expanded node count limit 100000; `roxmltree` disallows DTDs and limits the node count to 1000000.
 
 ## 4. Explicitly Unsupported (v1)
 
@@ -127,8 +127,13 @@ impl IncludeResolver for MyResolver {
 | Item | BehaviorTree.CPP 4.11.2 | playact2 XML loader |
 |---|---|---|
 | Subtree blackboard | Each subtree has an independent blackboard + port remapping/`_autoremap` | Single shared blackboard; remapping expands to port pointer replacement at load time; `_autoremap` is treated as identity |
+| Root/global `@` keys | `@key` resolves to the root blackboard | Single shared blackboard is the root, so `{@key}` pointers, `@key` scripts and `Blackboard` API keys (`Key::new("@key")`, `unset`, `copy_entry`, subscriptions) resolve to `key` |
+| `_autoremap` + model defaults | Unremapped modelled input port with a literal default gets the default when the parent has no same-named entry at creation time | `_autoremap="true"` keeps identity mapping and skips model default ports entirely (deterministic at load time) |
+| Subtree nesting depth | Each `SubTree` counts as two nesting levels toward the 256 limit | Expansion/runtime `SubTreeRef` also increment depth by two per `SubTree`; XML node depth and subtree chain depth are bounded separately at 256 each |
 | Node instance name | Auto-generated when not explicitly named | Taken from the `name` attribute; when omitted, left to `Factory` to use the registration name (subtree defaults to the tree ID) |
 | Pre/postconditions | String script attributes | Rejected by default; opt-in loading stores them as reserved attributes and compiles them into Guard/Hook via `ScriptConditionCompiler` |
+| Verification / XSD | `VerifyXML` reports `Error at line N`; XSD allows `include/@ros_pkg`, requires `BehaviorTree/@ID` and one root node | `verify_xml` reports line numbers and additionally checks port existence/name rules; XSD matches `ros_pkg` and `BehaviorTree` shape while keeping `SubTree` in `treeNodesModelNodeGroup` (needed for modelled subtrees) |
+| XML writer layout | Always writes `name`, `<TreeNodesModel>` (even empty) and `<BehaviorTree _fullpath>`; `BTCPP_version` is library major.minor | Writes `name` only when set, omits an empty `<TreeNodesModel>`, omits `<BehaviorTree _fullpath>`; `write_tree_xml` writes the playact2 crate version as `BTCPP_version` |
 | Validation timing | Runtime getInput/XML validation | Load-time structural errors + instantiation-time manifest port validation |
 
 ## 6. Test Coverage

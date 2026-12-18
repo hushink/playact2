@@ -1829,16 +1829,20 @@ cargo test -p playact2-xml --test upstream_examples
 ## 18. 常见问题与当前边界
 
 - **为什么读取 `SetBlackboard` 写入的值报类型不匹配？** `SetBlackboard` 保存字符串值；
-  `Input<T>` 现在会自动把字符串黑板条目转换为内置数值/`bool` 类型（自定义类型通过 `PortValue` 或
-  `Input::with_parser` 转换）；若用 `Blackboard::get(&Key::<T>)` 直接读取，仍需与条目类型一致（字符串条目用 `Key<String>`），或先用 `Input<T>` 读取。
+  `Input<T>` 现在会自动把字符串黑板条目转换为内置数值/`bool` 类型（自定义类型通过 `PortValue`/`parse_port_text` 或
+  `Input::with_parser` 转换，包括通过 `PortValue::from_port_json` 支持 `json:` 字面量前缀）；若用 `Blackboard::get(&Key::<T>)` 直接读取，仍需与条目类型一致（字符串条目用 `Key<String>`），或先用 `Input<T>` 读取。
 - **为什么 XML 里的 `_failureIf` 没生效？** 需显式调用 `XmlLoader::new().with_script_conditions()`，
   并通过 `ScriptFactoryExt::set_script_condition_compiler_with_functions`（或核心
   `Factory::set_condition_compiler`）注入编译器；核心不依赖脚本引擎。
-- **脚本如何创建变量？** 脚本使用原生 Rhai 语法：`let x = ...` 声明新变量，`=`/复合赋值更新已有的黑板/环境变量；已存在的黑板条目类型不会改变。
+- **脚本如何创建变量？** 脚本使用原生 Rhai 语法：`let x = ...` 声明新变量，`=`/复合赋值更新已有的黑板/环境变量；已存在的黑板条目类型不会改变。上游 `@key` 根黑板前缀可接受，在共享黑板上解析为 `key`。
+- **根/全局 `@key` 黑板语法**：`{@key}` 端口指针、`@key` 脚本标识符、`Key::new("@key")`/`Blackboard` API 以及 `SetBlackboard`/`UnsetBlackboard` 键名都会在 playact2 单一共享（根）黑板上解析为 `key`。
+- **`json:` 端口字面量**：`parse_port_text` 把 `json:<负载>` 路由至 `PortValue::from_port_json`（默认回退 `from_port_str`），因此内置类型可直接写 `json:42`，自定义类型可覆写 `from_port_json` 解析 `json:{"x":9,"y":10}` 之类的负载。
+- **黑板/树 JSON 导出导入**：`playact2-config` 提供类型信封 `BlackboardJsonCodec`（`{"__type","value"}`、自定义转换器）与 BehaviorTree.CPP 兼容的普通 JSON 辅助函数 `export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`。由于 playact2 使用单一共享黑板，树 JSON 只有一个以树 ID 为键的条目。
+- **订阅生命周期**：`Input::subscribe`/`InOut::subscribe`/`Blackboard::subscribe_key` 绑定到条目本身：`unset`/`remove`/`clear` 通知 `None` 后丢弃订阅，同名条目重建后不再回调；`Blackboard::subscribe_entry`（黑板级监听）继续接收事件。
 - **上游 XML 没有 `BehaviorTree ID` / 多棵树没有 `main_tree_to_execute` / 分文件注册子树？** 分别使用
   `with_anonymous_trees()`、`with_main_tree(id)`、`with_runtime_subtrees()` opt-in。
 - **XML 远程 `<include>` / XSD**：提供 `IncludeResolver` 与 `XmlValidator` 扩展点，以及
-  `verify_xml`、`write_tree_xsd`、`write_tree_schematron` 内置校验/生成器；未内置网络下载加载器。
+  `verify_xml`（错误带 `Error at line N:` 行号）、`write_tree_xsd`、`write_tree_schematron` 内置校验/生成器；未内置网络下载加载器。
 - **XML 严格性**：使用 `roxmltree`，要求合法 XML（例如 `&&` 必须写作 `&amp;&amp;`）。
 - **共享黑板 vs 每子树独立黑板**：playact2 使用单一共享黑板并在加载期展开 `<SubTree>` 端口指针；
   子树内脚本（条件属性与 `Script`/`ScriptCondition`/`Precondition`）的裸键会按 `{port}` 指针重写
@@ -1849,8 +1853,9 @@ cargo test -p playact2-xml --test upstream_examples
   握手全过程（默认 10 秒）。
 - **监控 Groot2 兼容**：按既定架构使用自有 WebSocket 协议，不实现 Groot2/ZeroMQ 线协议。
 - **脚本能力**：按设计为表达式子集，暂不支持脚本内函数声明/类型声明。
+- **未支持的上游端口特性**：多态端口（`registerPolymorphicCast`，`t19`）、`AnyTypeAllowed` 泛型端口与锁定端口内容（`getLockedPortContent`，`t13`）在 Rust 类型模型下无等价物；请使用强类型端口、`PortValue`/`parse_port_text`、`SimplePorts` 或 `InOut::modify`。`ManualSelector` 使用 `selection` 端口替代上游 ncurses 交互界面。
 - **日志后端**：提供 JSONL/StdCout/Minitrace/FileLogger2(.btlog)/可选 SQLite；无 Minitrace 外部库依赖，
-  输出 Chrome Trace Event JSON。
+  输出 Chrome Trace Event JSON。`StdCoutLogger` API/角色对齐但输出 playact2 自有行格式（无 ANSI 颜色）；`.btlog` 与 SQLite 格式与上游一致。
 - **错误处理**：核心 API 统一返回 `Result<_, Error>`/`NodeError`，不 panic；观察者回调错误通过各 logger
   的 `last_error()` 等接口查询。
 - **`.codegraph/`**：本地索引目录未跟踪，不随提交发布。

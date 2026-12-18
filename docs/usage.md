@@ -1832,14 +1832,18 @@ cargo test -p playact2-xml --test upstream_examples
 ## 18. FAQ and Current Boundaries
 
 - **Why does reading a value written by `SetBlackboard` report a type mismatch?** `SetBlackboard` stores a string value;
-  `Input<T>` now converts string blackboard entries into built-in numeric/`bool` types automatically (custom types convert via `PortValue` or `Input::with_parser`). Reading through `Blackboard::get(&Key::<T>)` directly still requires the entry type to match (use `Key<String>` for string entries), or read through `Input<T>`.
+  `Input<T>` now converts string blackboard entries into built-in numeric/`bool` types automatically (custom types convert via `PortValue`/`parse_port_text` or `Input::with_parser`, including the `json:` literal prefix via `PortValue::from_port_json`). Reading through `Blackboard::get(&Key::<T>)` directly still requires the entry type to match (use `Key<String>` for string entries), or read through `Input<T>`.
 - **Why doesn't `_failureIf` in XML take effect?** You must explicitly call `XmlLoader::new().with_script_conditions()`,
   and inject the compiler via `ScriptFactoryExt::set_script_condition_compiler_with_functions` (or the core
   `Factory::set_condition_compiler`); the core does not depend on the script engine.
-- **How do I create a script variable?** Scripts use native Rhai syntax: `let x = ...` declares a new variable, while `=`/compound assignments update existing blackboard/environment variables. Existing blackboard entry types never change.
+- **How do I create a script variable?** Scripts use native Rhai syntax: `let x = ...` declares a new variable, while `=`/compound assignments update existing blackboard/environment variables. Existing blackboard entry types never change. The upstream `@key` root-blackboard prefix is accepted and resolves to `key` on the shared blackboard.
+- **Root/global `@key` blackboard syntax**: `{@key}` port pointers, `@key` script identifiers, `Key::new("@key")`/`Blackboard` API calls, and `SetBlackboard`/`UnsetBlackboard` keys all resolve to `key` on playact2's single shared (root) blackboard.
+- **`json:` port literals**: `parse_port_text` routes `json:<payload>` to `PortValue::from_port_json` (default falls back to `from_port_str`), so built-ins like `json:42` work and custom types can override `from_port_json` for JSON payloads such as `json:{"x":9,"y":10}`.
+- **Blackboard/tree JSON export/import**: `playact2-config` offers the typed-envelope `BlackboardJsonCodec` (`{"__type","value"}`, custom converters) and BehaviorTree.CPP-compatible plain-JSON helpers `export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`. Tree JSON uses one entry keyed by tree ID because playact2 has a single shared blackboard.
+- **Subscription lifetime**: `Input::subscribe`/`InOut::subscribe`/`Blackboard::subscribe_key` are bound to the entry: `unset`/`remove`/`clear` notifies `None` and then drops the subscription, so a re-created entry is not observed; `Blackboard::subscribe_entry` (blackboard-wide) keeps receiving events.
 - **Upstream XML without `BehaviorTree ID` / multiple trees without `main_tree_to_execute` / subtree registration from separate files?** Use the opt-in
   `with_anonymous_trees()`, `with_main_tree(id)`, and `with_runtime_subtrees()` respectively.
-- **XML remote `<include>` / XSD**: `IncludeResolver` and `XmlValidator` extension points are provided, plus built-in `verify_xml`, `write_tree_xsd`, and `write_tree_schematron`; there is no built-in network download loader.
+- **XML remote `<include>` / XSD**: `IncludeResolver` and `XmlValidator` extension points are provided, plus built-in `verify_xml` (reports `Error at line N:`), `write_tree_xsd`, and `write_tree_schematron`; there is no built-in network download loader.
 - **XML strictness**: uses `roxmltree` and requires valid XML (for example, `&&` must be written as `&amp;&amp;`).
 - **Shared blackboard vs. per-subtree independent blackboards**: playact2 uses a single shared blackboard and expands `<SubTree>` port pointers at load time;
   bare keys in subtree scripts (condition attributes and `Script`/`ScriptCondition`/`Precondition`) are rewritten to `{port}` pointer targets (literal port remappings are not rewritten; for differences from upstream's per-subtree independent blackboards, see [xml-loader.md](design/xml-loader.md)).
@@ -1849,8 +1853,9 @@ cargo test -p playact2-xml --test upstream_examples
   handshake (default 10 seconds).
 - **Monitor Groot2 compatibility**: follows the established architecture using its own WebSocket protocol; it does not implement the Groot2/ZeroMQ wire protocol.
 - **Script capabilities**: designed as an expression subset; function declarations/type declarations inside scripts are not supported yet.
+- **Unsupported upstream port features**: polymorphic ports (`registerPolymorphicCast`, `t19`), generic `AnyTypeAllowed` ports, and locked port content (`getLockedPortContent`, `t13`) have no Rust equivalent; use strongly typed ports, `PortValue`/`parse_port_text`, `SimplePorts`, or `InOut::modify`. `ManualSelector` uses a `selection` port instead of upstream's ncurses UI.
 - **Logging backends**: provides JSONL/StdCout/Minitrace/FileLogger2 (.btlog)/optional SQLite; no Minitrace external library dependency,
-  outputs Chrome Trace Event JSON.
+  outputs Chrome Trace Event JSON. `StdCoutLogger` is API/role-compatible but prints playact2's own line format (no ANSI colors); `.btlog` and SQLite formats match upstream.
 - **Error handling**: core APIs uniformly return `Result<_, Error>`/`NodeError` and do not panic; observer callback errors can be queried through interfaces such as each logger's
   `last_error()`.
 - **`.codegraph/`**: the local index directory is untracked and not published with commits.

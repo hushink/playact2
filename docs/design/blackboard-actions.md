@@ -23,6 +23,8 @@ Supplements BehaviorTree.CPP v4's blackboard read/write and entry update trackin
 - **Delete any entry**: `Blackboard::unset(key) -> bool`, regardless of type; returns whether the entry previously existed.
 - `Blackboard` now implements `Clone` (entry values are immutable; clones advance their sequence numbers independently).
 - Existing `get`/`set`/`remove`/`snapshot` behavior is unchanged; `snapshot` does not expose sequence numbers.
+- **Root/global prefix `@`**: every API key starting with `@` (`Key::new("@key")`, `set`/`get`/`unset`/`copy_entry`/`subscribe_key`, `SetBlackboard`/`UnsetBlackboard`, and `{@key}` port pointers) is equivalent to `key` on the shared blackboard.
+- **Subscription lifetime**: `subscribe_key` (and `Input::subscribe`/`InOut::subscribe`) is bound to the entry: `unset`/`remove`/`clear` notifies `None` and then drops that key's subscription, so a re-created entry is not observed; `subscribe_entry` (blackboard-wide listener) is unaffected by removals.
 
 ## Node Semantics
 

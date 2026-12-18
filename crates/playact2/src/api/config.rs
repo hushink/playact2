@@ -41,14 +41,16 @@ pub fn validate_ports(manifest: NodeManifestInfo, ports: &[PortValueDef]) -> Res
     Ok(())
 }
 
-/// Resolves a port value pointer: `{name}` -> `name`, `=` / `{=}` -> the port's own name; returns `None` for literals.
+/// Resolves a port value pointer: `{name}` -> `name`, `{@name}` -> `name` (upstream root blackboard
+/// prefix, equivalent to `name` on playact2's shared blackboard), `=` / `{=}` -> the port's own
+/// name; returns `None` for literals.
 pub fn resolve_port_pointer<'a>(raw: &'a str, port_name: &'a str) -> Option<&'a str> {
     let trimmed = raw.trim();
     if trimmed == "=" || trimmed == "{=}" {
         return Some(port_name);
     }
     if trimmed.len() >= 3 && trimmed.starts_with('{') && trimmed.ends_with('}') {
-        return Some(&trimmed[1..trimmed.len() - 1]);
+        return Some(crate::api::canonical_key(&trimmed[1..trimmed.len() - 1]));
     }
     None
 }
@@ -126,7 +128,7 @@ pub fn configure_input<T>(
 where
     T: PortValue + Clone + Send + Sync + 'static,
 {
-    input.set_parser(T::from_port_str);
+    input.set_parser(crate::api::port::parse_port_text::<T>);
     let Some(raw) = port_value(ports, port_name) else {
         if let Some(port) = manifest.port(port_name)
             && let Some(default) = port.default_value

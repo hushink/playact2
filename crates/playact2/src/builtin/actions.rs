@@ -247,7 +247,7 @@ fn set_typed_literal<T>(
 where
     T: PortValue + Clone + Send + Sync + 'static,
 {
-    let parsed = T::from_port_str(text).map_err(|message| {
+    let parsed = crate::api::parse_port_text::<T>(text).map_err(|message| {
         NodeError::new(format!(
             "Can't convert string [{text}] to type [{}]: {message}",
             std::any::type_name::<T>()
@@ -295,6 +295,7 @@ fn set_literal(ctx: &mut dyn NodeContext, target: &str, text: &str) -> Result<()
 impl Node for SetBlackboard {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let target = self.output_key.get(ctx)?;
+        let target = crate::api::canonical_key(&target).to_string();
         match &self.source {
             ValueSource::Pointer(source) => copy_pointer(ctx, source, &target)?,
             ValueSource::Literal(text) => set_literal(ctx, &target, text)?,
@@ -339,6 +340,7 @@ impl UnsetBlackboard {
 impl Node for UnsetBlackboard {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let key = self.key.get(ctx)?;
+        let key = crate::api::canonical_key(&key).to_string();
         let removed = ctx.blackboard_mut().unset(&key);
         if removed {
             ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::removed(

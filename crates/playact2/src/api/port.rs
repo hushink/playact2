@@ -35,6 +35,21 @@ pub trait PortValue: Sized + Send + Sync + 'static {
 
     /// Converts to text.
     fn to_port_str(&self) -> Result<String, String>;
+
+    /// Parses the payload of an upstream `json:`-prefixed literal (upstream `convertFromString<T>`
+    /// JSON convention). Defaults to [`PortValue::from_port_str`]; override for JSON object/array
+    /// payloads such as `json:{"x":9,"y":10}`.
+    fn from_port_json(text: &str) -> Result<Self, String> {
+        Self::from_port_str(text)
+    }
+}
+
+/// Parses port text, routing the upstream `json:` prefix to [`PortValue::from_port_json`].
+pub fn parse_port_text<T: PortValue>(text: &str) -> Result<T, String> {
+    match text.strip_prefix("json:") {
+        Some(payload) => T::from_port_json(payload),
+        None => T::from_port_str(text),
+    }
 }
 
 impl PortValue for String {
@@ -337,7 +352,7 @@ impl<T: Clone + Send + Sync + 'static> Output<T> {
     pub fn set(&self, ctx: &mut dyn NodeContext, value: T) -> Result<(), Error> {
         ctx.blackboard_mut().set(&self.key, value.clone())?;
         ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::written(
-            self.key.name(),
+            crate::api::canonical_key(self.key.name()),
             ValueView::new(value),
         )));
         Ok(())
@@ -483,7 +498,7 @@ fn convert_builtin_string<T: 'static>(text: &str) -> Option<Result<T, String>> {
         ($($ty:ty),* $(,)?) => {
             $(
                 if std::any::TypeId::of::<T>() == std::any::TypeId::of::<$ty>() {
-                    return Some(match <$ty as PortValue>::from_port_str(text) {
+                    return Some(match parse_port_text::<$ty>(text) {
                         Ok(value) => {
                             let boxed: Box<dyn std::any::Any> = Box::new(value);
                             boxed

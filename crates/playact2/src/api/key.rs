@@ -36,6 +36,15 @@ impl<T: 'static> Key<T> {
     }
 }
 
+/// Resolves upstream's root/global blackboard prefix `@`: playact2 has a single shared blackboard,
+/// which is the root, so `@key` and `key` name the same entry.
+pub(crate) fn canonical_key(key: &str) -> &str {
+    match key.strip_prefix('@') {
+        Some(rest) if !rest.is_empty() => rest,
+        _ => key,
+    }
+}
+
 impl<T: 'static> Clone for Key<T> {
     fn clone(&self) -> Self {
         Self {

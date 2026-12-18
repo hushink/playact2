@@ -216,7 +216,7 @@ impl BlackboardJsonCodec {
     }
 }
 
-fn root_name(tree: &Tree) -> Result<String, LoaderError> {
+pub(crate) fn root_name(tree: &Tree) -> Result<String, LoaderError> {
     let root_id = tree.root_id();
     tree.tree_snapshot()
         .nodes
