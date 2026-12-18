@@ -31,6 +31,27 @@ fn hex_literal_before_concat_operator_parses() {
 }
 
 #[test]
+fn nesting_limit_rejection_does_not_overflow_small_stacks() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let parens = format!("{}1{}", "(".repeat(129), ")".repeat(129));
+            assert!(
+                validate_script(&parens).is_err(),
+                "over-deep parentheses must error"
+            );
+            let unary = format!("{}0", "!".repeat(129));
+            assert!(
+                validate_script(&unary).is_err(),
+                "over-deep unary chain must error"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn script_complexity_limits_cover_source_tokens_statements_args_and_literals() {
     let huge_source = format!("1 + 1 // {}", "x".repeat(300 * 1024));
     assert!(validate_script(&huge_source).is_err(), "source cap");
