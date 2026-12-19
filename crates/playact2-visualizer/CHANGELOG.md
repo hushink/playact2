@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.0.5](https://github.com/hushink/playact2/compare/playact2-visualizer-v0.0.4...playact2-visualizer-v0.0.5) - 2026-12-19
+
+### Added
+
+- add graphviz and visualizer observer crates
+
+### Fixed
+
+- avoid clippy vec_init_then_push in visualizer preview example
+
+### Other
+
+- *(licenses)* add LICENSE and NOTICE for new observer crates

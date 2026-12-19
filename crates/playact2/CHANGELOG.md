@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.5](https://github.com/hushink/playact2/compare/playact2-v0.0.4...playact2-v0.0.5) - 2026-12-19
+
+### Added
+
+- add Tree::broadcast_tree_snapshot for observers
+
+### Other
+
+- Merge branch 'feat/broadcast-tree-snapshot' into feat/visualizer-observers
+- correct Skipped status contract comments
+
 ## [0.0.4](https://github.com/hushink/playact2/compare/playact2-v0.0.3...playact2-v0.0.4) - 2026-12-18
 
 ### Added
