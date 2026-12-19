@@ -29,7 +29,8 @@ impl NodeId {
 /// The state machine (Idle/Running/...) and halt propagation are managed by the engine; nodes only
 /// implement `tick` and `halt`.
 pub trait Node: Send + 'static {
-    /// Executes one tick: may only return `Running` / `Success` / `Failure`.
+    /// Executes one tick: returns `Running` / `Success` / `Failure` / `Skipped`.
+    /// `Skipped` normally comes from a guard short-circuit and is propagated upward by composites.
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError>;
 
     /// Aborts running work (called only when the engine determines the node is `Running`).
