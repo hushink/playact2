@@ -28,6 +28,9 @@ pub enum BlackboardChangeKind {
 }
 
 /// Blackboard change event.
+///
+/// Emitted automatically once per successful mutation through `BlackboardMut` (ports, built-ins, scripts,
+/// monitor edits and `Tree` blackboard methods all go through it); do not emit it manually.
 #[derive(Debug, Clone)]
 pub struct BlackboardChange {
     pub key: String,

@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    Blackboard, BlackboardChange, BlackboardError, BlackboardSnapshot, BuildError, Clock, Error,
+    Blackboard, BlackboardError, BlackboardMut, BlackboardSnapshot, BuildError, Clock, Error,
     EventMeta, Executor, Guard, GuardId, Hook, HookId, Key, LoaderError, NodeDef, NodeDefKind,
     NodeId, NodeKind, NodeSnapshot, NodeState, NodeStateChange, Observer, ObserverEvent,
     ObserverId, PortValueDef, StatusSubscription, TickMonitorInfo, TreeDefinition, TreeSnapshot,
     WakeUpSignal,
 };
-use crate::runtime::engine::{Runtime, Slot, emit, emit_with_meta, execute_tick, halt_node};
+use crate::runtime::engine::{Runtime, Slot, emit_with_meta, execute_tick, halt_node};
 
 /// A built behavior tree runtime.
 pub struct Tree {
@@ -76,15 +76,6 @@ impl Observer for NodeStatusObserver {
 }
 
 impl Tree {
-    fn emit_event(&mut self, event: ObserverEvent) {
-        emit(
-            &mut self.observers,
-            &event,
-            self.clock.as_ref(),
-            self.started_at,
-        );
-    }
-
     fn ensure_node_exists(&self, node: NodeId) -> Result<(), Error> {
         let idx = node.raw() as usize;
         if idx >= self.slots.len() || self.slots[idx].node.is_none() {
@@ -321,13 +312,7 @@ impl Tree {
     /// Clears all blackboard entries, emits a `BlackboardChanged(Removed)` event for each entry in sorted key order,
     /// and returns the removed keys.
     pub fn clear_blackboard(&mut self) -> Vec<String> {
-        let keys = self.blackboard.clear();
-        for key in &keys {
-            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
-                key.clone(),
-            )));
-        }
-        keys
+        self.blackboard_mut().clear()
     }
 
     /// Read-only access to the blackboard.
@@ -335,10 +320,15 @@ impl Tree {
         &self.blackboard
     }
 
-    /// Mutable access to the blackboard (external code injects inputs before ticking and reads outputs after ticking).
-    /// Direct writes do not emit observer events; use `set_blackboard` / `remove_blackboard` when event notifications are needed.
-    pub fn blackboard_mut(&mut self) -> &mut Blackboard {
-        &mut self.blackboard
+    /// Mutable blackboard guard (external code injects inputs before ticking and reads outputs after ticking).
+    /// Every successful mutation emits one `BlackboardChanged` observer event.
+    pub fn blackboard_mut(&mut self) -> BlackboardMut<'_> {
+        BlackboardMut::tracked(
+            &mut self.blackboard,
+            &mut self.observers,
+            self.clock.as_ref(),
+            self.started_at,
+        )
     }
 
     /// Backs up the blackboard (entries and write sequence numbers; subscription callbacks are not copied).
@@ -348,20 +338,7 @@ impl Tree {
 
     /// Restores the blackboard from a backup and notifies observers in key order (removes old keys absent from the backup, writes entries from the backup).
     pub fn restore_blackboard(&mut self, backup: &Blackboard) {
-        let before_keys = self.blackboard.keys();
-        self.blackboard.replace_entries_from(backup);
-        for key in before_keys {
-            if !backup.contains(&key) {
-                self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
-                    key,
-                )));
-            }
-        }
-        for (key, view) in backup.snapshot().entries {
-            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::written(
-                key, view,
-            )));
-        }
+        self.blackboard_mut().replace_entries_from(backup);
     }
 
     /// Visits every node in the tree as snapshots (in arena node order).
@@ -394,14 +371,7 @@ impl Tree {
     where
         T: Clone + Send + Sync + 'static,
     {
-        self.blackboard.set(key, value)?;
-        if let Some(view) = self.blackboard.get_view(key.name()).cloned() {
-            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::written(
-                key.name().to_string(),
-                view,
-            )));
-        }
-        Ok(())
+        self.blackboard_mut().set(key, value)
     }
 
     /// Removes a blackboard entry and emits a `BlackboardChanged(Removed)` observer event (when the entry exists).
@@ -409,24 +379,12 @@ impl Tree {
     where
         T: Clone + Send + Sync + 'static,
     {
-        let removed = self.blackboard.remove(key)?;
-        if removed.is_some() {
-            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
-                key.name(),
-            )));
-        }
-        Ok(removed)
+        self.blackboard_mut().remove(key)
     }
 
     /// Removes an entry of any type and emits a `BlackboardChanged(Removed)` observer event (when the entry exists).
     pub fn unset_blackboard(&mut self, key: &str) -> bool {
-        let existed = self.blackboard.unset(key);
-        if existed {
-            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
-                key.to_string(),
-            )));
-        }
-        existed
+        self.blackboard_mut().unset(key)
     }
 
     /// Copies a blackboard entry and emits a `BlackboardChanged(Written)` observer event for the target key (on success).
@@ -435,14 +393,7 @@ impl Tree {
         source: &str,
         target: &str,
     ) -> Result<bool, BlackboardError> {
-        let copied = self.blackboard.copy_entry(source, target)?;
-        if copied && let Some(view) = self.blackboard.get_view(target).cloned() {
-            self.emit_event(ObserverEvent::BlackboardChanged(BlackboardChange::written(
-                target.to_string(),
-                view,
-            )));
-        }
-        Ok(copied)
+        self.blackboard_mut().copy_entry(source, target)
     }
 
     fn slot_mut(&mut self, node: NodeId) -> Result<&mut Slot, Error> {

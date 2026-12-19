@@ -146,11 +146,11 @@ tokio::spawn(server.run());
 - 快照：`tree_snapshot()` / `blackboard_snapshot()` 返回由初始快照 + 后续事件维护的只读视图。
 - 关闭：`MonitorServer::run_with_shutdown(shutdown_future)` 在 `shutdown` future 完成时返回 `Ok(())`
   并释放监听套接字、不再接受新连接，同时中止并回收所有活动连接任务（`run()` 等价于永不完成的 shutdown）。
-- 注意：核心在端口 `Output`/`InOut::set` 写入、`SetBlackboard`/`UnsetBlackboard` 节点、
-  `playact2-script` 的脚本节点/条件脚本写入以及宿主的 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`
-  调用时发出 `BlackboardChanged` 事件；`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入/删除
-  不会产生事件（镜像也不会更新）；若只需本进程内感知任意写入（含 `blackboard_mut()`），可使用
-  `Blackboard::subscribe_entry` 条目订阅。
+- 注意：每次成功的黑板修改都会发出 `BlackboardChanged` 事件——包括 `NodeContext::blackboard_mut()` /
+  `Tree::blackboard_mut()` 守卫写入、端口 `Output`/`InOut::set`、`SetBlackboard`/`UnsetBlackboard` 节点、
+  `playact2-script` 的脚本节点/条件脚本写入、monitor 在线编辑，以及 `Tree::set_blackboard` / `remove_blackboard` /
+  `unset_blackboard` / `copy_blackboard_entry` / `clear_blackboard` / `restore_blackboard`——因此镜像会跟踪所有写入；
+  若只需本进程内订阅，仍可使用 `Blackboard::subscribe_entry`。
 
 ### 4.1 审计测试覆盖
 
@@ -245,7 +245,6 @@ while monitor.before_tick(&mut tree) {
   调整（达到上限后后续事件/命令不再追加，直到下一次 `start_recording` 清空；`None` 恢复对应限制为不限制，
   对已录制内容不截断）。离线回放与状态重建见第 11 节。
 - 已知限制：未注册 `MonitorValueCodec` 的自定义类型黑板值仅上报类型名，不带值；
-  直接通过 `blackboard_mut()` 修改黑板不会产生事件，请使用端口/节点或 `Tree` 的黑板变更方法；
   服务端不持久化事件历史，订阅者重连后需重新 `get_tree` / `get_blackboard` 获取快照。
 
 ## 10. 测试覆盖

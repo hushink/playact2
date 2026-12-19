@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    BlackboardChange, Error, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo,
-    ObserverEvent, PortError, PortValue, PortValueDef, Status, ValueView, port_value,
+    Error, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo, PortError,
+    PortValue, PortValueDef, Status, ValueView, port_value,
     resolve_port_pointer, validate_ports,
 };
 use crate::builtin::{configure_string_input, required_key_port};
@@ -156,27 +156,16 @@ impl SetBlackboard {
     }
 }
 
-fn notify_written(ctx: &mut dyn NodeContext, target: &str) {
-    if let Some(view) = ctx.blackboard().get_view(target).cloned() {
-        ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::written(
-            target, view,
-        )));
-    }
-}
-
 fn copy_pointer(ctx: &mut dyn NodeContext, source: &str, target: &str) -> Result<(), NodeError> {
-    let copied = {
-        let blackboard = ctx.blackboard_mut();
-        blackboard
-            .copy_entry(source, target)
-            .map_err(|error| NodeError::from(Error::from(error)))?
-    };
+    let copied = ctx
+        .blackboard_mut()
+        .copy_entry(source, target)
+        .map_err(|error| NodeError::from(Error::from(error)))?;
     if !copied {
         return Err(NodeError::new(format!(
             "Can't find the port referred by [value]: '{source}'"
         )));
     }
-    notify_written(ctx, target);
     Ok(())
 }
 
@@ -288,7 +277,6 @@ fn set_literal(ctx: &mut dyn NodeContext, target: &str, text: &str) -> Result<()
             )));
         }
     }
-    notify_written(ctx, target);
     Ok(())
 }
 
@@ -341,12 +329,7 @@ impl Node for UnsetBlackboard {
     fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
         let key = self.key.get(ctx)?;
         let key = crate::api::canonical_key(&key).to_string();
-        let removed = ctx.blackboard_mut().unset(&key);
-        if removed {
-            ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
-                key,
-            )));
-        }
+        ctx.blackboard_mut().unset(&key);
         Ok(Status::Success)
     }
 

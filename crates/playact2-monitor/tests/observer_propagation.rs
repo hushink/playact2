@@ -26,6 +26,7 @@ fn monitor_online_edits_notify_other_tree_observers() {
         .build(always_success())
         .unwrap();
     tree.blackboard_mut().set(&Key::<u32>::new("a"), 1).unwrap();
+    events.lock().unwrap().clear();
     monitor.set_tree_snapshot(tree.tree_snapshot());
     monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
 

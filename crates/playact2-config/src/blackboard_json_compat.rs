@@ -36,6 +36,19 @@ pub fn import_blackboard_json_compat(
     json: &Value,
     blackboard: &mut Blackboard,
 ) -> Result<(), LoaderError> {
+    let decoded = decode_compat_entries(json, blackboard)?;
+    for (key, view) in decoded {
+        blackboard
+            .set_view(&key, view)
+            .map_err(|err| LoaderError::new(err.to_string()))?;
+    }
+    Ok(())
+}
+
+fn decode_compat_entries(
+    json: &Value,
+    blackboard: &Blackboard,
+) -> Result<Vec<(String, ValueView)>, LoaderError> {
     let object = json.as_object().ok_or_else(|| {
         LoaderError::new("blackboard JSON must be an object keyed by blackboard key")
     })?;
@@ -54,12 +67,7 @@ pub fn import_blackboard_json_compat(
         };
         decoded.push((key.clone(), view));
     }
-    for (key, view) in decoded {
-        blackboard
-            .set_view(&key, view)
-            .map_err(|err| LoaderError::new(err.to_string()))?;
-    }
-    Ok(())
+    Ok(decoded)
 }
 
 /// Encodes a tree's blackboard as `{ "<tree key>": { entries... } }`, using the tree ID when
@@ -87,7 +95,14 @@ pub fn import_tree_json_compat(json: &Value, tree: &mut Tree) -> Result<(), Load
             "tree JSON is missing the blackboard for tree '{key}'"
         ))
     })?;
-    import_blackboard_json_compat(blackboard_json, tree.blackboard_mut())
+    let decoded = decode_compat_entries(blackboard_json, tree.blackboard())?;
+    let mut guard = tree.blackboard_mut();
+    for (key, view) in decoded {
+        guard
+            .set_view(&key, view)
+            .map_err(|err| LoaderError::new(err.to_string()))?;
+    }
+    Ok(())
 }
 
 fn tree_key(tree: &Tree) -> Result<String, LoaderError> {

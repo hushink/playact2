@@ -2,7 +2,7 @@
 
 use std::marker::PhantomData;
 
-use playact2::{Blackboard, BlackboardChange, Key, ObserverEvent, Tree, ValueView};
+use playact2::{BlackboardChange, BlackboardMut, Key, ObserverEvent, Tree, ValueView};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -15,10 +15,11 @@ pub trait MonitorValueCodec: Send + Sync {
     fn encode(&self, view: &ValueView) -> Option<Value>;
     /// Writes through `Tree::set_blackboard` (notifies observers on the tree).
     fn set_blackboard(&self, tree: &mut Tree, key: &str, value: &Value) -> Result<(), String>;
-    /// Writes through `Blackboard::set` and returns the observer event to broadcast (hook path / no-observer fallback).
+    /// Writes through the tracked blackboard guard (which emits the observer event) and returns the
+    /// same event for local no-observer fallback handling.
     fn set_in_blackboard(
         &self,
-        blackboard: &mut Blackboard,
+        blackboard: &mut BlackboardMut<'_>,
         key: &str,
         value: &Value,
     ) -> Result<ObserverEvent, String>;
@@ -60,7 +61,7 @@ where
 
     fn set_in_blackboard(
         &self,
-        blackboard: &mut Blackboard,
+        blackboard: &mut BlackboardMut<'_>,
         key: &str,
         value: &Value,
     ) -> Result<ObserverEvent, String> {

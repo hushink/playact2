@@ -18,10 +18,8 @@ use crate::api::loader::{
 };
 use crate::api::manifest::{NodeKind, NodeManifest, NodeManifestInfo};
 use crate::api::node::{Node, NodeContext};
-use crate::api::observer::{BlackboardChange, ObserverEvent};
 use crate::api::port::{PortDirection, PortValue};
 use crate::api::status::Status;
-use crate::api::value::ValueView;
 
 type BuildFn = Arc<dyn Fn() -> Result<Box<dyn Node>, Error> + Send + Sync>;
 type PortsBuildFn = Arc<dyn Fn(&[PortValueDef]) -> Result<Box<dyn Node>, Error> + Send + Sync>;
@@ -893,11 +891,7 @@ impl<'a> SimplePorts<'a> {
             })
         })?;
         ctx.blackboard_mut()
-            .set(&Key::<T>::new(key_name.to_string()), value.clone())?;
-        ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::written(
-            key_name,
-            ValueView::new(value),
-        )));
+            .set(&Key::<T>::new(key_name.to_string()), value)?;
         Ok(())
     }
 }

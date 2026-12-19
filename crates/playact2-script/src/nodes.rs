@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use playact2::{
     Error, FromPortValues, Key, Node, NodeContext, NodeError, NodeKind, NodeManifest,
-    NodeManifestInfo, ObserverEvent, PortDirection, PortError, PortManifest, PortValueDef, Status,
-    TickOutcome, port_value, required_port_value, resolve_port_pointer, validate_ports,
+    NodeManifestInfo, PortDirection, PortError, PortManifest, PortValueDef, Status, TickOutcome,
+    port_value, required_port_value, resolve_port_pointer, validate_ports,
 };
 
 use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
@@ -17,21 +17,15 @@ pub(crate) fn run_script(
     functions: Option<&Arc<ScriptFunctions>>,
 ) -> Result<ScriptValue, NodeError> {
     let mut env = match enums {
-        Some(enums) => BlackboardEnv::with_enums(ctx.blackboard_mut(), enums),
-        None => BlackboardEnv::new(ctx.blackboard_mut()),
+        Some(enums) => BlackboardEnv::with_enums_from_guard(ctx.blackboard_mut(), enums),
+        None => BlackboardEnv::from_guard(ctx.blackboard_mut()),
     };
     if let Some(functions) = functions {
         env = env.with_functions(Arc::clone(functions));
     }
-    let result = script
+    script
         .eval(&mut env)
-        .map_err(|error| NodeError::new(format!("script error: {error}")));
-    let changes = env.take_changes();
-    drop(env);
-    for change in changes {
-        ctx.notify(ObserverEvent::BlackboardChanged(change));
-    }
-    result
+        .map_err(|error| NodeError::new(format!("script error: {error}")))
 }
 
 fn parse_script_error(port: &str, error: ScriptError) -> Error {
