@@ -582,6 +582,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "playact2-graphviz"
+version = "0.0.4"
+dependencies = [
+ "playact2",
+]
+
+[[package]]
 name = "playact2-logger"
 version = "0.0.4"
 dependencies = [
@@ -631,6 +638,14 @@ version = "0.0.4"
 dependencies = [
  "playact2",
  "tracing",
+]
+
+[[package]]
+name = "playact2-visualizer"
+version = "0.0.4"
+dependencies = [
+ "playact2",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,19 @@
+[package]
+name = "playact2-visualizer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Live tree visualizer observer for playact2 (terminal, HTML file, and browser SSE backends)"
+
+[features]
+default = []
+terminal = ["dep:playact2"]
+file = ["dep:playact2"]
+browser = ["dep:playact2", "dep:serde_json"]
+
+[dependencies]
+playact2 = { version = "0.0.4", path = "../playact2", optional = true }
+serde_json = { workspace = true, optional = true }
