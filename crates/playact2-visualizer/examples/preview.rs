@@ -109,13 +109,14 @@ fn default_mode() -> &'static str {
 
 #[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
 fn available_modes() -> String {
-    let mut modes = Vec::new();
-    #[cfg(feature = "terminal")]
-    modes.push("terminal");
-    #[cfg(feature = "file")]
-    modes.push("file");
-    #[cfg(feature = "browser")]
-    modes.push("browser");
+    let modes: &[&str] = &[
+        #[cfg(feature = "terminal")]
+        "terminal",
+        #[cfg(feature = "file")]
+        "file",
+        #[cfg(feature = "browser")]
+        "browser",
+    ];
     modes.join(", ")
 }
 
