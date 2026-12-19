@@ -604,6 +604,16 @@ impl Tree {
         }
     }
 
+    /// Re-broadcasts the current tree snapshot to all live observers (`Observer::on_tree_snapshot`);
+    /// call after runtime structural edits so observers refresh their cached structure.
+    pub fn broadcast_tree_snapshot(&mut self) {
+        self.prune_inactive_observers();
+        let snapshot = self.tree_snapshot();
+        for observer in &mut self.observers {
+            observer.on_tree_snapshot(&snapshot);
+        }
+    }
+
     /// Immediately calls `flush()` on all observers (also called automatically at the end of each `tick_once`).
     pub fn flush_observers(&mut self) {
         self.prune_inactive_observers();
