@@ -108,7 +108,7 @@ impl MonitorValueCodec for RecordingReentrantCodec {
 
     fn set_in_blackboard(
         &self,
-        _blackboard: &mut Blackboard,
+        _blackboard: &mut playact2::BlackboardMut<'_>,
         _key: &str,
         _value: &serde_json::Value,
     ) -> Result<ObserverEvent, String> {

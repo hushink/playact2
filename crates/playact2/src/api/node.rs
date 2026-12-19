@@ -1,6 +1,7 @@
 //! The single node contract `Node`, node category traits, `NodeContext` abstraction, and `NodeId`.
 
 use crate::api::blackboard::Blackboard;
+use crate::api::blackboard_mut::BlackboardMut;
 use crate::api::clock::Clock;
 use crate::api::error::{BuildError, NodeError};
 use crate::api::executor::Executor;
@@ -107,10 +108,11 @@ pub trait NodeContext {
     /// Read-only access to the blackboard.
     fn blackboard(&self) -> &Blackboard;
 
-    /// Mutable access to the blackboard (direct writes do not emit observer events automatically).
-    fn blackboard_mut(&mut self) -> &mut Blackboard;
+    /// Mutable blackboard guard; every successful mutation emits one `BlackboardChanged` observer event.
+    fn blackboard_mut(&mut self) -> BlackboardMut<'_>;
 
-    /// Forwards an event to all observers.
+    /// Forwards an event to all observers (blackboard writes already emit `BlackboardChanged` automatically,
+    /// so notifying it manually would duplicate the event).
     fn notify(&mut self, event: ObserverEvent);
 
     /// Emits this tree's wake-up signal (wakes a host blocked in `Tree::sleep`); mock/test contexts may ignore it.

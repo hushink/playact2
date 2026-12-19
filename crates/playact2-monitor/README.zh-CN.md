@@ -69,11 +69,11 @@ cargo run -p playact2-monitor --example monitor_server
 
 ## 能力概览
 
-- **观测与快照**：树快照、黑板快照与状态事件流；`MonitorObserver` 作为树观察者接入，`Monitor::before_tick` 驱动交互式宿主循环。
+- **观测与快照**：树快照、黑板快照与状态事件流；每次成功的黑板写入都会发出 `BlackboardChanged`（包括 `blackboard_mut()` 守卫、端口、脚本、内置节点与在线编辑），因此挂载后黑板镜像会跟踪所有写入；`MonitorObserver` 作为树观察者接入，`Monitor::before_tick` 驱动交互式宿主循环。
 - **交互控制**：暂停/恢复/单步、事件断点与节点 tick 前/后断点、黑板 key 变更断点、在线黑板编辑/删除/清空、在线 `halt` 整树或节点。
 - **录制与回放**：`Replay` / `ReplayState` 离线回放与 JSON 持久化；`AuditRecording`（初始快照 + 带 `elapsed_us`/`tick_duration_us` 的事件 + 控制命令审计 `ControlAuditRecord`/`ControlAuditAction`）与 `AuditReplay`/`AuditReplayState`；协议提供 `get_audit_recording`、`set_event_timestamps` 与 `timestamped_event`。
 - **服务与安全**：`MonitorServer` 默认提供 loopback 配置，非 loopback 使用需 token；`MonitorServerConfig::with_tls_pem`/`with_tls_files` 启用 `wss://`；`with_heartbeat_interval` 心跳与 `with_handshake_timeout` 握手超时；`run_with_shutdown` 优雅关闭。
-- **扩展点**：`MonitorValueCodec`/`JsonValueCodec<T>` 为自定义黑板类型提供编解码；`Monitor::with_buffer_capacities` 配置广播缓冲，`set_recording_limit` 设置录制事件上限。
+- **扩展点**：`MonitorValueCodec`/`JsonValueCodec<T>` 为自定义黑板类型提供编解码（`set_in_blackboard` 接收 `&mut BlackboardMut<'_>`）；`Monitor::with_buffer_capacities` 配置广播缓冲，`set_recording_limit` 设置录制事件上限。
 
 ## 相关文档与许可
 

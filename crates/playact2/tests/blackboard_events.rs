@@ -84,7 +84,22 @@ fn tree_unset_and_copy_blackboard_emit_only_on_change() {
     tree.blackboard_mut()
         .set(&Key::<String>::new("b"), "hi".to_string())
         .unwrap();
-    assert!(drain(&events).is_empty());
+    let emitted = drain(&events);
+    assert_eq!(emitted.len(), 2, "{emitted:?}");
+    assert!(matches!(
+        &emitted[0],
+        ObserverEvent::BlackboardChanged(change)
+            if change.key == "a"
+                && matches!(&change.kind, BlackboardChangeKind::Written(view)
+                    if view.downcast_ref::<u32>() == Some(&7))
+    ));
+    assert!(matches!(
+        &emitted[1],
+        ObserverEvent::BlackboardChanged(change)
+            if change.key == "b"
+                && matches!(&change.kind, BlackboardChangeKind::Written(view)
+                    if view.downcast_ref::<String>().map(String::as_str) == Some("hi"))
+    ));
 
     let mismatch = tree.copy_blackboard_entry("a", "b");
     assert!(matches!(

@@ -6,7 +6,6 @@ use crate::api::blackboard::BlackboardSubscription;
 use crate::api::error::{Error, PortError};
 use crate::api::key::Key;
 use crate::api::node::NodeContext;
-use crate::api::observer::{BlackboardChange, ObserverEvent};
 use crate::api::value::ValueView;
 
 /// Port direction.
@@ -350,11 +349,7 @@ impl<T: Clone + Send + Sync + 'static> Output<T> {
 
     /// Writes to the blackboard and emits a `BlackboardChanged(Written)` observer event.
     pub fn set(&self, ctx: &mut dyn NodeContext, value: T) -> Result<(), Error> {
-        ctx.blackboard_mut().set(&self.key, value.clone())?;
-        ctx.notify(ObserverEvent::BlackboardChanged(BlackboardChange::written(
-            crate::api::canonical_key(self.key.name()),
-            ValueView::new(value),
-        )));
+        ctx.blackboard_mut().set(&self.key, value)?;
         Ok(())
     }
 }

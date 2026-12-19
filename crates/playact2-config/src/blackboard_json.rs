@@ -136,11 +136,11 @@ impl BlackboardJsonCodec {
         Ok(Value::Object(map))
     }
 
-    /// Decodes a JSON object produced by [`BlackboardJsonCodec::to_json`] into `blackboard`.
-    ///
-    /// Validation is atomic: every entry is decoded and checked against existing types before any
-    /// write. Successful writes update sequence numbers/timestamps and notify subscribers.
-    pub fn from_json(&self, json: &Value, blackboard: &mut Blackboard) -> Result<(), LoaderError> {
+    fn decode_entries(
+        &self,
+        json: &Value,
+        blackboard: &Blackboard,
+    ) -> Result<Vec<(String, ValueView)>, LoaderError> {
         let object = json.as_object().ok_or_else(|| {
             LoaderError::new("blackboard JSON must be an object keyed by blackboard key")
         })?;
@@ -179,6 +179,15 @@ impl BlackboardJsonCodec {
             }
             decoded.push((key.clone(), view));
         }
+        Ok(decoded)
+    }
+
+    /// Decodes a JSON object produced by [`BlackboardJsonCodec::to_json`] into `blackboard`.
+    ///
+    /// Validation is atomic: every entry is decoded and checked against existing types before any
+    /// write. Successful writes update sequence numbers/timestamps and notify subscribers.
+    pub fn from_json(&self, json: &Value, blackboard: &mut Blackboard) -> Result<(), LoaderError> {
+        let decoded = self.decode_entries(json, blackboard)?;
         for (key, view) in decoded {
             blackboard
                 .set_view(&key, view)
@@ -212,7 +221,14 @@ impl BlackboardJsonCodec {
                 "tree JSON is missing the blackboard for tree '{root_name}'"
             ))
         })?;
-        self.from_json(blackboard_json, tree.blackboard_mut())
+        let decoded = self.decode_entries(blackboard_json, tree.blackboard())?;
+        let mut guard = tree.blackboard_mut();
+        for (key, view) in decoded {
+            guard
+                .set_view(&key, view)
+                .map_err(|err| LoaderError::new(err.to_string()))?;
+        }
+        Ok(())
     }
 }
 

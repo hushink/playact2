@@ -63,7 +63,7 @@
   - `Output<T>`：`new(key)` 必填；`.optional()`；`set(&mut dyn NodeContext, value)` 写入黑板后发出 `ObserverEvent::BlackboardChanged(Written { key, ValueView })`。
   - `InOut<T>`：`new(key)` / `.optional()` / `.with_default(v)`，提供 `get` / `get_optional` / `set` / `modify(ctx, |v| ...)`（`modify` 读→闭包修改→写回并发事件）。
 - `PortValue`：端口文本转换能力（类型按需实现），`from_port_str(&str) -> Result<Self, String>`、`to_port_str(&self) -> Result<String, String>`。核心为 `bool`、整数、浮点、`String` 提供实现（`bool` 兼容上游 `0/1`、`true/false/TRUE/FALSE/True/False`）。
-- 注意：`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 的直接写入不自动发 Observer 事件；节点内通过端口 `set`、`SetBlackboard`/`UnsetBlackboard` 或外部通过 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` 才会发事件。
+- 注意：`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 返回 `BlackboardMut` 守卫（只读 `Deref<Target = Blackboard>` 加显式写方法）；每次成功修改都会恰好发出一次 `BlackboardChanged` Observer 事件。端口 `set`、`SetBlackboard`/`UnsetBlackboard`、脚本写入、monitor 在线编辑与 `Tree` 的黑板方法都走同一条受控写路径；节点不应再手动发送 `BlackboardChanged`。
 
 ### 2.5 节点清单：`NodeManifest`
 
@@ -88,7 +88,7 @@
 - `NodeContext`（对象安全 trait，由引擎实现）：
   - 元信息：`node_id() -> NodeId`、`name() -> &str`、`full_path() -> &str`、`child_count() -> usize`。
   - 子节点调度：`tick_child(index) -> Result<TickOutcome, NodeError>`（越界为 `NodeError`）、`halt_child(index) -> Result<(), NodeError>`。
-  - 数据：`blackboard() -> &Blackboard`、`blackboard_mut() -> &mut Blackboard`。
+  - 数据：`blackboard() -> &Blackboard`、`blackboard_mut() -> BlackboardMut<'_>`（受控写入会发出 `BlackboardChanged`）。
   - 扩展点：`notify(ObserverEvent)`、`emit_wake_up_signal()`（唤醒阻塞在 `Tree::sleep` 的宿主；默认空实现）、`clock() -> &dyn Clock`、`executor() -> &dyn Executor`、`tick_seq() -> u64`（当前 tick 序号，自定义上下文默认返回 0）。
 
 ### 2.7 观察者：`Observer`

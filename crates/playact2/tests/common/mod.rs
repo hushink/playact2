@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use playact2::{
-    Blackboard, Clock, Executor, Node, NodeContext, NodeError, NodeId, NodeKind, Observer,
-    ObserverEvent, Status, SystemClock, ThreadExecutor, TickOutcome,
+    Blackboard, BlackboardMut, Clock, Executor, Node, NodeContext, NodeError, NodeId, NodeKind,
+    Observer, ObserverEvent, Status, SystemClock, ThreadExecutor, TickOutcome,
 };
 
 /// Test observer that records all observer events.
@@ -43,6 +43,7 @@ pub struct StubContext {
     pub observers: Vec<Box<dyn Observer>>,
     pub clock: Box<dyn Clock>,
     pub executor: Box<dyn Executor>,
+    started_at: std::time::Instant,
 }
 
 impl StubContext {
@@ -55,6 +56,7 @@ impl StubContext {
             observers: Vec::new(),
             clock: Box::new(SystemClock::new()),
             executor: Box::new(ThreadExecutor::new()),
+            started_at: std::time::Instant::now(),
         }
     }
 }
@@ -88,8 +90,13 @@ impl NodeContext for StubContext {
         &self.blackboard
     }
 
-    fn blackboard_mut(&mut self) -> &mut Blackboard {
-        &mut self.blackboard
+    fn blackboard_mut(&mut self) -> BlackboardMut<'_> {
+        BlackboardMut::tracked(
+            &mut self.blackboard,
+            &mut self.observers,
+            self.clock.as_ref(),
+            self.started_at,
+        )
     }
 
     fn notify(&mut self, event: ObserverEvent) {

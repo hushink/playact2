@@ -7,8 +7,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use playact2::{
-    Blackboard, BlackboardChange, BlackboardChangeKind, BlackboardSnapshot, Clock, EventMeta, Hook,
-    Key, NodeContext, NodeError, NodeId, NodeState, NodeStateChange, Observer, ObserverEvent,
+    BlackboardChange, BlackboardChangeKind, BlackboardMut, BlackboardSnapshot, Clock, EventMeta,
+    Hook, Key, NodeContext, NodeError, NodeId, NodeState, NodeStateChange, Observer, ObserverEvent,
     Status, SystemClock, Tree, TreeSnapshot, ValueView,
 };
 use tokio::sync::broadcast;
@@ -1127,15 +1127,14 @@ impl MonitorInner {
     fn apply_command_in_context(&self, ctx: &mut dyn NodeContext, command: PendingCommand) {
         let codecs = self.codec_map();
         let action = command.audit_action();
-        let (request_id, key, result) =
-            execute_pending_command(ctx.blackboard_mut(), &command, &codecs);
+        let before = self.event_counter.load(Ordering::Relaxed);
+        let (request_id, key, result) = {
+            let mut guard = ctx.blackboard_mut();
+            execute_pending_command(&mut guard, &command, &codecs)
+        };
         match result {
             Ok(events) => {
                 self.audit(action);
-                let before = self.event_counter.load(Ordering::Relaxed);
-                for event in &events {
-                    ctx.notify(event.clone());
-                }
                 if self.event_counter.load(Ordering::Relaxed) == before {
                     for event in events {
                         self.handle_event(event);
@@ -1231,7 +1230,7 @@ impl Observer for MonitorObserver {
 // ---------------------------------------------------------------------------
 
 fn execute_pending_command(
-    blackboard: &mut Blackboard,
+    blackboard: &mut BlackboardMut<'_>,
     command: &PendingCommand,
     codecs: &CodecMap,
 ) -> (Option<String>, String, Result<Vec<ObserverEvent>, String>) {
@@ -1276,7 +1275,7 @@ fn execute_halt_on_tree(
     (request_id.clone(), key, result)
 }
 
-fn apply_clear(blackboard: &mut Blackboard) -> Result<Vec<ObserverEvent>, String> {
+fn apply_clear(blackboard: &mut BlackboardMut<'_>) -> Result<Vec<ObserverEvent>, String> {
     Ok(blackboard
         .clear()
         .into_iter()
@@ -1284,7 +1283,7 @@ fn apply_clear(blackboard: &mut Blackboard) -> Result<Vec<ObserverEvent>, String
         .collect())
 }
 
-fn apply_unset(blackboard: &mut Blackboard, key: &str) -> Result<ObserverEvent, String> {
+fn apply_unset(blackboard: &mut BlackboardMut<'_>, key: &str) -> Result<ObserverEvent, String> {
     if blackboard.unset(key) {
         Ok(ObserverEvent::BlackboardChanged(BlackboardChange::removed(
             key,
@@ -1295,7 +1294,7 @@ fn apply_unset(blackboard: &mut Blackboard, key: &str) -> Result<ObserverEvent, 
 }
 
 fn apply_edit(
-    blackboard: &mut Blackboard,
+    blackboard: &mut BlackboardMut<'_>,
     command: &BlackboardEditCommand,
     codecs: &CodecMap,
 ) -> Result<ObserverEvent, String> {
@@ -1371,7 +1370,7 @@ fn resolve_edit_type(
 
 fn apply_codec_in_blackboard(
     type_name: &str,
-    blackboard: &mut Blackboard,
+    blackboard: &mut BlackboardMut<'_>,
     command: &BlackboardEditCommand,
     codecs: &CodecMap,
 ) -> Result<ObserverEvent, String> {
@@ -1427,7 +1426,7 @@ fn infer_supported_type(view: &ValueView) -> Option<&'static str> {
 }
 
 fn apply_typed<T>(
-    blackboard: &mut Blackboard,
+    blackboard: &mut BlackboardMut<'_>,
     key: &str,
     value: &serde_json::Value,
     type_name: &str,

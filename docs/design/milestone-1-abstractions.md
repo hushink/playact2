@@ -63,7 +63,7 @@ English | [简体中文](milestone-1-abstractions.zh-CN.md)
   - `Output<T>`: `new(key)` is required; `.optional()`; `set(&mut dyn NodeContext, value)` writes to the blackboard and emits `ObserverEvent::BlackboardChanged(Written { key, ValueView })`.
   - `InOut<T>`: `new(key)` / `.optional()` / `.with_default(v)`, providing `get` / `get_optional` / `set` / `modify(ctx, |v| ...)` (`modify` reads, mutates via closure, writes back, and emits the event).
 - `PortValue`: port text-conversion capability (implemented per type as needed), `from_port_str(&str) -> Result<Self, String>`, `to_port_str(&self) -> Result<String, String>`. The core implements it for `bool`, integers, floats, and `String` (`bool` accepts upstream-compatible `0/1`, `true/false/TRUE/FALSE/True/False`).
-- Note: direct writes via `NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` do not automatically emit Observer events; events are emitted only when a node writes through a port `set`, via `SetBlackboard`/`UnsetBlackboard`, or externally via `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry`.
+- Note: `NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` return a `BlackboardMut` guard (read-only `Deref<Target = Blackboard>` plus explicit mutation methods); every successful mutation emits exactly one `BlackboardChanged` Observer event. Port `set`, `SetBlackboard`/`UnsetBlackboard`, script writes, monitor online edits, and `Tree`'s blackboard methods all delegate to the same guarded write path; nodes must not emit `BlackboardChanged` manually.
 
 ### 2.5 Node Manifest: `NodeManifest`
 
@@ -88,7 +88,7 @@ English | [简体中文](milestone-1-abstractions.zh-CN.md)
 - `NodeContext` (object-safe trait implemented by the engine):
   - Metadata: `node_id() -> NodeId`, `name() -> &str`, `full_path() -> &str`, `child_count() -> usize`.
   - Child scheduling: `tick_child(index) -> Result<TickOutcome, NodeError>` (out-of-bounds yields `NodeError`), `halt_child(index) -> Result<(), NodeError>`.
-  - Data: `blackboard() -> &Blackboard`, `blackboard_mut() -> &mut Blackboard`.
+  - Data: `blackboard() -> &Blackboard`, `blackboard_mut() -> BlackboardMut<'_>` (guarded mutations emit `BlackboardChanged`).
   - Extension points: `notify(ObserverEvent)`, `emit_wake_up_signal()` (wakes a host blocked in `Tree::sleep`; no-op by default), `clock() -> &dyn Clock`, `executor() -> &dyn Executor`, `tick_seq() -> u64` (current tick sequence number; custom contexts return 0 by default).
 
 ### 2.7 Observer: `Observer`

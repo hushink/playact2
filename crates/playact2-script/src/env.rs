@@ -1,6 +1,6 @@
 //! Script variable environment abstraction and an adapter backed by a playact2 `Blackboard`.
 
-use playact2::{Blackboard, BlackboardChange, BlackboardError, Key, ValueView};
+use playact2::{Blackboard, BlackboardChange, BlackboardError, BlackboardMut, Key, ValueView};
 
 use crate::{ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
@@ -34,29 +34,55 @@ pub trait ScriptEnv {
 /// (e.g. `i32` is written back as `i32`, erroring on overflow), while new entries are created as `i64`/`f64`/`String`;
 /// custom types are unsupported (reads and writes return an error). Optionally carries a [`ScriptEnums`] as a read-only constant table.
 pub struct BlackboardEnv<'a> {
-    blackboard: &'a mut Blackboard,
+    blackboard: BlackboardMut<'a>,
     enums: Option<&'a ScriptEnums>,
     functions: Option<std::sync::Arc<ScriptFunctions>>,
     changes: Vec<BlackboardChange>,
+    record_changes: bool,
 }
 
 impl<'a> BlackboardEnv<'a> {
+    /// Wraps a standalone blackboard (writes are recorded for [`BlackboardEnv::take_changes`]; no observer events).
     pub fn new(blackboard: &'a mut Blackboard) -> Self {
+        Self {
+            blackboard: BlackboardMut::untracked(blackboard),
+            enums: None,
+            functions: None,
+            changes: Vec::new(),
+            record_changes: true,
+        }
+    }
+
+    /// Wraps a tracked blackboard guard from `NodeContext::blackboard_mut` (writes emit observer events immediately).
+    pub fn from_guard(blackboard: BlackboardMut<'a>) -> Self {
         Self {
             blackboard,
             enums: None,
             functions: None,
             changes: Vec::new(),
+            record_changes: false,
         }
     }
 
     /// Blackboard environment carrying an enum constant table.
     pub fn with_enums(blackboard: &'a mut Blackboard, enums: &'a ScriptEnums) -> Self {
         Self {
+            blackboard: BlackboardMut::untracked(blackboard),
+            enums: Some(enums),
+            functions: None,
+            changes: Vec::new(),
+            record_changes: true,
+        }
+    }
+
+    /// Tracked-guard variant of [`BlackboardEnv::with_enums`].
+    pub fn with_enums_from_guard(blackboard: BlackboardMut<'a>, enums: &'a ScriptEnums) -> Self {
+        Self {
             blackboard,
             enums: Some(enums),
             functions: None,
             changes: Vec::new(),
+            record_changes: false,
         }
     }
 
@@ -85,7 +111,9 @@ impl<'a> BlackboardEnv<'a> {
         result: Result<(), BlackboardError>,
     ) -> Result<(), ScriptError> {
         result.map_err(|error| map_bb_error(name, error))?;
-        if let Some(view) = self.blackboard.get_view(name).cloned() {
+        if self.record_changes
+            && let Some(view) = self.blackboard.get_view(name).cloned()
+        {
             self.changes.push(BlackboardChange::written(name, view));
         }
         Ok(())

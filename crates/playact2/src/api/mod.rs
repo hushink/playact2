@@ -1,4 +1,5 @@
 pub use blackboard::{Blackboard, BlackboardSnapshot, BlackboardSubscription, Stamped};
+pub use blackboard_mut::BlackboardMut;
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use config::{
     FromPortValues, configure_input, optional_port_value, parse_port_literal, port_value,
@@ -49,6 +50,7 @@ pub use value::ValueView;
 pub use wakeup::WakeUpSignal;
 
 mod blackboard;
+mod blackboard_mut;
 mod clock;
 mod config;
 mod control_helpers;

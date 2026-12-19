@@ -1,0 +1,52 @@
+[English](README.md) | 简体中文
+
+# playact2-visualizer
+
+`playact2` 的实时树可视化观察者，提供终端、HTML 文件与浏览器（SSE）三种后（由 cargo feature 控制）。
+
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)
+
+## Feature 开关
+
+所有后端均按需开启（`default = []`）：
+
+| Feature | 后端 | 构造方式 |
+|---|---|---|
+| `terminal` | 终端 ANSI 彩色重绘 | `VisualizerObserver::terminal()` / `terminal_with_writer(writer)` |
+| `file` | 自包含 HTML 文件（1 秒 meta 刷新） | `VisualizerObserver::file(path)` |
+| `browser` | 绑定 loopback 的 HTTP 页面，SSE 实时推送 | `VisualizerObserver::browser(port)` / `url()` |
+
+`playact2` 与 `serde_json` 依赖为 optional，由上述 feature 启用；未开启任何 feature 时编译为空 crate。
+
+## 用法
+
+```rust
+use playact2::TreeBuilder;
+use playact2_visualizer::VisualizerObserver;
+
+let observer = VisualizerObserver::browser(0)?;
+println!("open {}", observer.url().unwrap());
+let mut tree = TreeBuilder::new()
+    .with_observer(Box::new(observer))
+    .build(my_root)?;
+tree.tick_once()?;
+```
+
+- 观察者维护 `TreeSnapshot` 并消费 `NodeStateChanged` 事件，在快照到达与 `flush()`（每 tick 结束）时渲染。
+- 终端/文件/浏览器写错误记录在 `last_error()`；browser 模式仅绑定 `127.0.0.1`，提供 `/`（使用 `EventSource("/events")` 的 HTML 页面）与 `/events`（data 为 JSON 转义 HTML 行的 SSE 帧）。释放观察者时会通知后台服务线程退出。
+
+## 预览示例
+
+```bash
+cargo run -p playact2-visualizer --features terminal --example preview
+cargo run -p playact2-visualizer --features file --example preview
+cargo run -p playact2-visualizer --features browser --example preview
+```
+
+示例会让一棵小树持续 tick 约 10 秒以看到状态变化；同时开启多个 feature 时可用第一个参数指定 `terminal`、`file` 或 `browser`。
+
+## 相关文档与许可
+
+观察者事件说明见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)，黑板契约见[设计文档](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.zh-CN.md)。
+
+Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。

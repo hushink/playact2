@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    Blackboard, Clock, EventMeta, Executor, Guard, GuardId, GuardOutcome, GuardScope, Hook, HookId,
+    Blackboard, BlackboardMut, Clock, EventMeta, Executor, Guard, GuardId, GuardOutcome, GuardScope, Hook, HookId,
     Node, NodeContext, NodeError, NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange,
     Observer, ObserverEvent, PortValueDef, Status, TickMonitorInfo, TickOutcome, WakeUpSignal,
 };
@@ -198,8 +198,13 @@ impl NodeContext for RuntimeCtx<'_> {
         self.blackboard
     }
 
-    fn blackboard_mut(&mut self) -> &mut Blackboard {
-        self.blackboard
+    fn blackboard_mut(&mut self) -> BlackboardMut<'_> {
+        BlackboardMut::tracked(
+            &mut *self.blackboard,
+            &mut *self.observers,
+            self.clock,
+            self.started_at,
+        )
     }
 
     fn notify(&mut self, event: ObserverEvent) {

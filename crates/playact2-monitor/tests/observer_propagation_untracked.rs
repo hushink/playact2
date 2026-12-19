@@ -22,6 +22,7 @@ fn online_edit_propagates_when_monitor_observer_was_created_but_not_attached() {
         .build(always_success())
         .unwrap();
     tree.blackboard_mut().set(&Key::<u32>::new("a"), 1).unwrap();
+    recorded.lock().unwrap().clear();
     monitor.set_tree_snapshot(tree.tree_snapshot());
     monitor.set_blackboard_snapshot(tree.blackboard_snapshot());
 
