@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.6](https://github.com/hushink/playact2/compare/playact2-graphviz-v0.0.5...playact2-graphviz-v0.0.6) - 2026-12-19
+
+### Other
+
+- document unified blackboard events and observer crates
+
 ## [0.0.5](https://github.com/hushink/playact2/compare/playact2-graphviz-v0.0.4...playact2-graphviz-v0.0.5) - 2026-12-19
 
 ### Added

@@ -9,5 +9,5 @@ repository.workspace = true
 description = "tracing Observer integration for playact2"
 
 [dependencies]
-playact2 = { version = "0.0.5", path = "../playact2" }
+playact2 = { version = "0.0.6", path = "../playact2" }
 tracing = { workspace = true }

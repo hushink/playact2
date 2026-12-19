@@ -15,5 +15,5 @@ file = ["dep:playact2"]
 browser = ["dep:playact2", "dep:serde_json"]
 
 [dependencies]
-playact2 = { version = "0.0.5", path = "../playact2", optional = true }
+playact2 = { version = "0.0.6", path = "../playact2", optional = true }
 serde_json = { workspace = true, optional = true }
