@@ -106,7 +106,8 @@ pub trait Observer {
         self.on_event(event);
     }
 
-    /// Receives the current tree snapshot when the tree is built or an observer is added at runtime (ignored by default).
+    /// Receives the current tree snapshot when the tree is built, when an observer is added at runtime,
+    /// or when `Tree::broadcast_tree_snapshot` is called (ignored by default).
     fn on_tree_snapshot(&mut self, _snapshot: &TreeSnapshot) {}
 
     /// Flushes buffers (no-op by default).

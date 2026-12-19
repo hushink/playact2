@@ -28,6 +28,36 @@ fn observer_builder_runs_event_snapshot_and_flush_callbacks() {
 }
 
 #[test]
+fn broadcast_tree_snapshot_re_sends_current_snapshot_to_observers() {
+    let snapshots = Rc::new(RefCell::new(Vec::<(usize, NodeState)>::new()));
+    let snapshots_cb = Rc::clone(&snapshots);
+    let observer = ObserverFn::new().on_tree_snapshot(move |snapshot| {
+        let root_state = snapshot
+            .nodes
+            .iter()
+            .find(|node| node.id == snapshot.root)
+            .unwrap()
+            .state;
+        snapshots_cb
+            .borrow_mut()
+            .push((snapshot.nodes.len(), root_state));
+    });
+
+    let mut tree = TreeBuilder::new()
+        .with_observer(Box::new(observer))
+        .build(always_success().named("root"))
+        .unwrap();
+    assert_eq!(snapshots.borrow().as_slice(), &[(1, NodeState::Idle)]);
+
+    tree.tick_once().unwrap();
+    tree.broadcast_tree_snapshot();
+    assert_eq!(
+        snapshots.borrow().as_slice(),
+        &[(1, NodeState::Idle), (1, NodeState::Success)]
+    );
+}
+
+#[test]
 fn observer_builder_composes_event_and_meta_callbacks() {
     let seen = Rc::new(RefCell::new(Vec::<&'static str>::new()));
     let plain = Rc::clone(&seen);
