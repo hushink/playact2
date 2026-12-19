@@ -54,7 +54,7 @@
 - `BlackboardEnv::new(&mut Blackboard)`：
   - 读取：`bool` → `Int(0/1)`，所有整数宽度 → `Int(i64)`（`u64` 超出 `i64` 范围报错），`f32`/`f64` → `Double`，`String` → `String`；自定义类型在被访问时报 `unsupported type` 错误。
   - 写入：保留已有条目原生类型（整数做范围检查；浮点接受 `Int`/`Double`；`bool` 仅接受 `Int(0)`/`Int(1)`；`String` 仅接受 `String`）；新条目按 `Int` → `i64`、`Double` → `f64`、`String` → `String` 创建；类型不兼容时报错且不覆盖。
-  - 每次成功写入记录一条 `BlackboardChange::Written`，可通过 `take_changes()` 取出并清空；脚本节点与条件 Guard/Hook 在求值后以 `ObserverEvent::BlackboardChanged` 通知观察者。
+  - 独立使用的 `BlackboardEnv::new(&mut Blackboard)` / `with_enums(&mut Blackboard, &ScriptEnums)` 会将每次成功写入记录为 `BlackboardChange::Written`，可通过 `take_changes()` 取出并清空（不发观察者事件）。脚本节点与条件 Guard/Hook 则通过 `BlackboardEnv::from_guard` / `with_enums_from_guard` 包装受控的 `BlackboardMut` 守卫；每次成功赋值都会按赋值顺序立即通过守卫发出 `ObserverEvent::BlackboardChanged`（不再求值后批量通知）。
 - `ScriptEnums`：枚举常量表（`new()`、`with_enum(name, value)`、`insert`、`get`、`contains`、`len`、`is_empty`、`iter`）。`BlackboardEnv::with_enums(&mut Blackboard, &ScriptEnums)` 将常量作为整数脚本变量暴露；同名变量优先于枚举常量；未知标识符报求值错误。
 
 ## 限制与安全
@@ -114,7 +114,7 @@ assert_eq!(bb.get(&Key::<i32>::new("color"))?, Some(3));
 - `else` 仅接受 `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED`（`IDLE` 与其他字符串在构建期报 `PortError::ParseFailed`）。
 
 枚举表绑定：
-- 三个节点均提供 `.with_enums(Arc<ScriptEnums>)`，tick 时使用 `BlackboardEnv::with_enums` 求值。
+- 三个节点均提供 `.with_enums(Arc<ScriptEnums>)`，tick 时使用受控守卫版本 `BlackboardEnv::with_enums_from_guard` 求值。
 - `ScriptConditionCompilerWithEnums::new(Arc<ScriptEnums>)` 为前后置条件编译器提供枚举表（`ScriptConditionCompiler` 保持无枚举）。
 
 注册与 XML 使用：

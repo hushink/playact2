@@ -54,7 +54,7 @@ Scripts use **native Rhai syntax** (the previous BehaviorTree.CPP-style script d
 - `BlackboardEnv::new(&mut Blackboard)`:
   - Reads: `bool` → `Int(0/1)`, all integer widths → `Int(i64)` (`u64` out of `i64` range errors), `f32`/`f64` → `Double`, `String` → `String`; custom types report `unsupported type` errors when accessed.
   - Writes: existing entry types are preserved (integer bounds checks; floats accept `Int`/`Double`; `bool` accepts only `Int(0)`/`Int(1)`; `String` accepts only `String`); new entries are created as `Int` → `i64`, `Double` → `f64`, `String` → `String`; type mismatches error without overwriting.
-  - Every successful write records a `BlackboardChange::Written`, retrievable via `take_changes()`; the script nodes and condition Guards/Hooks notify observers as `ObserverEvent::BlackboardChanged` after evaluation.
+  - Standalone `BlackboardEnv::new(&mut Blackboard)` / `with_enums(&mut Blackboard, &ScriptEnums)` records each successful write as a `BlackboardChange::Written` retrievable via `take_changes()` (no observer events). Script nodes and condition Guards/Hooks instead wrap the tracked `BlackboardMut` guard via `BlackboardEnv::from_guard` / `with_enums_from_guard`; each successful assignment emits `ObserverEvent::BlackboardChanged` immediately through the guard (in assignment order, no post-evaluation batch notification).
 - `ScriptEnums`: enum constant table (`new()`, `with_enum(name, value)`, `insert`, `get`, `contains`, `len`, `is_empty`, `iter`). `BlackboardEnv::with_enums(&mut Blackboard, &ScriptEnums)` exposes constants as integer script variables; variables take precedence over same-named enum constants. Unknown identifiers report an evaluation error.
 
 ## Limits and Security
@@ -114,7 +114,7 @@ The nodes implement the core `Node` / `NodeManifest` / `FromPortValues` contract
 - `else` accepts only `SUCCESS`/`FAILURE`/`RUNNING`/`SKIPPED` (`IDLE` and other strings report `PortError::ParseFailed` at build time).
 
 Enum table binding:
-- All three nodes provide `.with_enums(Arc<ScriptEnums>)`; ticks evaluate with `BlackboardEnv::with_enums`.
+- All three nodes provide `.with_enums(Arc<ScriptEnums>)`; ticks evaluate with the guard-backed `BlackboardEnv::with_enums_from_guard`.
 - `ScriptConditionCompilerWithEnums::new(Arc<ScriptEnums>)` provides an enum table for the pre/postcondition compiler (`ScriptConditionCompiler` remains enum-less).
 
 Registration and XML usage:

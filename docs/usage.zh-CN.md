@@ -323,6 +323,20 @@ let _sub = tree.blackboard().subscribe_key(&Key::<i32>::new("hp"), |value| {
 });
 ```
 
+受控黑板写入：`Tree::blackboard_mut()` 与 `NodeContext::blackboard_mut()` 返回 `BlackboardMut<'_>` 守卫：
+
+```rust
+let mut bb: BlackboardMut<'_> = tree.blackboard_mut();
+let current = bb.get(&Key::<i32>::new("hp"))?; // 通过 Deref<Target = Blackboard> 读取
+bb.set(&Key::<i32>::new("hp"), 4)?;            // 发出一次 BlackboardChanged(Written) 事件
+bb.unset("hp");                                 // 条目存在时发出一次 BlackboardChanged(Removed) 事件
+```
+
+- 通过 `BlackboardMut` 的成功修改（`set`、`set_view`、`remove`、`unset`、`clear`、`copy_entry`）会同步发出恰好一次 `ObserverEvent::BlackboardChanged`（key 统一规范化；类型不匹配与空操作不发事件）。`BlackboardMut` 刻意不实现 `DerefMut`，树/节点代码不存在静默写入路径。
+- 端口（`Output`/`InOut::set`）、`SetBlackboard`/`UnsetBlackboard`、脚本写入、monitor 在线编辑，以及 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` / `clear_blackboard` / `restore_blackboard` 都走这同一个守卫。
+- 独立黑板与自定义 `NodeContext` 实现可使用 `BlackboardMut::untracked(&mut blackboard)`（不发观察者事件）或 `BlackboardMut::tracked(&mut blackboard, &mut observers, clock.as_ref(), started_at)`。
+- 不要通过 `NodeContext::notify` 手动发送 `BlackboardChanged`：守卫写入已经发过一次，手动通知会造成重复事件。`Blackboard::subscribe_entry` / `subscribe_key` 监听器仍会对所有守卫写入触发。
+
 ### 5.2 观察者与引擎时钟元数据
 
 ```rust
@@ -362,6 +376,7 @@ impl Observer for AuditObserver {
 - `EventMeta { timestamp, elapsed, tick_duration }` 由注入时钟生成；`TreeTickFinished` 携带根 tick 耗时。
 - `TreeBuilder::with_observer` 可多次调用；`Tree::add_observer` / `remove_observer` 支持运行期追加与移除。
 - `on_event` 仍兼容旧实现；`on_event_with_meta` 默认转发到 `on_event`。
+- `ObserverEvent::BlackboardChanged(BlackboardChange { key, kind })` 由受控黑板写入自动发出（见 5.1）：`kind` 为 `Written(ValueView)` 或 `Removed`；key 规范化（`@key` → `key`）；失败或空操作不发事件；所有写入路径共享这一发射点。
 
 ### 5.3 运行期 Guard / Hook
 
@@ -851,10 +866,9 @@ let tree = seq()
     .child(unset_blackboard("status"));
 ```
 
-- `SetBlackboard` / `UnsetBlackboard` 写入或删除字符串条目并发出观察者事件。
+- `SetBlackboard` / `UnsetBlackboard` 写入或删除字符串条目；其受控写入会自动发出观察者事件。
 - `WasEntryUpdated` 返回行为取决于条目是否在最近一次 tick 后更新（可带子节点作为更新后动作）。
-- 所有 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` /
-  `restore_blackboard` 均发出 `BlackboardChanged`。
+- 每次成功的黑板修改——包括 `blackboard_mut()` 守卫方法、端口、`SetBlackboard`/`UnsetBlackboard`、脚本写入、monitor 在线编辑，以及 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` / `clear_blackboard` / `restore_blackboard`——都会发出 `BlackboardChanged`。
 
 ### 8.2 共享队列节点
 
@@ -1193,7 +1207,7 @@ factory.load_test_node_substitutions(json)?;
 - 脚本使用原生 Rhai 语法：`let` 声明新变量，`=`/复合赋值更新已有变量，字符串使用双引号，`if` 表达式替代三元运算符，支持 `//` 与 `/* ... */` 注释，并保留内置辅助函数 `abs`/`min`/`max`/`int`/`double`/`string`。
 - 脚本引用的变量会从黑板/环境（含枚举常量）预加载，修改或新增的变量会写回；已存在的黑板条目类型保持不变。
 - Rhai 布尔值在 `ScriptValue` 边界映射为 `Int(1)`/`Int(0)`；已有的黑板 `bool` 条目读取为 `0`/`1`，并接受 `0`/`1` 写入。
-- 脚本对黑板的写入会发出 `BlackboardChanged` 观察者事件。
+- 脚本写入通过受控的 `BlackboardMut` 守卫进行，每次成功赋值按赋值顺序立即发出 `BlackboardChanged`；独立使用的 `BlackboardEnv::new(&mut Blackboard)` 仍会为 `take_changes()` 记录变更，脚本节点则使用 `BlackboardEnv::from_guard` / `with_enums_from_guard`。
 - `Precondition` 装饰器的 `if`/`else` 端口既支持字面量，也支持 `{key}` 黑板指针：
   指针指向的脚本或状态字符串每 tick 读取（脚本变化时重新解析）；子节点完成后会像上游一样被复位。
   Rust 中可用 `with_condition_key("cond_script")` / `with_else_key("fallback_status")`。
@@ -1409,6 +1423,8 @@ tokio::spawn(server.run_with_shutdown(shutdown_future));
     "condition": { "kind": "node_state", "node": 2, "state": "success" } } }
 ```
 
+每次成功的黑板写入——包括 `blackboard_mut()` 守卫、端口、内置节点、脚本写入、monitor 在线编辑与 `Tree` 黑板方法——都会发出 `BlackboardChanged`，因此挂载观察者后 monitor 镜像会跟踪所有写入；`set_blackboard_snapshot` 仍适用于挂载前已存在的条目（或未从建树时开始观察的场景）。
+
 按需配置：
 
 - **录制/回放**：`monitor.start_recording()` / `stop_recording()` / `recorded_events()`；
@@ -1420,7 +1436,7 @@ tokio::spawn(server.run_with_shutdown(shutdown_future));
 - **心跳/超时**：`with_heartbeat_interval(duration)` 周期发送 `heartbeat`；
   `with_handshake_timeout(duration)` 限制整个 TLS / WebSocket / `Hello` 握手时间（默认 10 秒，
   非零下限 1ms）；发送路径带 10 秒写超时。
-- **自定义类型编解码**：实现 `MonitorValueCodec`，或 `monitor.register_json_value_codec::<T>()`。
+- **自定义类型编解码**：实现 `MonitorValueCodec`，或 `monitor.register_json_value_codec::<T>()`；`MonitorValueCodec::set_in_blackboard` 接收 `&mut BlackboardMut<'_>` 并通过守卫写入（由守卫发出事件；返回值仅用于未挂载观察者时的本地镜像回退）。
 - **服务器安全**：默认 loopback；非 loopback 必须提供 token；默认拒绝带 `Origin` 头的跨站
   WebSocket 请求，需要浏览器接入时用 `with_allowed_origins([...])` 显式放行；默认最大 64 个并发连接
   （`with_max_connections`）、单条入站消息最大 1 MiB（`with_max_message_size`）；断点与待处理命令队列
@@ -1839,6 +1855,7 @@ cargo test -p playact2-xml --test upstream_examples
 - **`json:` 端口字面量**：`parse_port_text` 把 `json:<负载>` 路由至 `PortValue::from_port_json`（默认回退 `from_port_str`），因此内置类型可直接写 `json:42`，自定义类型可覆写 `from_port_json` 解析 `json:{"x":9,"y":10}` 之类的负载。
 - **黑板/树 JSON 导出导入**：`playact2-config` 提供类型信封 `BlackboardJsonCodec`（`{"__type","value"}`、自定义转换器）与 BehaviorTree.CPP 兼容的普通 JSON 辅助函数 `export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`。由于 playact2 使用单一共享黑板，树 JSON 只有一个以树 ID 为键的条目。
 - **订阅生命周期**：`Input::subscribe`/`InOut::subscribe`/`Blackboard::subscribe_key` 绑定到条目本身：`unset`/`remove`/`clear` 通知 `None` 后丢弃订阅，同名条目重建后不再回调；`Blackboard::subscribe_entry`（黑板级监听）继续接收事件。
+- **迁移到统一黑板事件（`BlackboardMut`）**：`NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` 现在返回 `BlackboardMut<'_>`；读取仍通过 `Deref` 可用，写方法（`set`、`set_view`、`remove`、`unset`、`clear`、`copy_entry`）恰好发出一次 `BlackboardChanged`。请删除手动 `ctx.notify(ObserverEvent::BlackboardChanged(...))`（否则会重复发事件）。自定义 `NodeContext` 实现应返回 `BlackboardMut::tracked(...)` 或 `BlackboardMut::untracked(...)`；自定义 `MonitorValueCodec::set_in_blackboard` 实现改为接收 `&mut BlackboardMut<'_>`；独立使用的 `BlackboardEnv::new(&mut Blackboard)` 保留（继续为 `take_changes()` 记录变更），脚本节点使用 `BlackboardEnv::from_guard` / `with_enums_from_guard`。脚本事件改为每次写入立即发出，monitor 在线编辑事件在其审计/命令结果之前发出。
 - **上游 XML 没有 `BehaviorTree ID` / 多棵树没有 `main_tree_to_execute` / 分文件注册子树？** 分别使用
   `with_anonymous_trees()`、`with_main_tree(id)`、`with_runtime_subtrees()` opt-in。
 - **XML 远程 `<include>` / XSD**：提供 `IncludeResolver` 与 `XmlValidator` 扩展点，以及

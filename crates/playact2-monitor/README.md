@@ -69,11 +69,11 @@ cargo run -p playact2-monitor --example monitor_server
 
 ## Capabilities Overview
 
-- **Observation and snapshots**: tree snapshots, blackboard snapshots, and status event streams; `MonitorObserver` hooks in as a tree observer, and `Monitor::before_tick` drives the interactive host loop.
+- **Observation and snapshots**: tree snapshots, blackboard snapshots, and status event streams; every successful blackboard write emits `BlackboardChanged` (including `blackboard_mut()` guards, ports, scripts, built-ins, and online edits), so the blackboard mirror tracks all writes after attaching; `MonitorObserver` hooks in as a tree observer, and `Monitor::before_tick` drives the interactive host loop.
 - **Interactive control**: pause/resume/step, event breakpoints and pre/post node tick breakpoints, blackboard key change breakpoints, online blackboard edit/delete/clear, and online `halt` of the entire tree or a node.
 - **Recording and replay**: `Replay` / `ReplayState` offline replay and JSON persistence; `AuditRecording` (initial snapshots + events with `elapsed_us`/`tick_duration_us` + control command audit `ControlAuditRecord`/`ControlAuditAction`) and `AuditReplay`/`AuditReplayState`; the protocol provides `get_audit_recording`, `set_event_timestamps`, and `timestamped_event`.
 - **Server and security**: `MonitorServer` provides a loopback configuration by default, and non-loopback use requires a token; `MonitorServerConfig::with_tls_pem`/`with_tls_files` enable `wss://`; `with_heartbeat_interval` configures heartbeats and `with_handshake_timeout` configures the handshake timeout; `run_with_shutdown` provides graceful shutdown.
-- **Extension points**: `MonitorValueCodec`/`JsonValueCodec<T>` provide encoding/decoding for custom blackboard types; `Monitor::with_buffer_capacities` configures broadcast buffers, and `set_recording_limit` sets the recording event limit.
+- **Extension points**: `MonitorValueCodec`/`JsonValueCodec<T>` provide encoding/decoding for custom blackboard types (`set_in_blackboard` receives `&mut BlackboardMut<'_>`); `Monitor::with_buffer_capacities` configures broadcast buffers, and `set_recording_limit` sets the recording event limit.
 
 ## Related Documentation and License
 

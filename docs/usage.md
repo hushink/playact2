@@ -323,6 +323,20 @@ let _sub = tree.blackboard().subscribe_key(&Key::<i32>::new("hp"), |value| {
 });
 ```
 
+Guarded blackboard writes: `Tree::blackboard_mut()` and `NodeContext::blackboard_mut()` return a `BlackboardMut<'_>` guard:
+
+```rust
+let mut bb: BlackboardMut<'_> = tree.blackboard_mut();
+let current = bb.get(&Key::<i32>::new("hp"))?; // reads via Deref<Target = Blackboard>
+bb.set(&Key::<i32>::new("hp"), 4)?;            // emits one BlackboardChanged(Written) event
+bb.unset("hp");                                 // emits one BlackboardChanged(Removed) event when present
+```
+
+- Successful mutations through `BlackboardMut` (`set`, `set_view`, `remove`, `unset`, `clear`, `copy_entry`) emit exactly one `ObserverEvent::BlackboardChanged` synchronously (canonical key; type mismatches and no-op removals emit nothing). `BlackboardMut` intentionally has no `DerefMut`, so tree/node code has no silent write path.
+- Ports (`Output`/`InOut::set`), `SetBlackboard`/`UnsetBlackboard`, script writes, monitor online edits, and `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` / `clear_blackboard` / `restore_blackboard` all delegate to this guard.
+- Standalone blackboards and custom `NodeContext` implementations can use `BlackboardMut::untracked(&mut blackboard)` (no observer events) or `BlackboardMut::tracked(&mut blackboard, &mut observers, clock.as_ref(), started_at)`.
+- Do not emit `BlackboardChanged` manually via `NodeContext::notify`: the guarded write already emitted it and a manual notification duplicates the event. `Blackboard::subscribe_entry` / `subscribe_key` listeners keep firing for all guarded writes.
+
 ### 5.2 Observers and Engine Clock Metadata
 
 ```rust
@@ -362,6 +376,7 @@ impl Observer for AuditObserver {
 - `EventMeta { timestamp, elapsed, tick_duration }` is generated from the injected clock; `TreeTickFinished` carries the root tick duration.
 - `TreeBuilder::with_observer` can be called multiple times; `Tree::add_observer` / `remove_observer` support adding and removing observers at runtime.
 - `on_event` remains compatible with older implementations; `on_event_with_meta` forwards to `on_event` by default.
+- `ObserverEvent::BlackboardChanged(BlackboardChange { key, kind })` is emitted automatically by guarded blackboard writes (see 5.1): `kind` is `Written(ValueView)` or `Removed`; keys are canonicalized (`@key` → `key`); failed or no-op writes emit nothing; all write paths share this single emission point.
 
 ### 5.3 Runtime Guard / Hook
 
@@ -851,10 +866,9 @@ let tree = seq()
     .child(unset_blackboard("status"));
 ```
 
-- `SetBlackboard` / `UnsetBlackboard` write or remove string entries and emit observer events.
+- `SetBlackboard` / `UnsetBlackboard` write or remove string entries; their guarded writes emit observer events automatically.
 - `WasEntryUpdated`'s return behavior depends on whether the entry was updated since the most recent tick (it can have a child as a post-update action).
-- All of `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` /
-  `restore_blackboard` emit `BlackboardChanged`.
+- Every successful blackboard mutation — including `blackboard_mut()` guard methods, ports, `SetBlackboard`/`UnsetBlackboard`, script writes, monitor online edits, and `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` / `clear_blackboard` / `restore_blackboard` — emits `BlackboardChanged`.
 
 ### 8.2 Shared Queue Nodes
 
@@ -1192,7 +1206,7 @@ factory.load_test_node_substitutions(json)?;
 - Scripts use native Rhai syntax: `let` declares variables, `=`/compound assignments update existing variables, strings use double quotes, `if` expressions replace ternaries, `//` and `/* ... */` comments are supported, and built-in helpers `abs`/`min`/`max`/`int`/`double`/`string` are retained.
 - Script-referenced variables are preloaded from the blackboard/environment (including enum constants) and changed or new variables are written back; existing blackboard entry types never change.
 - Rhai booleans map to `Int(1)`/`Int(0)` at the `ScriptValue` boundary; existing blackboard `bool` entries are read as `0`/`1` and accept writes of `0`/`1`.
-- Script writes to the blackboard emit `BlackboardChanged` observer events.
+- Script writes go through the tracked `BlackboardMut` guard and emit `BlackboardChanged` immediately per successful assignment (in assignment order); standalone `BlackboardEnv::new(&mut Blackboard)` still records changes for `take_changes()`, while script nodes use `BlackboardEnv::from_guard` / `with_enums_from_guard`.
 - The `Precondition` decorator's `if`/`else` ports support both literals and `{key}` blackboard pointers:
   the script or status string pointed to is read on every tick (re-parsed when the script changes); after the child completes it is reset as upstream does.
   In Rust, use `with_condition_key("cond_script")` / `with_else_key("fallback_status")`.
@@ -1408,6 +1422,8 @@ Wire format example:
     "condition": { "kind": "node_state", "node": 2, "state": "success" } } }
 ```
 
+All successful blackboard writes — including `blackboard_mut()` guards, ports, built-ins, script writes, monitor online edits, and `Tree` blackboard methods — emit `BlackboardChanged`, so the monitor mirror follows every write after the observer is attached. `set_blackboard_snapshot` is still useful for entries written before attaching (or when not observing from build time).
+
 Optional configuration:
 
 - **Recording/replay**: `monitor.start_recording()` / `stop_recording()` / `recorded_events()`;
@@ -1419,7 +1435,7 @@ Optional configuration:
 - **Heartbeat/timeout**: `with_heartbeat_interval(duration)` periodically sends `heartbeat`;
   `with_handshake_timeout(duration)` limits the entire TLS / WebSocket / `Hello` handshake time (default 10 seconds,
   non-zero lower bound 1ms); the send path has a 10-second write timeout.
-- **Custom type codecs**: implement `MonitorValueCodec`, or use `monitor.register_json_value_codec::<T>()`.
+- **Custom type codecs**: implement `MonitorValueCodec`, or use `monitor.register_json_value_codec::<T>()`; `MonitorValueCodec::set_in_blackboard` takes `&mut BlackboardMut<'_>` and writes through the guard (the guard emits the event; the returned event is only used for the unattached-mirror fallback).
 - **Server security**: loopback by default; non-loopback requires a token; cross-site
   WebSocket requests with an `Origin` header are rejected by default, and browser access must be explicitly allowed with `with_allowed_origins([...])`;
   defaults are a maximum of 64 concurrent connections (`with_max_connections`) and a maximum inbound message size of 1 MiB (`with_max_message_size`); breakpoints and pending command queues
@@ -1841,6 +1857,7 @@ cargo test -p playact2-xml --test upstream_examples
 - **`json:` port literals**: `parse_port_text` routes `json:<payload>` to `PortValue::from_port_json` (default falls back to `from_port_str`), so built-ins like `json:42` work and custom types can override `from_port_json` for JSON payloads such as `json:{"x":9,"y":10}`.
 - **Blackboard/tree JSON export/import**: `playact2-config` offers the typed-envelope `BlackboardJsonCodec` (`{"__type","value"}`, custom converters) and BehaviorTree.CPP-compatible plain-JSON helpers `export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`. Tree JSON uses one entry keyed by tree ID because playact2 has a single shared blackboard.
 - **Subscription lifetime**: `Input::subscribe`/`InOut::subscribe`/`Blackboard::subscribe_key` are bound to the entry: `unset`/`remove`/`clear` notifies `None` and then drops the subscription, so a re-created entry is not observed; `Blackboard::subscribe_entry` (blackboard-wide) keeps receiving events.
+- **Upgrading to unified blackboard events (`BlackboardMut`)**: `NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` now return `BlackboardMut<'_>`; reads still work via `Deref`, and mutations (`set`, `set_view`, `remove`, `unset`, `clear`, `copy_entry`) emit exactly one `BlackboardChanged`. Remove manual `ctx.notify(ObserverEvent::BlackboardChanged(...))` calls (they would duplicate events). Custom `NodeContext` implementations return `BlackboardMut::tracked(...)` or `BlackboardMut::untracked(...)`; custom `MonitorValueCodec::set_in_blackboard` implementations take `&mut BlackboardMut<'_>`; standalone `BlackboardEnv::new(&mut Blackboard)` remains (recording changes for `take_changes()`), while script nodes use `BlackboardEnv::from_guard` / `with_enums_from_guard`. Script events are now immediate per write, and monitor online edits emit before their audit/command result.
 - **Upstream XML without `BehaviorTree ID` / multiple trees without `main_tree_to_execute` / subtree registration from separate files?** Use the opt-in
   `with_anonymous_trees()`, `with_main_tree(id)`, and `with_runtime_subtrees()` respectively.
 - **XML remote `<include>` / XSD**: `IncludeResolver` and `XmlValidator` extension points are provided, plus built-in `verify_xml` (reports `Error at line N:`), `write_tree_xsd`, and `write_tree_schematron`; there is no built-in network download loader.

@@ -78,7 +78,7 @@ Both share `EntryUpdatedDecorator` logic; the only difference is the return valu
   For custom types, use a `{source_key}` pointer copy.
 - No dynamic conversion via `BT::Any`; writes are still subject to blackboard type locks.
 - `sequence_id` is a blackboard-wide globally incrementing counter (no underlying per-entry information is exposed beyond the API).
-- This implementation additionally sends `BlackboardChanged` events to observers (upstream has no corresponding observer event model).
+- This implementation additionally sends `BlackboardChanged` events to observers (upstream has no corresponding observer event model); both nodes write through the guarded `BlackboardMut` path.
 
 ## Tests
 
