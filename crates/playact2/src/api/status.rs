@@ -51,7 +51,9 @@ impl From<Status> for NodeState {
 
 /// Result of the engine calling a child node (`NodeContext::tick_child`).
 ///
-/// Nodes themselves can only return [`Status`]; `Skipped` is produced only by an engine guard short-circuit.
+/// Nodes themselves can only return [`Status`]; `Skipped` originates from an engine guard
+/// short-circuit and propagates upward through composites. Built-in nodes may also return it
+/// directly (e.g. `SkipUnlessUpdated`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TickOutcome {
