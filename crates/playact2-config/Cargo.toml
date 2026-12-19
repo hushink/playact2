@@ -9,7 +9,7 @@ repository.workspace = true
 description = "JSON, YAML, TOML, and RON tree definition loaders/writers for playact2"
 
 [dependencies]
-playact2 = { version = "0.0.4", path = "../playact2" }
+playact2 = { version = "0.0.5", path = "../playact2" }
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
