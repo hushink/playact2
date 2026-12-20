@@ -110,6 +110,7 @@ Common examples (run from the repository root):
 | Game battle commander | `cargo run -p playact2 --example battle_commander` | `ReactiveFallback` priority AI, typed ports, turn-based battle |
 | Decision/execution split | `cargo run -p playact2 --example decision_execution_split` | `AsyncNodeAdapter` + `ThreadExecutor` long-running/delayed tasks, preemption, cooperative cancellation |
 | Simple async decision | `cargo run -p playact2 --example simple_async_decision` | Minimal non-blocking tick loop with background executor task and decision/execution separation |
+| Safe tokio decision/execution | `cargo run -p playact2 --example tokio_decision_execution` | Tokio runtime `Handle` injection, generation-guarded channels, cancellation, and paused-time test |
 | Composite nodes | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | Decorator nodes | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | Subtrees | `cargo run -p playact2-xml --example subtree_usage` | Multi-tree XML, port remapping, subtree boundaries and reports |

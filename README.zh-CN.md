@@ -110,6 +110,7 @@ fn main() -> Result<(), Error> {
 | 游戏战斗指挥 | `cargo run -p playact2 --example battle_commander` | `ReactiveFallback` 优先级 AI、强类型端口与回合制战斗 |
 | 决策与执行分离 | `cargo run -p playact2 --example decision_execution_split` | `AsyncNodeAdapter` + `ThreadExecutor` 长时/延迟任务、抢占与协作式取消 |
 | 简单异步决策 | `cargo run -p playact2 --example simple_async_decision` | 最简非阻塞 tick 循环：后台执行任务与决策/执行分离 |
+| 安全 tokio 决策/执行 | `cargo run -p playact2 --example tokio_decision_execution` | 显式注入 tokio runtime `Handle`、generation 防旧结果、取消与 paused-time 测试 |
 | 组合节点 | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | 装饰节点 | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | 子树 | `cargo run -p playact2-xml --example subtree_usage` | 多树 XML、端口重映射、子树边界与报告 |

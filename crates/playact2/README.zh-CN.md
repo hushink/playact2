@@ -98,6 +98,7 @@ done = Some(true)
 | `cargo run -p playact2 --example battle_commander` | 游戏战斗指挥案例：`ReactiveFallback` 优先级 AI 与回合制战斗 |
 | `cargo run -p playact2 --example decision_execution_split` | 决策/执行分离：长时/延迟任务、抢占与协作式取消 |
 | `cargo run -p playact2 --example simple_async_decision` | 最简非阻塞 tick 循环：`ThreadExecutor` 后台任务、`async_action_fn` 轮询与黑板驱动的决策/执行分离 |
+| `cargo run -p playact2 --example tokio_decision_execution` | 安全 tokio 决策/执行分离：显式注入 runtime `Handle`、带 generation 的 channel 结果、取消与 paused-time 确定性测试 |
 
 ## 文档
 
