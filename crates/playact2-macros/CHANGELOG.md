@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/hushink/playact2/compare/playact2-macros-v0.0.6...playact2-macros-v0.0.7) - 2026-12-20
+
+### Added
+
+- [**breaking**] update PLAYACT XML format, observer showcase, and examples
+
 ## [0.0.4](https://github.com/hushink/playact2/compare/playact2-macros-v0.0.3...playact2-macros-v0.0.4) - 2026-12-18
 
 ### Added
