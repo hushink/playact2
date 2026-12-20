@@ -115,7 +115,7 @@ fn runtime_subtree_remapping_rewrites_condition_scripts() {
 #[test]
 fn xml_subtree_expansion_rewrites_script_node_and_condition_keys() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <SubTree ID="Setter" result="{out}" flag="{input_flag}" />
@@ -155,7 +155,7 @@ fn xml_subtree_expansion_rewrites_script_node_and_condition_keys() {
 #[test]
 fn xml_condition_attributes_and_nested_subtrees_compose_remapping() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <SubTree ID="Outer" out="{out}" flag="{input_flag}" />
   </BehaviorTree>
@@ -193,7 +193,7 @@ fn xml_condition_attributes_and_nested_subtrees_compose_remapping() {
 #[test]
 fn xml_literal_remapping_leaves_script_keys_unchanged() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <SubTree ID="Lit" result="5" />
   </BehaviorTree>

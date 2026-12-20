@@ -4,7 +4,7 @@ use playact2_xml::XmlLoader;
 #[test]
 fn load_document_returns_main_and_other_behavior_trees() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <SubTree ID="Sub"/>
@@ -57,12 +57,12 @@ fn load_document_file_resolves_relative_includes() {
     let main_path = dir.join("main.xml");
     std::fs::write(
         &sub_path,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Sub"><AlwaysSuccess/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Sub"><AlwaysSuccess/></BehaviorTree></root>"#,
     )
     .unwrap();
     std::fs::write(
         &main_path,
-        r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+        r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <include path="sub.xml"/>
   <BehaviorTree ID="Main"><AlwaysFailure/></BehaviorTree>
   <BehaviorTree ID="Other"><SubTree ID="Sub"/></BehaviorTree>

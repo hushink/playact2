@@ -24,7 +24,7 @@ use playact2::*;
 struct MoveTo {
     #[port(input, required = true, description = "Target id")]
     target: Input<u32>,
-    #[port(output, default = "false")]
+    #[port(output)]
     done: Output<bool>,
 }
 
@@ -67,7 +67,7 @@ cargo run -p playact2 --example quick_start
 |---|---|
 | `input` / `output` / `inout` | 端口方向（三选一，必填） |
 | `required = true\|false` | 是否必填，默认 `true` |
-| `default = "..."` | 默认值 |
+| `default = "..."` | 默认值（仅用于 input/inout 端口；output 端口编译期拒绝） |
 | `description = "..."` | 端口描述 |
 | `convertible` | 允许字符串端口转换 |
 

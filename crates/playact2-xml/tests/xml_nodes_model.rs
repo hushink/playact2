@@ -131,7 +131,7 @@ fn write_nodes_model_xml_roundtrips_through_load_models() {
     let models = factory.node_models();
 
     let xml = write_nodes_model_xml(&factory).unwrap();
-    assert!(xml.contains("<root BTCPP_format=\"4\">"), "{xml}");
+    assert!(xml.contains("<root PLAYACT_format=\"1\">"), "{xml}");
     assert!(xml.contains("<TreeNodesModel>"), "{xml}");
     assert!(xml.contains("<Action ID=\"MoveTo\">"), "{xml}");
     assert!(xml.contains("<Condition ID=\"IsReady\">"), "{xml}");
@@ -150,7 +150,7 @@ fn write_nodes_model_xml_roundtrips_through_load_models() {
 
 #[test]
 fn load_models_accepts_full_documents_and_rejects_invalid_root() {
-    let full = r#"<root BTCPP_format="4">
+    let full = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
   <TreeNodesModel>
     <Action ID="Custom"><input_port name="x" default="1" /></Action>
@@ -163,19 +163,19 @@ fn load_models_accepts_full_documents_and_rejects_invalid_root() {
     assert!(XmlLoader::new().load_models("<nope/>").is_err());
     assert!(
         XmlLoader::new()
-            .load_models(r#"<root BTCPP_format="3"><TreeNodesModel/></root>"#)
+            .load_models(r#"<root PLAYACT_format="3"><TreeNodesModel/></root>"#)
             .is_err()
     );
     assert!(
         XmlLoader::new()
             .load_models(
-                r#"<root BTCPP_format="4"><TreeNodesModel><Action ID="A"/></TreeNodesModel><TreeNodesModel><Action ID="B"/></TreeNodesModel></root>"#
+                r#"<root PLAYACT_format="1"><TreeNodesModel><Action ID="A"/></TreeNodesModel><TreeNodesModel><Action ID="B"/></TreeNodesModel></root>"#
             )
             .is_err()
     );
     assert!(
         XmlLoader::new()
-            .load_models(r#"<root BTCPP_format="4"><Unknown/></root>"#)
+            .load_models(r#"<root PLAYACT_format="1"><Unknown/></root>"#)
             .is_err()
     );
 }

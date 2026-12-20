@@ -97,6 +97,7 @@ done = Some(true)
 | `cargo run -p playact2 --example runtime_features` | 注入时钟、观察者、运行期 Guard/Hook、快照/备份恢复、可中断 sleep |
 | `cargo run -p playact2 --example battle_commander` | 游戏战斗指挥案例：`ReactiveFallback` 优先级 AI 与回合制战斗 |
 | `cargo run -p playact2 --example decision_execution_split` | 决策/执行分离：长时/延迟任务、抢占与协作式取消 |
+| `cargo run -p playact2 --example simple_async_decision` | 最简非阻塞 tick 循环：`ThreadExecutor` 后台任务、`async_action_fn` 轮询与黑板驱动的决策/执行分离 |
 
 ## 文档
 

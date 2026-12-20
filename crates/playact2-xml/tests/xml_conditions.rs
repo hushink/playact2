@@ -4,7 +4,7 @@ use playact2_xml::{XmlLoader, write_xml};
 #[test]
 fn opt_in_loader_parses_condition_attributes_in_canonical_order() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="M">
+<root PLAYACT_format="1" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <AlwaysSuccess name="a" foo="bar"
       _onStart="s" _onlyIf="o" _failureIf="f" _post="p"
@@ -42,7 +42,7 @@ fn opt_in_loader_parses_condition_attributes_in_canonical_order() {
         ]
     );
 
-    let unknown = r#"<root BTCPP_format="4" main_tree_to_execute="M"><BehaviorTree ID="M"><AlwaysSuccess _bogus="x"/></BehaviorTree></root>"#;
+    let unknown = r#"<root PLAYACT_format="1" main_tree_to_execute="M"><BehaviorTree ID="M"><AlwaysSuccess _bogus="x"/></BehaviorTree></root>"#;
     let err = XmlLoader::new()
         .with_script_conditions()
         .load(unknown)
@@ -53,7 +53,7 @@ fn opt_in_loader_parses_condition_attributes_in_canonical_order() {
 #[test]
 fn opt_in_loader_preserves_subtree_condition_attributes_on_wrapper() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <SubTree ID="Sub" name="call" target="{x}" _failureIf="flag == 1" />
   </BehaviorTree>
@@ -136,7 +136,7 @@ fn opt_in_xml_conditions_work_end_to_end_with_script_compiler() {
     use playact2_script::ScriptConditionCompiler;
 
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="M">
+<root PLAYACT_format="1" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <AlwaysSuccess _failureIf="x == 1" _onFailure="let res = &quot;failed&quot;" />
   </BehaviorTree>

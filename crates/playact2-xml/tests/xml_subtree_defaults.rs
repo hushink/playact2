@@ -28,7 +28,7 @@ fn port<'a>(node: &'a NodeDef, name: &str) -> Option<&'a str> {
 
 #[test]
 fn subtree_model_defaults_fill_missing_remaps_and_explicit_wins() {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <TreeNodesModel>
     <SubTree ID="Child">
       <input_port name="in_value" default="42" />
@@ -71,7 +71,7 @@ fn subtree_model_defaults_fill_missing_remaps_and_explicit_wins() {
 
 #[test]
 fn subtree_autoremap_keeps_identity_mapping_and_skips_defaults() {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <TreeNodesModel>
     <SubTree ID="Child">
       <input_port name="in_value" default="42" />
@@ -108,7 +108,7 @@ fn subtree_autoremap_keeps_identity_mapping_and_skips_defaults() {
 
 #[test]
 fn empty_model_default_is_preserved_and_written() {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <TreeNodesModel>
     <SubTree ID="Child">
       <input_port name="note" default="" />

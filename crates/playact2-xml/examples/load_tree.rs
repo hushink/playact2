@@ -6,7 +6,7 @@ use playact2::{Factory, Key, NodeState};
 use playact2_xml::{XmlLoader, XmlWriter};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <SubTree ID="Init"/>

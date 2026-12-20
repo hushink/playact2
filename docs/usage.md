@@ -676,7 +676,7 @@ let def = TreeDefinition::new(
 ```
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <ParallelAll max_failures="1">
@@ -903,7 +903,7 @@ Full source: [`crates/playact2-xml/examples/load_tree.rs`](../crates/playact2-xm
 for rule details, see [`docs/design/xml-loader.md`](design/xml-loader.md).
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence name="root">
       <SubTree ID="Init" target="{mission_target}"/>
@@ -938,7 +938,7 @@ let xml = XmlWriter::new()
 
 Supported points:
 
-- `BTCPP_format="4"` validation, XML default/prefixed namespaces, and ignoring metadata attributes such as `_description`/`_fullpath`/`_uid`.
+- `PLAYACT_format="1"` validation, XML default/prefixed namespaces, and ignoring metadata attributes such as `_description`/`_fullpath`/`_uid`.
 - `<include path="..."/>` is resolved relative to the containing file's directory by default; a pluggable `IncludeResolver` supports remote/custom sources.
 - `<SubTree ID="Sub" port="{x}">` port remapping is expanded at load time.
 - `<TreeNodesModel>` model parsing: `loader.load_models(xml)` / `load_models_file(path)`;
@@ -999,7 +999,7 @@ Full source: [`crates/playact2-xml/examples/subtree_usage.rs`](../crates/playact
 ### 11.1 XML Subtrees + Port Remapping
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <SetBlackboard value="北门" output_key="mission_target"/>
@@ -1042,7 +1042,7 @@ Full source: [`crates/playact2-xml/examples/nested_subtree_usage.rs`](../crates/
 (`cargo run -p playact2-xml --example nested_subtree_usage`)
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <TreeNodesModel>
     <SubTree ID="Mission">
       <input_port name="target" default="{mission_target}"/>
@@ -1173,7 +1173,7 @@ factory.register_script_nodes(Some(Arc::clone(&enums)))?; // Script/ScriptCondit
 factory.set_script_condition_compiler_with_functions(Some(enums), Some(functions));
 
 // Enable _failureIf/_successIf/_skipIf/_while/_onlyIf/_onStart/_onSuccess/_onFailure/_onHalted/_post in XML:
-let xml = r#"<root BTCPP_format="4" main_tree_to_execute="M">
+let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <Sequence>
       <AlwaysSuccess _failureIf="x == 0" _onSuccess="let ok = 1"/>
@@ -1233,7 +1233,7 @@ factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
 **2) XML configuration (must explicitly enable `with_script_conditions()`)**
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <!-- Skip before activation; _onStart runs only if not short-circuited -->
@@ -1819,6 +1819,7 @@ All examples can be compiled and run independently (`cargo run -p <crate> --exam
 | [`quick_start`](../crates/playact2/examples/quick_start.rs) | `playact2` · `cargo run -p playact2 --example quick_start` | `#[derive(BTNode)]`, blackboard input/output, `seq()` |
 | [`battle_commander`](../crates/playact2/examples/battle_commander.rs) | `playact2` · `cargo run -p playact2 --example battle_commander` | Game battle command: priority decisions, strongly typed port nodes, turn-based simulation and logging |
 | [`decision_execution_split`](../crates/playact2/examples/decision_execution_split.rs) | `playact2` · `cargo run -p playact2 --example decision_execution_split` | Decision/execution separation: `AsyncNodeAdapter` + `ThreadExecutor` long-running tasks, delayed tasks, alert preemption, and cooperative cancellation |
+| [`simple_async_decision`](../crates/playact2/examples/simple_async_decision.rs) | `playact2` · `cargo run -p playact2 --example simple_async_decision` | Minimal non-blocking tick loop: background `ThreadExecutor` task, `async_action_fn` polling, and blackboard-driven decision/execution separation |
 | [`composite_nodes`](../crates/playact2/examples/composite_nodes.rs) | `playact2` · `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | [`decorator_nodes`](../crates/playact2/examples/decorator_nodes.rs) | `playact2` · `cargo run -p playact2 --example decorator_nodes` | Inverter/Force*/Repeat/Retry/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | [`simple_nodes`](../crates/playact2/examples/simple_nodes.rs) | `playact2` · `cargo run -p playact2 --example simple_nodes` | Closure nodes, `SimplePorts`, `{key}` pointers, `Factory` instantiation |

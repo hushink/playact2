@@ -1,9 +1,12 @@
 //! Graphviz (DOT) export observer.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-use playact2::{NodeKind, NodeState, Observer, ObserverEvent, TreeSnapshot};
+use petgraph::stable_graph::StableGraph;
+use petgraph::visit::{EdgeRef, IntoEdgeReferences};
+use playact2::{NodeState, Observer, ObserverEvent, TreeSnapshot};
 
 /// Observer that exports the tree as a Graphviz DOT file, rewriting it whenever the structure or a node state changes.
 pub struct GraphvizObserver {
@@ -24,24 +27,30 @@ impl GraphvizObserver {
         }
     }
 
-    /// Renders a tree snapshot as a Graphviz DOT graph with node kinds as shapes and states as colors.
+    /// Renders a tree snapshot as a Graphviz DOT graph with unified ellipse nodes, single-line
+    /// name labels, and state fill colors (idle nodes stay white with a black outline).
     pub fn to_dot(snapshot: &TreeSnapshot) -> String {
-        let mut out = String::from("digraph playact2 {\n  rankdir=TB;\n");
-        for node in &snapshot.nodes {
-            out.push_str(&format!(
-                "  n{} [label=\"{}\\n{}\\n{}\", shape={}, style=filled, fillcolor=\"{}\"];\n",
-                node.id.raw(),
-                escape_dot(&node.name),
-                kind_label(node.kind),
-                state_label(node.state),
-                kind_shape(node.kind),
-                state_color(node.state),
-            ));
-        }
-        for node in &snapshot.nodes {
-            for child in &node.children {
-                out.push_str(&format!("  n{} -> n{};\n", node.id.raw(), child.raw()));
+        let graph = snapshot_graph(snapshot);
+        let mut out = String::from(
+            "digraph playact2 {\n  rankdir=TB;\n  nodesep=0.4;\n  ranksep=0.6;\n  node [shape=ellipse, fontsize=12];\n  edge [arrowsize=0.7];\n",
+        );
+        for index in graph.node_indices() {
+            let node = graph[index];
+            let label = escape_dot(&node.name);
+            match state_fill(node.state) {
+                Some(fill) => out.push_str(&format!(
+                    "  n{} [label=\"{label}\", style=filled, fillcolor=\"{fill}\"];\n",
+                    node.id.raw(),
+                )),
+                None => out.push_str(&format!("  n{} [label=\"{label}\"];\n", node.id.raw())),
             }
+        }
+        for edge in graph.edge_references() {
+            out.push_str(&format!(
+                "  n{} -> n{};\n",
+                graph[edge.source()].id.raw(),
+                graph[edge.target()].id.raw()
+            ));
         }
         out.push_str("}\n");
         out
@@ -75,7 +84,11 @@ impl Observer for GraphvizObserver {
         let Some(snapshot) = self.snapshot.as_mut() else {
             return;
         };
-        if let Some(node) = snapshot.nodes.iter_mut().find(|node| node.id == change.node) {
+        if let Some(node) = snapshot
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == change.node)
+        {
             node.state = change.new;
             self.dirty = true;
         }
@@ -92,6 +105,25 @@ impl Observer for GraphvizObserver {
     }
 }
 
+fn snapshot_graph(snapshot: &TreeSnapshot) -> StableGraph<&playact2::NodeSnapshot, ()> {
+    let mut graph = StableGraph::new();
+    let mut index_by_id = HashMap::with_capacity(snapshot.nodes.len());
+    for node in &snapshot.nodes {
+        index_by_id.insert(node.id, graph.add_node(node));
+    }
+    for node in &snapshot.nodes {
+        let Some(&source) = index_by_id.get(&node.id) else {
+            continue;
+        };
+        for child in &node.children {
+            if let Some(&target) = index_by_id.get(child) {
+                graph.add_edge(source, target, ());
+            }
+        }
+    }
+    graph
+}
+
 fn escape_dot(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -106,40 +138,12 @@ fn escape_dot(text: &str) -> String {
     out
 }
 
-fn kind_label(kind: NodeKind) -> &'static str {
-    match kind {
-        NodeKind::Action => "Action",
-        NodeKind::Condition => "Condition",
-        NodeKind::Decorator => "Decorator",
-        NodeKind::Control => "Control",
-    }
-}
-
-fn kind_shape(kind: NodeKind) -> &'static str {
-    match kind {
-        NodeKind::Action => "box",
-        NodeKind::Condition => "diamond",
-        NodeKind::Decorator => "trapezium",
-        NodeKind::Control => "ellipse",
-    }
-}
-
-fn state_label(state: NodeState) -> &'static str {
+fn state_fill(state: NodeState) -> Option<&'static str> {
     match state {
-        NodeState::Idle => "IDLE",
-        NodeState::Running => "RUNNING",
-        NodeState::Success => "SUCCESS",
-        NodeState::Failure => "FAILURE",
-        NodeState::Skipped => "SKIPPED",
-    }
-}
-
-fn state_color(state: NodeState) -> &'static str {
-    match state {
-        NodeState::Idle => "white",
-        NodeState::Running => "yellow",
-        NodeState::Success => "green",
-        NodeState::Failure => "red",
-        NodeState::Skipped => "gray",
+        NodeState::Idle => None,
+        NodeState::Running => Some("yellow"),
+        NodeState::Success => Some("green"),
+        NodeState::Failure => Some("red"),
+        NodeState::Skipped => Some("gray"),
     }
 }

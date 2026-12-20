@@ -45,7 +45,7 @@ fn meta(elapsed_ms: u64) -> EventMeta {
 #[test]
 fn file_logger2_writes_btlog_header_and_transitions_roundtrip() {
     let xml =
-        "<root BTCPP_format=\"4\"><BehaviorTree ID=\"Main\"><AlwaysSuccess/></BehaviorTree></root>";
+        "<root PLAYACT_format=\"1\"><BehaviorTree ID=\"Main\"><AlwaysSuccess/></BehaviorTree></root>";
     let buffer = SharedBuffer::default();
     let mut logger = FileLogger2::new(buffer.clone(), xml);
     Observer::on_event_with_meta(

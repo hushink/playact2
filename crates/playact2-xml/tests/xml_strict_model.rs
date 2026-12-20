@@ -31,7 +31,7 @@ fn port<'a>(node: &'a NodeDef, name: &str) -> Option<&'a str> {
 
 fn model(ports: &str) -> String {
     format!(
-        r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+        r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <TreeNodesModel>
     <SubTree ID="Child">
       {ports}
@@ -79,7 +79,7 @@ fn strict_loader_rejects_missing_mandatory_ports() {
 
 #[test]
 fn strict_loader_accepts_remaps_defaults_and_autoremap() {
-    let explicit = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let explicit = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <TreeNodesModel>
     <SubTree ID="Child">
       <input_port name="in_value" />
@@ -109,7 +109,7 @@ fn strict_loader_accepts_remaps_defaults_and_autoremap() {
     assert_eq!(port(node, "out"), Some(""));
     assert_eq!(port(node, "state"), Some("idle"));
 
-    let autoremap = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let autoremap = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <TreeNodesModel>
     <SubTree ID="Child">
       <input_port name="in_value" />

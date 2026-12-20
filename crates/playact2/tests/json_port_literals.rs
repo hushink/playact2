@@ -68,6 +68,38 @@ impl Node for MovePoint {
     }
 }
 
+#[derive(BTNode)]
+#[node(name = "JsonBuiltinDefaults", kind = "action")]
+struct JsonBuiltinDefaults {
+    #[port(input, default = "json:42")]
+    count: Input<u32>,
+    #[port(input, default = "json:true")]
+    flag: Input<bool>,
+}
+
+impl Node for JsonBuiltinDefaults {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        assert_eq!(self.count.get(ctx)?, 42);
+        assert!(self.flag.get(ctx)?);
+        Ok(Status::Success)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+
+#[test]
+fn derived_builtin_json_defaults_use_port_text_conversion() {
+    let node = JsonBuiltinDefaults::from_port_values(&[]).unwrap();
+    assert_eq!(node.count.default_value(), Some(&42));
+    assert_eq!(node.flag.default_value(), Some(&true));
+}
+
 #[test]
 fn parse_port_text_routes_json_prefix_to_from_port_json() {
     assert_eq!(

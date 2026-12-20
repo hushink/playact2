@@ -13,7 +13,7 @@ fn writer_default_namespace_round_trips_through_loader() {
         .unwrap();
     assert!(
         xml.contains(
-            "<root BTCPP_format=\"4\" xmlns=\"urn:playact2:test\" main_tree_to_execute=\"Main\">"
+            "<root PLAYACT_format=\"1\" xmlns=\"urn:playact2:test\" main_tree_to_execute=\"Main\">"
         ),
         "{xml}"
     );
@@ -29,7 +29,7 @@ fn writer_node_models_supports_default_namespace() {
         .write_node_models(&[models])
         .unwrap();
     assert!(
-        xml.contains("<root BTCPP_format=\"4\" xmlns=\"urn:playact2:models\">"),
+        xml.contains("<root PLAYACT_format=\"1\" xmlns=\"urn:playact2:models\">"),
         "{xml}"
     );
 }

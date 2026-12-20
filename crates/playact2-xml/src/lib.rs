@@ -1,6 +1,6 @@
 //! BehaviorTree.CPP v4-compatible XML loader and writer for playact2.
 //!
-//! Reads `<root BTCPP_format="4" main_tree_to_execute="...">` documents:
+//! Reads `<root PLAYACT_format="1" main_tree_to_execute="...">` documents:
 //! - `<BehaviorTree ID="...">` tree definitions (multiple allowed);
 //! - `<include path="..."/>` recursive inclusion (defaults to resolving relative to the including file's directory; cyclic includes are skipped automatically;
 //!   inject a custom [`IncludeResolver`] via [`XmlLoader::with_include_resolver`]);
@@ -444,16 +444,16 @@ impl ParseContext {
                 "expected root element <root>, found <{root_tag}>"
             )));
         }
-        match root.attribute("BTCPP_format") {
-            Some("4") => {}
+        match root.attribute("PLAYACT_format") {
+            Some("1") => {}
             Some(other) => {
                 return Err(LoaderError::new(format!(
-                    "unsupported BTCPP_format=\"{other}\"; expected BTCPP_format=\"4\""
+                    "unsupported PLAYACT_format=\"{other}\"; expected PLAYACT_format=\"1\""
                 )));
             }
             None => {
                 return Err(LoaderError::new(
-                    "missing BTCPP_format attribute; expected BTCPP_format=\"4\"",
+                    "missing PLAYACT_format attribute; expected PLAYACT_format=\"1\"",
                 ));
             }
         }
@@ -602,6 +602,7 @@ impl ParseContext {
                 }
                 let attr_port_description = child
                     .attribute("description")
+                    .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .map(ToString::to_string);
                 let description = match (attr_port_description, trimmed_text(&child)) {
@@ -1119,6 +1120,11 @@ fn parse_node_attributes(
                     )));
                 }
                 registration_name = Some(attr.value().to_string());
+            }
+            "ID" => {
+                return Err(LoaderError::new(format!(
+                    "attribute [ID] is not allowed on <{tag}>"
+                )));
             }
             "name" => {
                 if name_validation {

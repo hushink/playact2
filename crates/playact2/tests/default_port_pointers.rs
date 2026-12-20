@@ -160,6 +160,34 @@ fn configure_input_explicit_literal_overrides_manifest_pointer_default() {
     assert_eq!(input.get(&ctx).unwrap(), 9);
 }
 
+#[derive(BTNode)]
+#[node(name = "RootDefaultPorts", kind = "action")]
+struct RootDefaultPorts {
+    #[port(input, default = "{@global_point}")]
+    point: Input<u32>,
+}
+
+impl Node for RootDefaultPorts {
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        self.point.get(ctx)?;
+        Ok(Status::Success)
+    }
+
+    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Action
+    }
+}
+
+#[test]
+fn pointer_default_with_root_prefix_uses_canonical_key() {
+    let node = RootDefaultPorts::from_port_values(&[]).unwrap();
+    assert_eq!(node.point.key().name(), "global_point");
+}
+
 fn port(name: &str, value: &str) -> PortValueDef {
     PortValueDef {
         port: name.to_string(),

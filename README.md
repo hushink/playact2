@@ -94,7 +94,7 @@ See the [usage guide](docs/usage.md) for the full walkthrough.
 | `playact2-logger` | Event loggers, audit, statistics, and offline replay | [crates/playact2-logger/README.md](crates/playact2-logger/README.md) |
 | `playact2-tracing` | `tracing`-based Observer (tick span and structured events) | [crates/playact2-tracing/README.md](crates/playact2-tracing/README.md) |
 | `playact2-graphviz` | Graphviz (DOT) export Observer | [crates/playact2-graphviz/README.md](crates/playact2-graphviz/README.md) |
-| `playact2-visualizer` | Live tree visualizer Observer (terminal, HTML file, browser SSE; feature-gated) | [crates/playact2-visualizer/README.md](crates/playact2-visualizer/README.md) |
+| `playact2-visualizer` | Live tree visualizer Observer (terminal, interactive HTML file, browser WebSocket; feature-gated) | [crates/playact2-visualizer/README.md](crates/playact2-visualizer/README.md) |
 
 ## Documentation and examples
 
@@ -109,13 +109,14 @@ Common examples (run from the repository root):
 | Getting started | `cargo run -p playact2 --example quick_start` | Derived node, blackboard ports, `seq()` |
 | Game battle commander | `cargo run -p playact2 --example battle_commander` | `ReactiveFallback` priority AI, typed ports, turn-based battle |
 | Decision/execution split | `cargo run -p playact2 --example decision_execution_split` | `AsyncNodeAdapter` + `ThreadExecutor` long-running/delayed tasks, preemption, cooperative cancellation |
+| Simple async decision | `cargo run -p playact2 --example simple_async_decision` | Minimal non-blocking tick loop with background executor task and decision/execution separation |
 | Composite nodes | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | Decorator nodes | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | Subtrees | `cargo run -p playact2-xml --example subtree_usage` | Multi-tree XML, port remapping, subtree boundaries and reports |
 | Nested subtrees (XML) | `cargo run -p playact2-xml --example nested_subtree_usage` | Three-level `<SubTree>` nesting, model default ports, layer-by-layer remapping |
 | Nested subtrees (code) | `cargo run -p playact2 --example nested_subtree` | Pure-Rust three-level `SubTreeRef` nesting, model default ports, layer-by-layer remapping |
-| Graphviz export preview | `cargo run -p playact2-graphviz --example preview` | Writes and prints a DOT graph with node kind shapes and live state colors |
-| Visualizer preview | `cargo run -p playact2-visualizer --features browser --example preview` | Terminal/HTML-file/browser SSE visualizer backends (swap `browser` for `terminal` or `file`) |
+| Graphviz export preview | `cargo run -p playact2-graphviz --example preview` | Writes and prints a DOT graph of the 27-node tactical showcase with unified ellipse nodes and live state fill colors |
+| Visualizer preview | `cargo run -p playact2-visualizer --features browser --example preview` | Interactive dark graph over WebSocket (and terminal/file backends) ticking the same 27-node showcase; swap `browser` for `terminal` or `file` |
 
 ## Intentional differences from upstream
 

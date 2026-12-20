@@ -24,7 +24,7 @@ fn expect_err(xml: &str, needle: &str) {
 
 #[test]
 fn loader_parses_tree_nodes_model_entries() {
-    let xml = r#"<root BTCPP_format="4">
+    let xml = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
   <TreeNodesModel>
     <Action ID="CustomAct">
@@ -128,7 +128,7 @@ fn loader_rejects_invalid_tree_nodes_model() {
         ),
     ] {
         let xml = format!(
-            r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>{model}</root>"#
+            r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>{model}</root>"#
         );
         expect_err(&xml, needle);
     }
@@ -136,7 +136,7 @@ fn loader_rejects_invalid_tree_nodes_model() {
 
 #[test]
 fn writer_roundtrips_models_and_escapes_text() {
-    let xml = r#"<root BTCPP_format="4">
+    let xml = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
   <TreeNodesModel>
     <Action ID="CustomAct">
@@ -194,7 +194,7 @@ fn writer_roundtrips_models_and_escapes_text() {
 
 #[test]
 fn subtree_model_survives_subtree_extraction_roundtrip() {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <TreeNodesModel>
     <SubTree ID="MySub">
       <input_port name="x" default="42" />

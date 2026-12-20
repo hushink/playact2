@@ -62,7 +62,7 @@ fn factory_with_move_to() -> Factory {
 #[test]
 fn write_xml_round_trips_simple_tree() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence name="root">
       <MoveTo name="move" target="{goal}" speed="1.5" />
@@ -74,7 +74,7 @@ fn write_xml_round_trips_simple_tree() {
     let def = XmlLoader::new().load(xml).unwrap();
     let written = XmlWriter::new().write(&def).unwrap();
     assert_eq!(write_xml(&def).unwrap(), written);
-    assert!(written.contains("BTCPP_format=\"4\""));
+    assert!(written.contains("PLAYACT_format=\"1\""));
     assert!(written.contains("main_tree_to_execute=\"Main\""));
     assert!(written.contains("<BehaviorTree ID=\"Main\">"));
 
@@ -85,7 +85,7 @@ fn write_xml_round_trips_simple_tree() {
 #[test]
 fn write_xml_extracts_subtrees_and_round_trips() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence name="root">
       <SubTree ID="Move" name="move_sub" target="{goal}" />
@@ -111,7 +111,7 @@ fn write_xml_extracts_subtrees_and_round_trips() {
 #[test]
 fn write_xml_dedupes_identical_subtrees_and_renames_conflicts() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence name="root">
       <SubTree ID="Talk" name="a" param="{alpha}" />
@@ -167,7 +167,7 @@ fn write_xml_dedupes_identical_subtrees_and_renames_conflicts() {
 #[test]
 fn write_xml_round_trips_nested_subtrees() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <SubTree ID="A" name="a" />
   </BehaviorTree>

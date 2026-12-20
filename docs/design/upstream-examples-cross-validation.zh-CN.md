@@ -14,12 +14,12 @@ cargo test -p playact2-xml --test upstream_examples
 
 | 上游示例 | playact2 测试 | 结果 | XML/语义适配 |
 |---|---|---|---|
-| `t01_build_your_first_tree.cpp` | `upstream_t01_build_your_first_tree` | ✅ 通过 | XML 原样；自定义动作/条件用闭包注册；校验完整执行顺序与日志 |
-| `t02_basic_ports.cpp` | `upstream_t02_basic_ports` | ✅ 通过 | XML 原样；`SaySomething`/`SaySomething2`/`ThinkWhatToSay` 输出端口写入与 `{the_answer}` 指针 |
+| `t01_build_your_first_tree.cpp` | `upstream_t01_build_your_first_tree` | ✅ 通过 | XML 结构不变（根属性使用 `PLAYACT_format`）；自定义动作/条件用闭包注册；校验完整执行顺序与日志 |
+| `t02_basic_ports.cpp` | `upstream_t02_basic_ports` | ✅ 通过 | XML 结构不变（根属性使用 `PLAYACT_format`）；`SaySomething`/`SaySomething2`/`ThinkWhatToSay` 输出端口写入与 `{the_answer}` 指针 |
 | `t03_generic_ports.cpp` | `upstream_t03_generic_ports` | ✅ 通过（适配） | 自定义 `Position2D` 输出/输入指针与 Script 写入；字符串到自定义类型转换由 `PrintTarget` 适配器完成；脚本改用 Rhai 语法（`let`） |
-| `t04_reactive_sequence.cpp` | `upstream_t04_reactive_sequence` | ✅ 通过 | XML 原样；验证 `Sequence` 只执行一次 `BatteryOK`，`ReactiveSequence` 每个 tick 都执行，日志顺序一致 |
+| `t04_reactive_sequence.cpp` | `upstream_t04_reactive_sequence` | ✅ 通过 | XML 结构不变（根属性使用 `PLAYACT_format`）；验证 `Sequence` 只执行一次 `BatteryOK`，`ReactiveSequence` 每个 tick 都执行，日志顺序一致 |
 | `t06_subtree_port_remapping.cpp` | `upstream_t06_subtree_port_remapping` | ✅ 通过（适配） | SubTree 端口 `target`/`result` 重映射通过；Script 直接写子树键改为带 Output 端口的 `SetResult`；脚本改用 Rhai 语法（`let`） |
-| `t07_load_multiple_xml.cpp` | `upstream_t07_load_multiple_xml` | ✅ 通过（opt-in） | 三个 XML 原样；`XmlLoader::with_runtime_subtrees()` + `Factory::register_tree_definition` 实现分文件注册与按 ID 实例化 |
+| `t07_load_multiple_xml.cpp` | `upstream_t07_load_multiple_xml` | ✅ 通过（opt-in） | 三个 XML 结构不变（根属性使用 `PLAYACT_format`）；`XmlLoader::with_runtime_subtrees()` + `Factory::register_tree_definition` 实现分文件注册与按 ID 实例化 |
 | `t09_scripting.cpp` | `upstream_t09_scripting` | ✅ 通过（opt-in + XML 转义） | `XmlLoader::with_anonymous_trees()` 支持无 ID `<BehaviorTree>`；`&&` 按 XML 规范转义为 `&amp;&amp;`；Script/Precondition 表达式改写为 Rhai 语法（`let`、双引号字符串）；枚举/Precondition/输出与上游 4 行一致 |
 | `t10_observer.cpp` | `upstream_t10_observer` | ✅ 通过（opt-in） | `with_main_tree("MainTree")`；`StatisticsObserver` 统计路径/UID 查询、`apply_visitor` 与预期一致（按 playact2 完整路径查询） |
 | `t15_nodes_mocking.cpp` | `upstream_t15_nodes_mocking` | ✅ 通过（适配） | `with_main_tree("MainTree")`；JSON 替换规则、`TestNode` 异步延迟/后置脚本、ManualClock 确定性推进；路径通配与 Rhai 语法适配见下 |
@@ -72,6 +72,8 @@ cargo test -p playact2-xml --test upstream_examples
    归一化回原类型）覆盖；`BlackboardJsonCodec` 仍提供带类型信封与自定义转换器的格式。由于 playact2 使用单一共享
    黑板而非上游每子树独立黑板，树 JSON 只有根节点一个条目。XML 校验/XSD 对齐也已补齐错误行号、
    `include/@ros_pkg`、上游 `BehaviorTree` XSD 形状，以及 SubTree 链按两层计入嵌套深度（与 4.11.2 一致）。
+7. **根属性前缀**：playact2 XML 的根格式/版本属性使用 `PLAYACT_` 前缀（`PLAYACT_format`、`PLAYACT_version`），
+   而非上游前缀；交叉验证 XML 仅在该属性名上不同。
 
 ## 4. 结论
 

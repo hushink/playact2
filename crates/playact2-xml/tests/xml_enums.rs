@@ -7,7 +7,7 @@ use playact2_xml::XmlLoader;
 #[test]
 fn xml_script_nodes_and_conditions_share_script_enums() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="M">
+<root PLAYACT_format="1" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <Sequence>
       <Script code="let color = BLUE" />

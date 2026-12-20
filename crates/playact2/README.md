@@ -97,6 +97,7 @@ done = Some(true)
 | `cargo run -p playact2 --example runtime_features` | Injected clock, observers, runtime Guard/Hook, snapshot/backup restore, interruptible sleep |
 | `cargo run -p playact2 --example battle_commander` | Game battle command case: `ReactiveFallback` priority AI and turn-based combat |
 | `cargo run -p playact2 --example decision_execution_split` | Decision/execution separation: long-running/delayed tasks, preemption, and cooperative cancellation |
+| `cargo run -p playact2 --example simple_async_decision` | Minimal non-blocking tick loop: background `ThreadExecutor` task, `async_action_fn` polling, and blackboard-driven decision/execution separation |
 
 ## Documentation
 

@@ -7,7 +7,7 @@ use playact2_xml::{XmlLoader, write_xml};
 #[test]
 fn top_level_xml_size_is_bounded() {
     let xml = format!(
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>{}</root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>{}</root>"#,
         " ".repeat(16 * 1024 * 1024 + 1)
     );
     let err = XmlLoader::new()
@@ -21,7 +21,7 @@ fn top_level_xml_size_is_bounded() {
 
 #[test]
 fn xml_namespace_metadata_attrs_are_ignored_and_duplicate_locals_rejected() {
-    let xml = r#"<root BTCPP_format="4">
+    let xml = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
   <TreeNodesModel>
     <Action ID="Move">
@@ -38,7 +38,7 @@ fn xml_namespace_metadata_attrs_are_ignored_and_duplicate_locals_rejected() {
         }]
     );
 
-    let dup = r#"<root BTCPP_format="4">
+    let dup = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
   <TreeNodesModel>
     <Action ID="Move">
@@ -51,7 +51,7 @@ fn xml_namespace_metadata_attrs_are_ignored_and_duplicate_locals_rejected() {
 
 #[test]
 fn model_description_is_trimmed_consistently() {
-    let xml = r#"<root BTCPP_format="4">
+    let xml = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
   <TreeNodesModel>
     <Action ID="Move" description="  moves a robot  " />
@@ -59,6 +59,29 @@ fn model_description_is_trimmed_consistently() {
 </root>"#;
     let def = XmlLoader::new().load(xml).unwrap();
     assert_eq!(def.models[0].description.as_deref(), Some("moves a robot"));
+    assert_eq!(
+        XmlLoader::new().load(&write_xml(&def).unwrap()).unwrap(),
+        def
+    );
+}
+
+#[test]
+fn port_description_attributes_are_trimmed_consistently() {
+    let xml = r#"<root PLAYACT_format="1">
+  <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
+  <TreeNodesModel>
+    <Action ID="Move">
+      <input_port name="x" description="  target  " />
+      <output_port name="y" description="   " />
+    </Action>
+  </TreeNodesModel>
+</root>"#;
+    let def = XmlLoader::new().load(xml).unwrap();
+    assert_eq!(
+        def.models[0].ports[0].description.as_deref(),
+        Some("target")
+    );
+    assert_eq!(def.models[0].ports[1].description, None);
     assert_eq!(
         XmlLoader::new().load(&write_xml(&def).unwrap()).unwrap(),
         def
@@ -138,7 +161,7 @@ fn writer_rejects_invalid_model_metadata_names() {
 
 #[test]
 fn anonymous_tree_ids_avoid_explicit_ids_in_same_document() {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="BehaviorTree_0">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="BehaviorTree_0">
   <BehaviorTree><AlwaysSuccess/></BehaviorTree>
   <BehaviorTree ID="BehaviorTree_0"><AlwaysFailure/></BehaviorTree>
 </root>"#;

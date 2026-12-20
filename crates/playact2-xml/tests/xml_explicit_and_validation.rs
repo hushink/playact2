@@ -8,7 +8,7 @@ fn load(xml: &str) -> TreeDefinition {
 #[test]
 fn explicit_node_syntax_uses_id_as_registration_name() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Control ID="Sequence" name="root">
       <Action ID="AlwaysSuccess" name="a" />
@@ -68,16 +68,15 @@ fn explicit_node_syntax_uses_id_as_registration_name() {
 #[test]
 fn explicit_node_syntax_requires_non_empty_id_and_keeps_ports() {
     let missing =
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><Action /></BehaviorTree></root>"#;
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><Action /></BehaviorTree></root>"#;
     let err = XmlLoader::new().load(missing).unwrap_err();
     assert!(err.to_string().contains("ID"), "{err}");
 
-    let empty =
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><Action ID="" /></BehaviorTree></root>"#;
+    let empty = r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><Action ID="" /></BehaviorTree></root>"#;
     assert!(XmlLoader::new().load(empty).is_err());
 
     let xml = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <BehaviorTree ID="Main">
     <Action ID="MoveTo" name="move" target="{goal}" />
   </BehaviorTree>
@@ -101,28 +100,39 @@ fn explicit_node_syntax_requires_non_empty_id_and_keeps_ports() {
 }
 
 #[test]
+fn compact_node_id_is_rejected_by_loader_and_writer() {
+    let xml = r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><AlwaysSuccess ID="x"/></BehaviorTree></root>"#;
+    let err = XmlLoader::new().load(xml).unwrap_err();
+    assert!(err.to_string().contains("ID"), "{err}");
+
+    let def = TreeDefinition::new("Main", NodeDef::new("AlwaysSuccess").with_port("ID", "x"));
+    let err = XmlWriter::new().write(&def).unwrap_err();
+    assert!(err.to_string().contains("ID"), "{err}");
+}
+
+#[test]
 fn strict_name_validation_in_loader_rejects_invalid_names() {
     let strict = XmlLoader::new().with_name_validation();
 
     for xml in [
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Root"><AlwaysSuccess/></BehaviorTree></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="root"><AlwaysSuccess/></BehaviorTree></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main Tree"><AlwaysSuccess/></BehaviorTree></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main.Tree"><AlwaysSuccess/></BehaviorTree></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><Root/></BehaviorTree></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><Bad.Node/></BehaviorTree></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><Action ID="Bad.Node"/></BehaviorTree></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess goal.pose="1"/></BehaviorTree></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree><TreeNodesModel><Action ID="Bad.Model"/></TreeNodesModel></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree><TreeNodesModel><Action ID="Custom"><input_port name="port.name"/></Action></TreeNodesModel></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree><TreeNodesModel><Action ID="Custom"><input_port name="1bad"/></Action></TreeNodesModel></root>"#,
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree><TreeNodesModel><Action ID="Custom"><input_port name="name"/></Action></TreeNodesModel></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Root"><AlwaysSuccess/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="root"><AlwaysSuccess/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main Tree"><AlwaysSuccess/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main.Tree"><AlwaysSuccess/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><Root/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><Bad.Node/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><Action ID="Bad.Node"/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><AlwaysSuccess goal.pose="1"/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree><TreeNodesModel><Action ID="Bad.Model"/></TreeNodesModel></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree><TreeNodesModel><Action ID="Custom"><input_port name="port.name"/></Action></TreeNodesModel></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree><TreeNodesModel><Action ID="Custom"><input_port name="1bad"/></Action></TreeNodesModel></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree><TreeNodesModel><Action ID="Custom"><input_port name="name"/></Action></TreeNodesModel></root>"#,
     ] {
         assert!(strict.load(xml).is_err(), "should reject: {xml}");
     }
 
     let unicode = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <BehaviorTree ID="检查树">
     <Action ID="检查门状态" name="节点 1" 检查="1" />
   </BehaviorTree>
@@ -148,7 +158,7 @@ fn strict_name_validation_in_loader_rejects_invalid_names() {
 
 #[test]
 fn default_loader_keeps_permissive_name_behavior() {
-    let xml = r#"<root BTCPP_format="4"><BehaviorTree ID="Main.Tree"><AlwaysSuccess/></BehaviorTree></root>"#;
+    let xml = r#"<root PLAYACT_format="1"><BehaviorTree ID="Main.Tree"><AlwaysSuccess/></BehaviorTree></root>"#;
     let def = XmlLoader::new().load(xml).unwrap();
     assert_eq!(def.id, "Main.Tree");
 }

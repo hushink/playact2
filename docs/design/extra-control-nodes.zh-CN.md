@@ -151,7 +151,7 @@ assert_eq!(tree.tick_once()?, NodeState::Success);
 等价的 XML（通过 `playact2_xml::XmlLoader` 加载）：
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Switch2 variable="BLUE" case_1="RED" case_2="2">
       <AlwaysFailure/>
