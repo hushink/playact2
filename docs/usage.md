@@ -1810,6 +1810,40 @@ Running the example shows (literal Chinese runtime output):
 
 The Chinese lines here indicate that an external alert (`emergency=true`) arrives during `collect_cargo` execution and triggers preemption/cancellation, and that the mission completes with cargo delivered on tick 51.
 
+### 16.4 Using tokio Safely (Decision/Execution Separation)
+
+Full runnable source: [`crates/playact2/examples/tokio_decision_execution.rs`](../crates/playact2/examples/tokio_decision_execution.rs); deterministic safety test: [`crates/playact2/tests/tokio_decision_execution.rs`](../crates/playact2/tests/tokio_decision_execution.rs).
+
+`playact2`'s core stays synchronous and has no mandatory tokio dependency; tokio is used only as a dev-dependency for this example/test. When integrating tokio in an application, use tokio only for the execution layer and keep the decision tree tick synchronous and non-blocking:
+
+```rust
+// The host owns the runtime and injects its Handle; the tick loop only awaits between ticks.
+let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
+let handle = runtime.handle().clone();
+let mut tree = TreeBuilder::new()
+    .with_blackboard(initial)
+    .build(decision_tree(handle))?;
+
+runtime.block_on(async {
+    loop {
+        let state = tree.tick_once()?; // fast, never awaits or blocks
+        if state != NodeState::Running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    Ok::<(), Error>(())
+})?;
+```
+
+The example's `TokioDownload` bridge follows these safety rules:
+
+- **Runtime context**: create the tokio runtime in the host, keep it alive for the whole tree lifetime, and inject `Handle` explicitly into the node (avoid `Handle::current()` or creating a runtime per node/tick). The tick thread never relies on implicit runtime context. If a node uses `FutureAction` with tokio timers, poll it inside the runtime context (`let _guard = handle.enter();`) or prefer the spawned-task + channel bridge shown here; never call `block_on`/blocking waits inside `Node::tick`, and use `spawn_blocking` for blocking work.
+- **No blackboard crossing tasks**: background tokio tasks must not capture `NodeContext` or `Blackboard`. They send progress/results through `tokio::sync::mpsc` (or `watch`/atomics), and `poll` writes the blackboard on the tick thread.
+- **Cancellation**: each activation owns a cancellation channel plus a `JoinHandle`; `AsyncActionNode::cancel` (called by `halt` during preemption) signals cancellation and calls `join.abort()` without awaiting; the task waits with `tokio::select!` on cancellation; `Drop` cancels any remaining activation.
+- **Stale results**: increment a generation on every activation, create a fresh channel per activation, reject messages whose generation does not match in `poll`, and drop the old receiver in `cancel`. An aborted/old activation can therefore never overwrite the blackboard of a newer activation.
+- **Test clock**: drive both runtimes deterministically with a paused current-thread runtime (`Builder::new_current_thread().enable_time().start_paused(true)` or `#[tokio::test(start_paused = true)]`), advance with `tokio::time::advance(...).await`, and yield once before advancing so newly spawned tasks register their first timer; do not mix tokio paused time with playact2's `ManualClock` unless tests advance both explicitly.
+
 ## 17. Example List
 
 All examples can be compiled and run independently (`cargo run -p <crate> --example <name>`):
@@ -1820,6 +1854,7 @@ All examples can be compiled and run independently (`cargo run -p <crate> --exam
 | [`battle_commander`](../crates/playact2/examples/battle_commander.rs) | `playact2` · `cargo run -p playact2 --example battle_commander` | Game battle command: priority decisions, strongly typed port nodes, turn-based simulation and logging |
 | [`decision_execution_split`](../crates/playact2/examples/decision_execution_split.rs) | `playact2` · `cargo run -p playact2 --example decision_execution_split` | Decision/execution separation: `AsyncNodeAdapter` + `ThreadExecutor` long-running tasks, delayed tasks, alert preemption, and cooperative cancellation |
 | [`simple_async_decision`](../crates/playact2/examples/simple_async_decision.rs) | `playact2` · `cargo run -p playact2 --example simple_async_decision` | Minimal non-blocking tick loop: background `ThreadExecutor` task, `async_action_fn` polling, and blackboard-driven decision/execution separation |
+| [`tokio_decision_execution`](../crates/playact2/examples/tokio_decision_execution.rs) | `playact2` · `cargo run -p playact2 --example tokio_decision_execution` | Safe tokio decision/execution separation: injected runtime `Handle`, generation-tagged channel results, cancellation, and paused-time deterministic test |
 | [`composite_nodes`](../crates/playact2/examples/composite_nodes.rs) | `playact2` · `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | [`decorator_nodes`](../crates/playact2/examples/decorator_nodes.rs) | `playact2` · `cargo run -p playact2 --example decorator_nodes` | Inverter/Force*/Repeat/Retry/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | [`simple_nodes`](../crates/playact2/examples/simple_nodes.rs) | `playact2` · `cargo run -p playact2 --example simple_nodes` | Closure nodes, `SimplePorts`, `{key}` pointers, `Factory` instantiation |

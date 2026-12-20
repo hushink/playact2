@@ -98,6 +98,7 @@ done = Some(true)
 | `cargo run -p playact2 --example battle_commander` | Game battle command case: `ReactiveFallback` priority AI and turn-based combat |
 | `cargo run -p playact2 --example decision_execution_split` | Decision/execution separation: long-running/delayed tasks, preemption, and cooperative cancellation |
 | `cargo run -p playact2 --example simple_async_decision` | Minimal non-blocking tick loop: background `ThreadExecutor` task, `async_action_fn` polling, and blackboard-driven decision/execution separation |
+| `cargo run -p playact2 --example tokio_decision_execution` | Safe tokio decision/execution separation: injected runtime `Handle`, generation-tagged channel results, cancellation, and paused-time deterministic test |
 
 ## Documentation
 

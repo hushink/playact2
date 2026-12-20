@@ -1807,6 +1807,40 @@ loop {
 🏆 任务完成：货物已送达，决策层停止调度。
 ```
 
+### 16.4 安全地使用 tokio（决策/执行分离）
+
+完整可运行源码：[`crates/playact2/examples/tokio_decision_execution.rs`](../crates/playact2/examples/tokio_decision_execution.rs)；确定性安全测试：[`crates/playact2/tests/tokio_decision_execution.rs`](../crates/playact2/tests/tokio_decision_execution.rs)。
+
+`playact2` 核心保持同步且不强制依赖 tokio；tokio 仅作为该示例/测试的 dev-dependency。在应用里集成 tokio 时，建议只用它做执行层，保持决策树 tick 同步、非阻塞：
+
+```rust
+// 宿主持有 runtime 并显式注入 Handle；tick 之间才 await 异步调度。
+let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
+let handle = runtime.handle().clone();
+let mut tree = TreeBuilder::new()
+    .with_blackboard(initial)
+    .build(decision_tree(handle))?;
+
+runtime.block_on(async {
+    loop {
+        let state = tree.tick_once()?; // 快速返回，不 await、不阻塞
+        if state != NodeState::Running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    Ok::<(), Error>(())
+})?;
+```
+
+示例中的 `TokioDownload` 桥接节点遵循以下安全规则：
+
+- **运行时上下文**：tokio runtime 由宿主创建并保持到整棵树生命周期结束，节点构造时显式注入 `Handle`（不要依赖 `Handle::current()`，也不要为节点或 tick 临时创建 runtime）；tick 线程不依赖隐式运行时上下文。若节点用 `FutureAction` 执行依赖 tokio 定时器的 future，需要在运行时上下文内 poll（如 `let _guard = handle.enter();`），或优先采用示例中的“spawn 任务 + channel 桥接”；切勿在 `Node::tick` 内调用 `block_on` 或阻塞等待，阻塞操作使用 `spawn_blocking`。
+- **黑板不跨任务**：后台 tokio 任务不得捕获 `NodeContext` 或 `Blackboard`；任务只通过 `tokio::sync::mpsc`（或 `watch`/原子变量）发送带 generation 的进度与结果，由 tick 线程在 `poll` 中统一写黑板。
+- **取消**：每次激活都持有取消 channel 与 `JoinHandle`；抢占触发 `halt` 时，`AsyncActionNode::cancel` 发送取消信号并调用 `join.abort()`，tick 内不等待 join；任务内部用 `tokio::select!` 监听取消；`Drop` 也会取消未完成任务。
+- **旧结果回写**：每次激活递增 generation，并为新激活创建独立 channel；`poll` 只接受 `message.generation` 匹配的消息，`cancel` 丢弃旧接收端，确保被取消/旧激活的结果无法覆盖新激活写入的黑板状态。
+- **测试时钟**：使用暂停时间的 current-thread runtime（`Builder::new_current_thread().enable_time().start_paused(true)` 或 `#[tokio::test(start_paused = true)]`），通过 `tokio::time::advance(...).await` 推进时间；推进前先 `yield` 一次，让新 spawn 的任务注册第一个定时器；除非测试显式同步推进，否则不要把 tokio paused time 与 playact2 `ManualClock` 混用。
+
 ## 17. 示例清单
 
 全部示例均可独立编译运行（`cargo run -p <crate> --example <name>`）：
@@ -1817,6 +1851,7 @@ loop {
 | [`battle_commander`](../crates/playact2/examples/battle_commander.rs) | `playact2` · `cargo run -p playact2 --example battle_commander` | 游戏战斗指挥：优先级决策、强类型端口节点、回合制模拟与日志 |
 | [`decision_execution_split`](../crates/playact2/examples/decision_execution_split.rs) | `playact2` · `cargo run -p playact2 --example decision_execution_split` | 决策/执行分离：`AsyncNodeAdapter` + `ThreadExecutor` 长时任务、延迟任务、告警抢占与协作式取消 |
 | [`simple_async_decision`](../crates/playact2/examples/simple_async_decision.rs) | `playact2` · `cargo run -p playact2 --example simple_async_decision` | 最简非阻塞 tick 循环：`ThreadExecutor` 后台任务、`async_action_fn` 轮询与黑板驱动的决策/执行分离 |
+| [`tokio_decision_execution`](../crates/playact2/examples/tokio_decision_execution.rs) | `playact2` · `cargo run -p playact2 --example tokio_decision_execution` | 安全 tokio 决策/执行分离：显式注入 runtime `Handle`、带 generation 的 channel 结果、取消与 paused-time 确定性测试 |
 | [`composite_nodes`](../crates/playact2/examples/composite_nodes.rs) | `playact2` · `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | [`decorator_nodes`](../crates/playact2/examples/decorator_nodes.rs) | `playact2` · `cargo run -p playact2 --example decorator_nodes` | Inverter/Force*/Repeat/Retry/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | [`simple_nodes`](../crates/playact2/examples/simple_nodes.rs) | `playact2` · `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针、`Factory` 实例化 |
