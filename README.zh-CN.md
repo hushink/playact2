@@ -94,7 +94,7 @@ fn main() -> Result<(), Error> {
 | `playact2-logger` | 事件日志、审计、统计与离线回放 | [crates/playact2-logger/README.zh-CN.md](crates/playact2-logger/README.zh-CN.md) |
 | `playact2-tracing` | 基于 `tracing` 的 Observer（tick span 与结构化事件） | [crates/playact2-tracing/README.zh-CN.md](crates/playact2-tracing/README.zh-CN.md) |
 | `playact2-graphviz` | Graphviz（DOT）导出 Observer | [crates/playact2-graphviz/README.zh-CN.md](crates/playact2-graphviz/README.zh-CN.md) |
-| `playact2-visualizer` | 实时树可视化 Observer（终端 / HTML 文件 / 浏览器 SSE，feature 控制） | [crates/playact2-visualizer/README.zh-CN.md](crates/playact2-visualizer/README.zh-CN.md) |
+| `playact2-visualizer` | 实时树可视化 Observer（终端 / 交互式 HTML 文件 / 浏览器 WebSocket，feature 控制） | [crates/playact2-visualizer/README.zh-CN.md](crates/playact2-visualizer/README.zh-CN.md) |
 
 ## 文档与示例
 
@@ -109,13 +109,14 @@ fn main() -> Result<(), Error> {
 | 入门 | `cargo run -p playact2 --example quick_start` | 派生自定义节点、黑板输入输出、`seq()` |
 | 游戏战斗指挥 | `cargo run -p playact2 --example battle_commander` | `ReactiveFallback` 优先级 AI、强类型端口与回合制战斗 |
 | 决策与执行分离 | `cargo run -p playact2 --example decision_execution_split` | `AsyncNodeAdapter` + `ThreadExecutor` 长时/延迟任务、抢占与协作式取消 |
+| 简单异步决策 | `cargo run -p playact2 --example simple_async_decision` | 最简非阻塞 tick 循环：后台执行任务与决策/执行分离 |
 | 组合节点 | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | 装饰节点 | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | 子树 | `cargo run -p playact2-xml --example subtree_usage` | 多树 XML、端口重映射、子树边界与报告 |
 | 嵌套子树（XML） | `cargo run -p playact2-xml --example nested_subtree_usage` | 三层嵌套 `<SubTree>`、模型默认端口、逐层复合重映射 |
 | 嵌套子树（代码） | `cargo run -p playact2 --example nested_subtree` | 纯 Rust `SubTreeRef` 三层嵌套、模型默认端口、逐层复合重映射 |
-| Graphviz 导出预览 | `cargo run -p playact2-graphviz --example preview` | 写出并打印含节点类型形状与实时状态色的 DOT 图 |
-| 可视化预览 | `cargo run -p playact2-visualizer --features browser --example preview` | 终端 / HTML 文件 / 浏览器 SSE 三种后端（将 `browser` 换成 `terminal` 或 `file`） |
+| Graphviz 导出预览 | `cargo run -p playact2-graphviz --example preview` | 写出并打印 27 节点战术展示树的 DOT 图，统一椭圆节点与实时状态填充色 |
+| 可视化预览 | `cargo run -p playact2-visualizer --features browser --example preview` | 通过 WebSocket 推送交互式深色图谱（另支持 terminal/file），持续 tick 同一棵 27 节点展示树 |
 
 ## 与上游的主要差异（有意改进）
 

@@ -6,14 +6,15 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Live tree visualizer observer for playact2 (terminal, HTML file, and browser SSE backends)"
+description = "Live tree visualizer observer for playact2 (terminal, interactive HTML file, and browser WebSocket backends)"
 
 [features]
 default = []
 terminal = ["dep:playact2"]
-file = ["dep:playact2"]
-browser = ["dep:playact2", "dep:serde_json"]
+file = ["dep:playact2", "dep:serde_json"]
+browser = ["dep:playact2", "dep:serde_json", "dep:tungstenite"]
 
 [dependencies]
 playact2 = { version = "0.0.6", path = "../playact2", optional = true }
 serde_json = { workspace = true, optional = true }
+tungstenite = { workspace = true, optional = true }

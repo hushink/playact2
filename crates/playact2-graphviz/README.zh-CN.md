@@ -30,12 +30,12 @@ let dot: String = GraphvizObserver::to_dot(&tree.tree_snapshot());
 cargo run -p playact2-graphviz --example preview
 ```
 
-会在系统临时目录写入 DOT 文件并打印路径与内容，可用 Graphviz（`dot -Tsvg tree.dot -O`）转换或粘贴到在线 Graphviz 查看器预览。
+导出与 Visualizer 预览相同的 27 节点战术战斗展示树（`sequence`、`If`、`low_hp`、`Selector`、`WhenAll`、`Race`、`While`、`After`、`WhenAny`、`Wait(2.00s)` 等），推进到 tick 69 后在系统临时目录写出 DOT 文件，并打印路径、状态统计与内容；可用 Graphviz（`dot -Tsvg tree.dot -O`）转换或粘贴到在线 Graphviz 查看器预览。
 
 ## 能力概览
 
 - `GraphvizObserver::to_file(path)` 实现 `Observer`：建树快照时写出 DOT 文件，节点状态变化时重写（每 tick 结束 flush）。
-- `GraphvizObserver::to_dot(&TreeSnapshot)` 纯函数渲染快照：节点标签包含 name / kind / state；`NodeKind` 映射 shape（action=box、condition=diamond、decorator=trapezium、control=ellipse）；`NodeState` 映射填充色（idle=white、running=yellow、success=green、failure=red、skipped=gray）；标签会转义引号、反斜杠与换行。
+- `GraphvizObserver::to_dot(&TreeSnapshot)` 将快照构建为 `petgraph` 稳定有向图后纯函数渲染，采用统一的简洁风格：所有节点均为 `ellipse`，标签只写单行节点名；Idle 节点保持白底黑边，非 Idle 状态映射为填充色（running=yellow、success=green、failure=red、skipped=gray）；标签会转义引号、反斜杠与换行；缺失的子节点引用会被忽略而不会生成悬空边。
 - `last_error()` 记录写文件失败（观察者回调无法返回错误）。
 
 ## 相关文档与许可

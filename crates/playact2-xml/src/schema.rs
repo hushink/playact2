@@ -33,6 +33,23 @@ pub fn verify_xml(xml: &str, factory: &Factory) -> Result<(), LoaderError> {
             "the XML must have a root element named <root>",
         ));
     }
+    match root.attribute("PLAYACT_format") {
+        Some("1") => {}
+        Some(other) => {
+            return Err(error_at(
+                xml,
+                &root,
+                format!("unsupported PLAYACT_format=\"{other}\"; expected PLAYACT_format=\"1\""),
+            ));
+        }
+        None => {
+            return Err(error_at(
+                xml,
+                &root,
+                "missing PLAYACT_format attribute; expected PLAYACT_format=\"1\"",
+            ));
+        }
+    }
     let mut behavior_tree_count = 0usize;
     let mut models_root: Option<roxmltree::Node<'_, '_>> = None;
     for child in root.children().filter(|node| node.is_element()) {
@@ -589,6 +606,7 @@ const COMMON_XSD: &str = r#"  <xs:simpleType name="blackboardType">
         <xs:attribute name="name" type="xs:string" use="required"/>
         <xs:attribute name="type" type="xs:string" use="optional"/>
         <xs:attribute name="default" type="xs:string" use="optional"/>
+        <xs:attribute name="description" type="xs:string" use="optional"/>
       </xs:extension>
     </xs:simpleContent>
   </xs:complexType>
@@ -597,6 +615,7 @@ const COMMON_XSD: &str = r#"  <xs:simpleType name="blackboardType">
       <xs:extension base="xs:string">
         <xs:attribute name="name" type="xs:string" use="required"/>
         <xs:attribute name="type" type="xs:string" use="optional"/>
+        <xs:attribute name="description" type="xs:string" use="optional"/>
       </xs:extension>
     </xs:simpleContent>
   </xs:complexType>
@@ -606,6 +625,7 @@ const COMMON_XSD: &str = r#"  <xs:simpleType name="blackboardType">
         <xs:attribute name="name" type="xs:string" use="required"/>
         <xs:attribute name="type" type="xs:string" use="optional"/>
         <xs:attribute name="default" type="xs:string" use="optional"/>
+        <xs:attribute name="description" type="xs:string" use="optional"/>
       </xs:extension>
     </xs:simpleContent>
   </xs:complexType>
@@ -636,8 +656,18 @@ const COMMON_XSD: &str = r#"  <xs:simpleType name="blackboardType">
         <xs:element name="inout_port" type="inoutPortType"/>
       </xs:choice>
       <xs:element name="description" type="descriptionType" minOccurs="0" maxOccurs="1"/>
+      <xs:element name="MetadataFields" type="metadataFieldsType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
     <xs:attribute name="ID" type="xs:string" use="required"/>
+    <xs:attribute name="description" type="xs:string" use="optional"/>
+  </xs:complexType>
+  <xs:complexType name="metadataFieldsType">
+    <xs:sequence>
+      <xs:element name="Metadata" type="metadataType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="metadataType">
+    <xs:anyAttribute processContents="skip"/>
   </xs:complexType>
   <xs:group name="treeNodesModelNodeGroup">
     <xs:choice>
@@ -659,9 +689,9 @@ const ROOT_XSD: &str = r#"  <xs:element name="root">
         </xs:choice>
         <xs:element ref="TreeNodesModel" minOccurs="0" maxOccurs="1"/>
       </xs:sequence>
-      <xs:attribute name="BTCPP_format" type="xs:string" use="required"/>
+      <xs:attribute name="PLAYACT_format" type="xs:string" use="required"/>
       <xs:attribute name="main_tree_to_execute" type="xs:string" use="optional"/>
-      <xs:attribute name="BTCPP_version" type="xs:string" use="optional"/>
+      <xs:attribute name="PLAYACT_version" type="xs:string" use="optional"/>
     </xs:complexType>
   </xs:element>
 "#;

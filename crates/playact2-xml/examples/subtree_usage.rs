@@ -19,7 +19,7 @@ const STRIKE_PORTS: &[playact2::PortManifest] = &[
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <SetBlackboard value="北门" output_key="mission_target"/>

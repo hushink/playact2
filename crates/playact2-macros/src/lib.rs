@@ -187,7 +187,13 @@ fn default_pointer_key(text: &str, port_name: &str) -> Option<String> {
         return Some(port_name.to_string());
     }
     if trimmed.len() >= 3 && trimmed.starts_with('{') && trimmed.ends_with('}') {
-        return Some(trimmed[1..trimmed.len() - 1].to_string());
+        let inner = &trimmed[1..trimmed.len() - 1];
+        // Mirror `resolve_port_pointer`: `{@key}` targets the canonical shared-blackboard key `key`.
+        let key = match inner.strip_prefix('@') {
+            Some(rest) if !rest.is_empty() => rest,
+            _ => inner,
+        };
+        return Some(key.to_string());
     }
     None
 }
@@ -202,17 +208,19 @@ fn validate_builtin_default(ty: &Type, lit: &LitStr) -> syn::Result<()> {
     if !segment.arguments.is_empty() {
         return Ok(());
     }
-    let text = lit.value();
+    let original = lit.value();
+    // `parse_port_text` routes `json:` payloads to `PortValue::from_port_json`; accept that prefix here too.
+    let text = original.strip_prefix("json:").unwrap_or(original.as_str());
     let invalid = |expected: &str| {
         syn::Error::new_spanned(
             lit,
-            format!("invalid default value '{text}' for port type {expected}"),
+            format!("invalid default value '{original}' for port type {expected}"),
         )
     };
     match segment.ident.to_string().as_str() {
         "bool" => {
             if !matches!(
-                text.as_str(),
+                text,
                 "1" | "true" | "TRUE" | "True" | "0" | "false" | "FALSE" | "False"
             ) {
                 return Err(invalid("bool"));
@@ -553,6 +561,10 @@ mod tests {
         assert_eq!(
             default_pointer_key(" {=} ", "pointD").as_deref(),
             Some("pointD")
+        );
+        assert_eq!(
+            default_pointer_key("{@global}", "point").as_deref(),
+            Some("global")
         );
         assert_eq!(default_pointer_key("=", "x").as_deref(), Some("x"));
         assert_eq!(default_pointer_key("5", "x"), None);

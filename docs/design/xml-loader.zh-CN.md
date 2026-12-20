@@ -57,10 +57,10 @@ impl IncludeResolver for MyResolver {
 
 ## 2. 支持的 XML 特性
 
-- XML 命名空间：支持默认命名空间与带前缀的元素/属性（按 local name 匹配 `BTCPP_format`、`ID`、端口等）；
-  `xmlns`/`xmlns:*` 声明不会泄漏为端口或元数据。提供 `verify_xml` 结构/名称/端口校验（错误带 1 起始的 `Error at line N:` 行号，与上游 `VerifyXML` 一致）与 `write_tree_xsd` / `write_tree_schematron` 生成器（XSD 含 `include/@ros_pkg` 与上游 `BehaviorTree` 形状），也可通过 `XmlValidator` 接入外部校验。
-- `<root BTCPP_format="4" main_tree_to_execute="...">`：
-  - `BTCPP_format` 必须为 `"4"`，否则报错；
+- XML 命名空间：支持默认命名空间与带前缀的元素/属性（按 local name 匹配 `PLAYACT_format`、`ID`、端口等）；
+  `xmlns`/`xmlns:*` 声明不会泄漏为端口或元数据。提供 `verify_xml` 根格式（`PLAYACT_format="1"`）/结构/名称/端口校验（错误带 1 起始的 `Error at line N:` 行号，与上游 `VerifyXML` 一致）与 `write_tree_xsd` / `write_tree_schematron` 生成器（XSD 含 `include/@ros_pkg`、上游 `BehaviorTree` 形状、模型/端口 `description` 属性与 `MetadataFields`），也可通过 `XmlValidator` 接入外部校验。
+- `<root PLAYACT_format="1" main_tree_to_execute="...">`：
+  - `PLAYACT_format` 必须为 `"1"`，否则报错；
   - `main_tree_to_execute` 缺省时，若只定义了一个 `<BehaviorTree>` 则取它，否则报错；
   - main 树 ID 不存在时报错。
 - `<BehaviorTree ID="...">`：必须含 ID 与恰好一个根节点元素；重复 ID 报错（被循环/重复 include 跳过的文件不会触发重复）。
@@ -105,7 +105,7 @@ impl IncludeResolver for MyResolver {
 
 ## 3. 写出规则（`XmlWriter`）
 
-- 生成 `<root BTCPP_format="4" main_tree_to_execute="<def.id>">`，包含主树 `<BehaviorTree ID="<def.id>">`；`XmlWriter::with_default_namespace(uri)` 可在 `<root>` 上写出 `xmlns="<uri>"`（元素自身仍按 local name 输出，`write_node_models` 同样适用）；`with_btcpp_version(version)` 写出 `BTCPP_version`，`with_sorted_ports()` 按名称排序 `TreeNodesModel` 端口，`with_name_validation()` 启用上游名称校验；`Factory::add_metadata_to_manifest` 附加的模型元数据由 `write_nodes_model_xml` 输出为 `<MetadataFields>`；`write_tree_xml(&tree, &factory, add_metadata, add_builtin_models)` 将运行期树（需由 `Factory::instantiate_tree` 构建）写出为 XML，`add_metadata` 增加 `_uid`/`_fullpath`，`add_builtin_models` 控制是否在模型中包含内置节点。
+- 生成 `<root PLAYACT_format="1" main_tree_to_execute="<def.id>">`，包含主树 `<BehaviorTree ID="<def.id>">`；`XmlWriter::with_default_namespace(uri)` 可在 `<root>` 上写出 `xmlns="<uri>"`（元素自身仍按 local name 输出，`write_node_models` 同样适用）；`with_playact_version(version)` 写出 `PLAYACT_version`，`with_sorted_ports()` 按名称排序 `TreeNodesModel` 端口，`with_name_validation()` 启用上游名称校验；`Factory::add_metadata_to_manifest` 附加的模型元数据由 `write_nodes_model_xml` 输出为 `<MetadataFields>`；`write_tree_xml(&tree, &factory, add_metadata, add_builtin_models)` 将运行期树（需由 `Factory::instantiate_tree` 构建）写出为 XML，`add_metadata` 增加 `_uid`/`_fullpath`，`add_builtin_models` 控制是否在模型中包含内置节点。
 - 普通节点写为 `<RegistrationName name="实例名" port="value" ...>`（`name` 仅在 `instance_name` 存在时写出；无子节点用自闭合标签）。
 - 展开后的 `SubTree` 边界节点（`registration_name == "SubTree"`，端口 `ID`，恰一个子节点）会被**提取**为独立
   `<BehaviorTree ID="...">` 定义，原位置写为 `<SubTree ID="..." name="..." />`：
@@ -116,7 +116,7 @@ impl IncludeResolver for MyResolver {
 - 属性值与 ID 会做 XML 转义（`& < > " '`）；元素名/端口名必须是合法 XML 名称（`[A-Za-z_][A-Za-z0-9_.-]*`），否则返回 `LoaderError`。
 - 若 `models` 非空，在所有 `<BehaviorTree>` 之后写出 `<TreeNodesModel>`：模型标签为
   `Action`/`Condition`/`Control`/`Decorator`/`SubTree`，端口描述写为元素文本，模型描述写为 `<description>` 子元素；空描述/空 `type` 省略，`default=""` 保留。
-- `XmlWriter::write_node_models(models)` 生成仅含 `<TreeNodesModel>` 的 `<root BTCPP_format="4">` 文档（空列表省略 `TreeNodesModel`）；
+- `XmlWriter::write_node_models(models)` 生成仅含 `<TreeNodesModel>` 的 `<root PLAYACT_format="1">` 文档（空列表省略 `TreeNodesModel`）；
   `write_nodes_model_xml(&factory)` 等价于用 `factory.node_models()` 调用它：
   - 包含 Factory 中**所有**已注册节点（含内置节点），按注册名排序，端口按 manifest 声明顺序；
   - 端口 `type` 为 Rust 的 `std::any::type_name::<T>()` 文本（如 `f64`、`alloc::string::String`）；
@@ -154,7 +154,8 @@ impl IncludeResolver for MyResolver {
 | 节点实例名 | 未显式命名时自动生成 | 取 `name` 属性；缺省交由 `Factory` 用注册名（子树缺省用树 ID） |
 | 前后置条件 | 字符串脚本属性 | 默认拒绝；opt-in 加载为保留属性并由 `ScriptConditionCompiler` 编译为 Guard/Hook |
 | 校验 / XSD | `VerifyXML` 报 `Error at line N`；XSD 允许 `include/@ros_pkg`、要求 `BehaviorTree/@ID` 与单个根节点 | `verify_xml` 带行号并额外校验端口存在性/名称；XSD 对齐 `ros_pkg` 与 `BehaviorTree` 形状，同时在 `treeNodesModelNodeGroup` 保留 `SubTree`（模型化子树所需） |
-| XML 写出布局 | 总写 `name`、`<TreeNodesModel>`（含空模型）与 `<BehaviorTree _fullpath>`；`BTCPP_version` 为库 major.minor | 仅在设置时写 `name`、省略空 `<TreeNodesModel>`、不写 `<BehaviorTree _fullpath>`；`write_tree_xml` 的 `BTCPP_version` 写 playact2 crate 版本 |
+| 根格式/版本属性 | 上游 `BTCPP` 属性前缀 | `PLAYACT_` 前缀（`PLAYACT_format`、`PLAYACT_version`） |
+| XML 写出布局 | 总写 `name`、`<TreeNodesModel>`（含空模型）与 `<BehaviorTree _fullpath>`；版本属性为库 major.minor | 仅在设置时写 `name`、省略空 `<TreeNodesModel>`、不写 `<BehaviorTree _fullpath>`；`write_tree_xml` 的 `PLAYACT_version` 写 playact2 crate 版本 |
 | 校验时机 | 运行时 getInput/XML 校验 | 加载期结构错误 + 实例化期 manifest 端口校验 |
 
 ## 6. 测试覆盖
@@ -213,7 +214,7 @@ impl IncludeResolver for MyResolver {
 
 `crates/playact2-xml/tests/xml_namespaces.rs`（2 个测试）：
 - 默认命名空间文档加载、模型解析与实例化运行；
-- 带前缀元素/属性（`BTCPP_format`/`ID`/`name`/模型与端口属性）加载，且命名空间声明不进入端口。
+- 带前缀元素/属性（`PLAYACT_format`/`ID`/`name`/模型与端口属性）加载，且命名空间声明不进入端口。
 
 `crates/playact2-xml/tests/xml_validator.rs`（2 个测试）：
 - 自定义 `XmlValidator` 对根文档与每个被包含文档各调用一次（解析前）；

@@ -17,7 +17,7 @@ const MAX_TREE_DEPTH: usize = 256;
 pub struct XmlWriter {
     default_namespace: Option<String>,
     name_validation: bool,
-    btcpp_version: Option<String>,
+    playact_version: Option<String>,
     sorted_ports: bool,
 }
 
@@ -40,9 +40,9 @@ impl XmlWriter {
         self
     }
 
-    /// Writes `BTCPP_version="<version>"` on `<root>` (informative; upstream writes its library version).
-    pub fn with_btcpp_version(mut self, version: impl Into<String>) -> Self {
-        self.btcpp_version = Some(version.into());
+    /// Writes `PLAYACT_version="<version>"` on `<root>` (informative; upstream writes its library version).
+    pub fn with_playact_version(mut self, version: impl Into<String>) -> Self {
+        self.playact_version = Some(version.into());
         self
     }
 
@@ -67,9 +67,9 @@ impl XmlWriter {
         let main_root = extractor.transform(&def.root, 1)?;
 
         let mut out = String::new();
-        out.push_str("<root BTCPP_format=\"4\"");
-        if let Some(version) = &self.btcpp_version {
-            out.push_str(&format!(" BTCPP_version=\"{}\"", escape_attr(version)?));
+        out.push_str("<root PLAYACT_format=\"1\"");
+        if let Some(version) = &self.playact_version {
+            out.push_str(&format!(" PLAYACT_version=\"{}\"", escape_attr(version)?));
         }
         if let Some(namespace) = &self.default_namespace {
             out.push_str(&format!(" xmlns=\"{}\"", escape_attr(namespace)?));
@@ -120,7 +120,7 @@ impl XmlWriter {
             .map_err(|err| LoaderError::new(format!("failed to write '{}': {err}", path.display())))
     }
 
-    /// Writes the node model list as a `<root BTCPP_format="4">` document containing only `<TreeNodesModel>`.
+    /// Writes the node model list as a `<root PLAYACT_format="1">` document containing only `<TreeNodesModel>`.
     pub fn write_node_models(&self, models: &[NodeModel]) -> Result<String, LoaderError> {
         self.write_node_models_with_metadata(models, &[])
     }
@@ -132,9 +132,9 @@ impl XmlWriter {
         metadata_entries: &[ModelMetadata],
     ) -> Result<String, LoaderError> {
         validate_models(models, self.name_validation)?;
-        let mut out = String::from("<root BTCPP_format=\"4\"");
-        if let Some(version) = &self.btcpp_version {
-            out.push_str(&format!(" BTCPP_version=\"{}\"", escape_attr(version)?));
+        let mut out = String::from("<root PLAYACT_format=\"1\"");
+        if let Some(version) = &self.playact_version {
+            out.push_str(&format!(" PLAYACT_version=\"{}\"", escape_attr(version)?));
         }
         if let Some(namespace) = &self.default_namespace {
             out.push_str(&format!(" xmlns=\"{}\"", escape_attr(namespace)?));
@@ -195,7 +195,7 @@ pub fn write_tree_xml(
         .collect();
     def.model_metadata = factory.model_metadata();
     XmlWriter::new()
-        .with_btcpp_version(env!("CARGO_PKG_VERSION"))
+        .with_playact_version(env!("CARGO_PKG_VERSION"))
         .write(&def)
 }
 
@@ -595,6 +595,7 @@ fn validate_writer_port_name(
     }
     validate_xml_name(name)?;
     if matches!(name, "name" | "xmlns")
+        || (name == "ID" && !allow_id)
         || (name.starts_with('_')
             && !is_condition_attribute(name)
             && !is_metadata

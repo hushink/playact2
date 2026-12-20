@@ -52,3 +52,28 @@ fn file_visualizer_records_write_errors() {
     Observer::on_tree_snapshot(&mut observer, &tree.tree_snapshot());
     assert!(observer.last_error().is_some());
 }
+
+#[test]
+fn file_visualizer_renders_interactive_dark_graph_page() {
+    let path = temp_path("visualizer_interactive");
+    let observer = VisualizerObserver::file(&path);
+    let mut tree = TreeBuilder::new()
+        .with_observer(Box::new(observer))
+        .build(seq().named("root").child(always_success().named("leaf")))
+        .unwrap();
+    tree.tick_once().unwrap();
+
+    let html = fs::read_to_string(&path).unwrap();
+    assert!(html.contains("id=\"graph\""), "{html}");
+    assert!(html.contains("LEGEND"), "{html}");
+    for label in ["Running", "Success", "Failure", "Idle / not visited"] {
+        assert!(html.contains(label), "missing legend {label:?}: {html}");
+    }
+    assert!(html.contains("wheel"), "{html}");
+    assert!(html.contains("pointerdown"), "{html}");
+    assert!(html.contains("data-action=\"fit\""), "{html}");
+    assert!(html.contains("\"tick\":1"), "{html}");
+    assert!(html.contains("\"state_label\":\"SUCCESS\""), "{html}");
+    assert!(html.contains("state-success"), "{html}");
+    let _ = fs::remove_file(path);
+}

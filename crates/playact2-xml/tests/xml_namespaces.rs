@@ -4,7 +4,7 @@ use playact2_xml::XmlLoader;
 #[test]
 fn default_namespace_document_loads() {
     let xml = r#"
-<root xmlns="urn:playact2:bt" BTCPP_format="4" main_tree_to_execute="Main">
+<root xmlns="urn:playact2:bt" PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <AlwaysSuccess name="leaf" />
   </BehaviorTree>
@@ -31,7 +31,7 @@ fn default_namespace_document_loads() {
 #[test]
 fn prefixed_elements_and_attributes_load() {
     let xml = r#"
-<bt:root xmlns:bt="urn:playact2:bt" bt:BTCPP_format="4" bt:main_tree_to_execute="Main">
+<bt:root xmlns:bt="urn:playact2:bt" bt:PLAYACT_format="1" bt:main_tree_to_execute="Main">
   <bt:BehaviorTree bt:ID="Main">
     <bt:AlwaysSuccess bt:name="leaf" />
   </bt:BehaviorTree>

@@ -32,7 +32,7 @@ fn factory() -> Factory {
 }
 
 #[test]
-fn writer_btcpp_version_and_sorted_ports_are_opt_in() {
+fn writer_playact_version_and_sorted_ports_are_opt_in() {
     let def = TreeDefinition::new("Main", NodeDef::new("AlwaysSuccess")).with_model(
         NodeModel::new(NodeModelKind::Action, "MoveTo")
             .with_port(PortModel::new(PortModelDirection::Input, "zeta"))
@@ -40,17 +40,17 @@ fn writer_btcpp_version_and_sorted_ports_are_opt_in() {
     );
 
     let default = XmlWriter::new().write(&def).unwrap();
-    assert!(default.contains(r#"<root BTCPP_format="4""#));
-    assert!(!default.contains("BTCPP_version"));
+    assert!(default.contains(r#"<root PLAYACT_format="1""#));
+    assert!(!default.contains("PLAYACT_version"));
     assert!(default.find(r#"name="zeta""#).unwrap() < default.find(r#"name="alpha""#).unwrap());
 
     let parity = XmlWriter::new()
-        .with_btcpp_version("4.11")
+        .with_playact_version("4.11")
         .with_sorted_ports()
         .write(&def)
         .unwrap();
     assert!(
-        parity.contains(r#"<root BTCPP_format="4" BTCPP_version="4.11""#),
+        parity.contains(r#"<root PLAYACT_format="1" PLAYACT_version="4.11""#),
         "{parity}"
     );
     assert!(
@@ -59,11 +59,11 @@ fn writer_btcpp_version_and_sorted_ports_are_opt_in() {
     );
 
     let models = XmlWriter::new()
-        .with_btcpp_version("4.11")
+        .with_playact_version("4.11")
         .with_sorted_ports()
         .write_node_models(&def.models)
         .unwrap();
-    assert!(models.contains(r#"<root BTCPP_format="4" BTCPP_version="4.11""#));
+    assert!(models.contains(r#"<root PLAYACT_format="1" PLAYACT_version="4.11""#));
     assert!(models.find(r#"name="alpha""#).unwrap() < models.find(r#"name="zeta""#).unwrap());
 }
 
@@ -119,7 +119,7 @@ fn write_tree_xml_serializes_runtime_tree_and_metadata() {
     let tree = factory.instantiate_tree(&def).unwrap();
 
     let xml = write_tree_xml(&tree, &factory, false, false).unwrap();
-    assert!(xml.contains("BTCPP_version=\""), "{xml}");
+    assert!(xml.contains("PLAYACT_version=\""), "{xml}");
     assert!(xml.contains(r#"main_tree_to_execute="Main""#), "{xml}");
     assert!(
         xml.contains(r#"<MoveTo name="move" zeta="{goal}" alpha="{done}""#),

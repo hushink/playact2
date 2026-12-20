@@ -23,7 +23,7 @@ use playact2::{Factory, Key, NodeState};
 use playact2_xml::{XmlLoader, XmlWriter};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <SubTree ID="Init"/>
@@ -65,13 +65,13 @@ cargo run -p playact2-xml --example nested_subtree_usage
 
 ## Capabilities Overview
 
-- **`XmlLoader`**: Reads `BTCPP_format="4"` XML, supporting default and prefixed namespaces, `<include>` with a custom `IncludeResolver`, explicit node syntax (`<Action ID="...">`, etc.), legacy `@key` root/global blackboard pointers (`{@key}` resolves to `key` on the shared blackboard), pluggable document validation via `XmlValidator`, opt-in upstream name validation (`with_name_validation()`), and ignoring metadata attributes such as `_description`/`_fullpath`/`_uid`.
+- **`XmlLoader`**: Reads `PLAYACT_format="1"` XML, supporting default and prefixed namespaces, `<include>` with a custom `IncludeResolver`, explicit node syntax (`<Action ID="...">`, etc.), legacy `@key` root/global blackboard pointers (`{@key}` resolves to `key` on the shared blackboard), pluggable document validation via `XmlValidator`, opt-in upstream name validation (`with_name_validation()`), and ignoring metadata attributes such as `_description`/`_fullpath`/`_uid`.
 - **Subtrees**: `<SubTree>` port remapping, recursive expansion and compound remapping of nested subtrees, cycle detection, strict required-port validation, subtree default port remapping, and bare-key rewriting in subtree scripts according to `{port}` pointer remapping; each `SubTree` level counts as two levels toward the 256 nesting depth limit (matching upstream 4.11.2).
 - **Models and metadata**: Parses nodes, ports, and `MetadataFields` from `<TreeNodesModel>`; provides `load_models`/`load_models_file` and multi-tree documents via `load_document`/`load_document_file`.
 - **Upstream-compatibility opt-ins**: `with_anonymous_trees()` (automatically names behavior trees without an ID), `with_main_tree(id)`, `with_runtime_subtrees()` (leaves undefined subtrees as runtime `SubTreeRef`s). Default behavior remains strict.
 - **Script condition opt-in**: `with_script_conditions()` works with `playact2-script`'s `ScriptConditionCompiler` to compile `_failureIf`/`_successIf`/`_skipIf`/`_while`/`_onlyIf`/`_onStart`/`_onSuccess`/`_onFailure`/`_onHalted`/`_post` into Guards/Hooks.
 - **Validation and schemas**: `verify_xml(xml, &factory)` validates structure/nodes/ports/names and reports `Error at line N:` messages; `write_tree_xsd(&factory, generic)` (aligned with upstream `include/@ros_pkg` and `BehaviorTree` shape) and `write_tree_schematron(&factory)` generate XSD/Schematron.
-- **`XmlWriter`**: `write_xml`, `XmlWriter`, `write_nodes_model_xml`, and `write_tree_xml(&tree, &factory, add_metadata, add_builtin_models)`; supports subtree boundary extraction/deduplication/renaming, writing `TreeNodesModel` and `MetadataFields`, optional default `xmlns`, `BTCPP_version`, port sorting, name validation, and `_uid`/`_fullpath` metadata.
+- **`XmlWriter`**: `write_xml`, `XmlWriter`, `write_nodes_model_xml`, and `write_tree_xml(&tree, &factory, add_metadata, add_builtin_models)`; supports subtree boundary extraction/deduplication/renaming, writing `TreeNodesModel` and `MetadataFields`, optional default `xmlns`, `PLAYACT_version`, port sorting, name validation, and `_uid`/`_fullpath` metadata.
 
 ## Related Documentation and License
 

@@ -9,7 +9,7 @@ fn factory() -> Factory {
 
 #[test]
 fn verify_xml_reports_line_of_nested_errors() {
-    let xml = "<root BTCPP_format=\"4\">\n\
+    let xml = "<root PLAYACT_format=\"1\">\n\
   <BehaviorTree ID=\"Main\">\n\
     <Sequence>\n\
       <Inverter>\n\
@@ -22,7 +22,7 @@ fn verify_xml_reports_line_of_nested_errors() {
     assert!(err.contains("line 5"), "{err}");
     assert!(err.contains("UnknownNode"), "{err}");
 
-    let bad_structure = "<root BTCPP_format=\"4\">\n\
+    let bad_structure = "<root PLAYACT_format=\"1\">\n\
   <BehaviorTree ID=\"Main\">\n\
     <Sequence>\n\
       <ReactiveSequence>\n\
@@ -66,7 +66,7 @@ fn xsd_matches_upstream_include_and_behavior_tree_shape() {
 }
 
 fn subtree_chain_xml(depth: usize) -> String {
-    let mut xml = String::from(r#"<root BTCPP_format="4" main_tree_to_execute="Main">"#);
+    let mut xml = String::from(r#"<root PLAYACT_format="1" main_tree_to_execute="Main">"#);
     xml.push_str(r#"<BehaviorTree ID="T0"><AlwaysSuccess /></BehaviorTree>"#);
     for index in 1..depth {
         xml.push_str(&format!(

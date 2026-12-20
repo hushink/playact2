@@ -62,7 +62,7 @@ fn port_map<'a>(node: &'a NodeDef, port: &str) -> Option<&'a str> {
 #[test]
 fn parses_simple_btcpp4_tree_into_definition() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence name="root">
       <MoveTo name="move" target="{goal}" speed="1.5" />
@@ -109,7 +109,7 @@ fn parses_simple_btcpp4_tree_into_definition() {
 #[test]
 fn single_behavior_tree_defaults_to_main() {
     let xml = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <BehaviorTree ID="Only">
     <AlwaysSuccess />
   </BehaviorTree>
@@ -122,7 +122,7 @@ fn single_behavior_tree_defaults_to_main() {
 #[test]
 fn xml_tree_instantiates_and_runs_with_factory_and_custom_node() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence name="root">
       <MoveTo name="move" target="{goal}" result="{done}" />
@@ -150,7 +150,7 @@ fn xml_tree_instantiates_and_runs_with_factory_and_custom_node() {
 #[test]
 fn subtree_expansion_remaps_ports_and_keeps_boundary() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence name="root">
       <SubTree ID="Move" name="move_sub" target="{goal}" />
@@ -199,7 +199,7 @@ fn subtree_expansion_remaps_ports_and_keeps_boundary() {
 #[test]
 fn subtree_literal_remap_and_nested_subtree_remap() {
     let xml_literal = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <SubTree ID="Move" param="42" />
   </BehaviorTree>
@@ -214,7 +214,7 @@ fn subtree_literal_remap_and_nested_subtree_remap() {
     assert_eq!(port_map(inner, "target"), Some("42"));
 
     let xml_nested = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <SubTree ID="A" param="{q}" />
   </BehaviorTree>
@@ -249,7 +249,7 @@ fn include_resolution_relative_to_including_file_and_cycle_safe() {
     fs::write(
         grand.join("grand.xml"),
         r#"
-<root BTCPP_format="4" main_tree_to_execute="Child">
+<root PLAYACT_format="1" main_tree_to_execute="Child">
   <BehaviorTree ID="Child">
     <AlwaysSuccess />
   </BehaviorTree>
@@ -260,7 +260,7 @@ fn include_resolution_relative_to_including_file_and_cycle_safe() {
     fs::write(
         sub.join("child.xml"),
         r#"
-<root BTCPP_format="4" main_tree_to_execute="Middle">
+<root PLAYACT_format="1" main_tree_to_execute="Middle">
   <include path="grand/grand.xml" />
   <BehaviorTree ID="Middle">
     <AlwaysSuccess />
@@ -270,7 +270,7 @@ fn include_resolution_relative_to_including_file_and_cycle_safe() {
     )
     .unwrap();
     let root_xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <include path="sub/child.xml" />
   <BehaviorTree ID="Main">
     <Sequence name="root">
@@ -299,7 +299,7 @@ fn include_resolution_relative_to_including_file_and_cycle_safe() {
     fs::write(
         &self_path,
         r#"
-<root BTCPP_format="4" main_tree_to_execute="Self">
+<root PLAYACT_format="1" main_tree_to_execute="Self">
   <include path="self.xml" />
   <BehaviorTree ID="Self">
     <AlwaysSuccess />
@@ -317,7 +317,7 @@ fn include_resolution_relative_to_including_file_and_cycle_safe() {
 #[test]
 fn subtree_errors_are_reported() {
     let unknown = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <SubTree ID="Missing" />
   </BehaviorTree>
@@ -327,7 +327,7 @@ fn subtree_errors_are_reported() {
     assert!(err.to_string().contains("Missing"), "{err}");
 
     let recursive = r#"
-<root BTCPP_format="4" main_tree_to_execute="A">
+<root PLAYACT_format="1" main_tree_to_execute="A">
   <BehaviorTree ID="A">
     <SubTree ID="B" />
   </BehaviorTree>
@@ -351,45 +351,45 @@ fn invalid_documents_are_rejected() {
     let err = loader
         .load(r#"<root main_tree_to_execute="M"><BehaviorTree ID="M"><AlwaysSuccess/></BehaviorTree></root>"#)
         .unwrap_err();
-    assert!(err.to_string().contains("BTCPP_format"), "{err}");
+    assert!(err.to_string().contains("PLAYACT_format"), "{err}");
 
     let err = loader
-        .load(r#"<root BTCPP_format="3" main_tree_to_execute="M"><BehaviorTree ID="M"><AlwaysSuccess/></BehaviorTree></root>"#)
+        .load(r#"<root PLAYACT_format="3" main_tree_to_execute="M"><BehaviorTree ID="M"><AlwaysSuccess/></BehaviorTree></root>"#)
         .unwrap_err();
-    assert!(err.to_string().contains("BTCPP_format"), "{err}");
+    assert!(err.to_string().contains("PLAYACT_format"), "{err}");
 
     let err = loader
-        .load(r#"<root BTCPP_format="4" main_tree_to_execute="M"><Foo/></root>"#)
+        .load(r#"<root PLAYACT_format="1" main_tree_to_execute="M"><Foo/></root>"#)
         .unwrap_err();
     assert!(err.to_string().contains("Foo"), "{err}");
 
     let err = loader
-        .load(r#"<root BTCPP_format="4" main_tree_to_execute="M"><BehaviorTree><AlwaysSuccess/></BehaviorTree></root>"#)
+        .load(r#"<root PLAYACT_format="1" main_tree_to_execute="M"><BehaviorTree><AlwaysSuccess/></BehaviorTree></root>"#)
         .unwrap_err();
     assert!(err.to_string().contains("ID"), "{err}");
 
     let err = loader
-        .load(r#"<root BTCPP_format="4" main_tree_to_execute="M"><BehaviorTree ID="M"></BehaviorTree></root>"#)
+        .load(r#"<root PLAYACT_format="1" main_tree_to_execute="M"><BehaviorTree ID="M"></BehaviorTree></root>"#)
         .unwrap_err();
     assert!(err.to_string().contains("root"), "{err}");
 
     let err = loader
-        .load(r#"<root BTCPP_format="4"><BehaviorTree ID="A"><AlwaysSuccess/></BehaviorTree><BehaviorTree ID="B"><AlwaysSuccess/></BehaviorTree></root>"#)
+        .load(r#"<root PLAYACT_format="1"><BehaviorTree ID="A"><AlwaysSuccess/></BehaviorTree><BehaviorTree ID="B"><AlwaysSuccess/></BehaviorTree></root>"#)
         .unwrap_err();
     assert!(err.to_string().contains("main_tree_to_execute"), "{err}");
 
     let err = loader
-        .load(r#"<root BTCPP_format="4" main_tree_to_execute="Missing"><BehaviorTree ID="M"><AlwaysSuccess/></BehaviorTree></root>"#)
+        .load(r#"<root PLAYACT_format="1" main_tree_to_execute="Missing"><BehaviorTree ID="M"><AlwaysSuccess/></BehaviorTree></root>"#)
         .unwrap_err();
     assert!(err.to_string().contains("Missing"), "{err}");
 
     let err = loader
-        .load(r#"<root BTCPP_format="4" main_tree_to_execute="M"><BehaviorTree ID="M"><Sequence><AlwaysSuccess _failureIf="x"/></Sequence></BehaviorTree></root>"#)
+        .load(r#"<root PLAYACT_format="1" main_tree_to_execute="M"><BehaviorTree ID="M"><Sequence><AlwaysSuccess _failureIf="x"/></Sequence></BehaviorTree></root>"#)
         .unwrap_err();
     assert!(err.to_string().contains("not supported"), "{err}");
 
     let err = loader
-        .load(r#"<root BTCPP_format="4" main_tree_to_execute="M"><BehaviorTree ID="M"><Sequence><AlwaysSuccess/><AlwaysFailure/></Sequence><AlwaysSuccess/></BehaviorTree></root>"#)
+        .load(r#"<root PLAYACT_format="1" main_tree_to_execute="M"><BehaviorTree ID="M"><Sequence><AlwaysSuccess/><AlwaysFailure/></Sequence><AlwaysSuccess/></BehaviorTree></root>"#)
         .unwrap_err();
     assert!(err.to_string().contains("exactly one"), "{err}");
 }
@@ -397,7 +397,7 @@ fn invalid_documents_are_rejected() {
 #[test]
 fn include_without_base_dir_is_an_error() {
     let xml = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <include path="child.xml" />
   <BehaviorTree ID="Main">
     <AlwaysSuccess />

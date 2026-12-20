@@ -76,7 +76,7 @@ fn register_say_something(factory: &mut Factory, name: &'static str, log: Arc<Mu
 #[test]
 fn upstream_t01_build_your_first_tree() {
     let xml = r#"
- <root BTCPP_format="4" >
+ <root PLAYACT_format="1" >
      <BehaviorTree ID="MainTree">
         <Sequence name="root_sequence">
             <CheckBattery   name="battery_ok"/>
@@ -142,7 +142,7 @@ const THINK_PORTS: &[PortManifest] = &[PortManifest::new::<String>("text", PortD
 #[test]
 fn upstream_t02_basic_ports() {
     let xml = r#"
- <root BTCPP_format="4" >
+ <root PLAYACT_format="1" >
      <BehaviorTree ID="MainTree">
         <Sequence name="root">
             <SaySomething     message="hello" />
@@ -244,7 +244,7 @@ const TARGET_PORTS: &[PortManifest] = &[PortManifest::convertible::<String>(
 fn upstream_t03_generic_ports() {
     // Same as the upstream XML; the PrintTarget adapter handles blackboard strings like upstream convertFromString.
     let xml = r#"
- <root BTCPP_format="4" >
+ <root PLAYACT_format="1" >
      <BehaviorTree ID="MainTree">
         <Sequence name="root">
             <CalculateGoal   goal="{GoalPosition}" />
@@ -387,7 +387,7 @@ fn run_t04(xml: &str) -> (u32, u32, Vec<String>) {
 #[test]
 fn upstream_t04_reactive_sequence() {
     let xml_sequence = r#"
- <root BTCPP_format="4" >
+ <root PLAYACT_format="1" >
      <BehaviorTree ID="MainTree">
         <Sequence name="root">
             <BatteryOK/>
@@ -399,7 +399,7 @@ fn upstream_t04_reactive_sequence() {
  </root>
 "#;
     let xml_reactive = r#"
- <root BTCPP_format="4" >
+ <root PLAYACT_format="1" >
      <BehaviorTree ID="MainTree">
         <ReactiveSequence name="root">
             <BatteryOK/>
@@ -438,7 +438,7 @@ const RESULT_PORTS: &[PortManifest] =
 #[test]
 fn upstream_t06_subtree_port_remapping() {
     let xml = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
     <BehaviorTree ID="MainTree">
         <Sequence>
             <Script code="let move_goal = &quot;1;2;3&quot;" />
@@ -510,7 +510,7 @@ fn upstream_t06_subtree_port_remapping() {
 #[test]
 fn upstream_t07_load_multiple_xml() {
     let xml_main = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
     <BehaviorTree ID="MainTree">
         <Sequence>
             <SaySomething message="starting MainTree" />
@@ -521,14 +521,14 @@ fn upstream_t07_load_multiple_xml() {
 </root>
 "#;
     let xml_sub_a = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
     <BehaviorTree ID="SubA">
         <SaySomething message="Executing SubA" />
     </BehaviorTree>
 </root>
 "#;
     let xml_sub_b = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
     <BehaviorTree ID="SubB">
         <SaySomething message="Executing SubB" />
     </BehaviorTree>
@@ -574,7 +574,7 @@ fn upstream_t07_load_multiple_xml() {
 #[test]
 fn upstream_t09_scripting() {
     let xml = r#"
- <root BTCPP_format="4">
+ <root PLAYACT_format="1">
      <BehaviorTree>
         <Sequence>
             <Script code="let msg = &quot;hello world&quot;" />
@@ -625,7 +625,7 @@ fn upstream_t09_scripting() {
 #[test]
 fn upstream_t10_observer() {
     let xml = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
 
     <BehaviorTree ID="MainTree">
         <Sequence>
@@ -719,7 +719,7 @@ fn upstream_t10_observer() {
 #[test]
 fn upstream_t15_nodes_mocking() {
     let xml = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
 
   <BehaviorTree ID="MainTree">
     <Sequence>
@@ -861,7 +861,7 @@ fn upstream_t15_nodes_mocking() {
 #[test]
 fn upstream_t17_blackboard_backup() {
     let xml = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <BehaviorTree ID="MainTree">
     <Sequence>
       <Script code="let val_A = &quot;john&quot;" />
@@ -921,7 +921,7 @@ fn upstream_t16_global_blackboard() {
     // `@key` is the root/global blackboard prefix; playact2 uses a single shared blackboard, so
     // `@key` and `key` are the same entry. Script syntax is adapted to Rhai (`let`).
     let xml = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <BehaviorTree ID="MainTree">
     <Sequence>
       <PrintNumber name="main_print" val="{@value}" />

@@ -57,9 +57,9 @@ impl IncludeResolver for MyResolver {
 
 ## 2. Supported XML Features
 
-- XML namespaces: supports default namespaces and prefixed elements/attributes (matching `BTCPP_format`, `ID`, ports, etc. by local name); `xmlns`/`xmlns:*` declarations do not leak into ports or metadata. `verify_xml` provides structural/name/port validation with 1-based `Error at line N:` messages (matching upstream `VerifyXML`) and `write_tree_xsd` / `write_tree_schematron` generate schemas (XSD includes `include/@ros_pkg` and the upstream `BehaviorTree` shape); external validators can still be plugged in via `XmlValidator`.
-- `<root BTCPP_format="4" main_tree_to_execute="...">`:
-  - `BTCPP_format` must be `"4"`, otherwise an error is reported;
+- XML namespaces: supports default namespaces and prefixed elements/attributes (matching `PLAYACT_format`, `ID`, ports, etc. by local name); `xmlns`/`xmlns:*` declarations do not leak into ports or metadata. `verify_xml` provides root-format (`PLAYACT_format="1"`), structural, name, and port validation with 1-based `Error at line N:` messages (matching upstream `VerifyXML`) and `write_tree_xsd` / `write_tree_schematron` generate schemas (XSD includes `include/@ros_pkg`, the upstream `BehaviorTree` shape, model/port `description` attributes, and `MetadataFields`); external validators can still be plugged in via `XmlValidator`.
+- `<root PLAYACT_format="1" main_tree_to_execute="...">`:
+  - `PLAYACT_format` must be `"1"`, otherwise an error is reported;
   - when `main_tree_to_execute` is omitted, if only one `<BehaviorTree>` is defined it is used, otherwise an error is reported;
   - an error is reported if the main tree ID does not exist.
 - `<BehaviorTree ID="...">`: must contain an ID and exactly one root node element; duplicate IDs error (files skipped by cyclic/duplicate includes do not trigger duplication).
@@ -95,7 +95,7 @@ impl IncludeResolver for MyResolver {
 
 ## 3. Writing Rules (`XmlWriter`)
 
-- Generates `<root BTCPP_format="4" main_tree_to_execute="<def.id>">` containing the main tree `<BehaviorTree ID="<def.id>">`; `XmlWriter::with_default_namespace(uri)` writes `xmlns="<uri>"` on `<root>` (elements themselves are still output by local name; the same applies to `write_node_models`).
+- Generates `<root PLAYACT_format="1" main_tree_to_execute="<def.id>">` containing the main tree `<BehaviorTree ID="<def.id>">`; `XmlWriter::with_default_namespace(uri)` writes `xmlns="<uri>"` on `<root>` (elements themselves are still output by local name; the same applies to `write_node_models`).
 - Regular nodes are written as `<RegistrationName name="instance name" port="value" ...>` (`name` is written only when `instance_name` exists; nodes without children use a self-closing tag).
 - Each expanded `SubTree` boundary node (`registration_name == "SubTree"`, port `ID`, exactly one child) is **extracted** into a standalone `<BehaviorTree ID="...">` definition, with `<SubTree ID="..." name="..." />` written in its original position:
   - identical subtree content reuses the same tree ID (deduplication);
@@ -104,7 +104,7 @@ impl IncludeResolver for MyResolver {
   - therefore load → write → reload yields an exactly equal structure in a single round-trip in common cases; subtrees with the same ID and different remappings may have reference IDs renamed after round-trip, but remain semantically equivalent.
 - Attribute values and IDs are XML-escaped (`& < > " '`); element names/port names must be valid XML names (`[A-Za-z_][A-Za-z0-9_.-]*`), otherwise `LoaderError` is returned.
 - If `models` is non-empty, writes `<TreeNodesModel>` after all `<BehaviorTree>` elements: model tags are `Action`/`Condition`/`Control`/`Decorator`/`SubTree`, port descriptions are written as element text, and the model description is written as a `<description>` child element; empty descriptions/empty `type` are omitted, while `default=""` is preserved.
-- `XmlWriter::write_node_models(models)` generates a `<root BTCPP_format="4">` document containing only `<TreeNodesModel>` (an empty list omits `TreeNodesModel`); `write_nodes_model_xml(&factory)` is equivalent to calling it with `factory.node_models()`:
+- `XmlWriter::write_node_models(models)` generates a `<root PLAYACT_format="1">` document containing only `<TreeNodesModel>` (an empty list omits `TreeNodesModel`); `write_nodes_model_xml(&factory)` is equivalent to calling it with `factory.node_models()`:
   - includes **all** registered nodes in the Factory (including built-in nodes), sorted by registration name, with ports in manifest declaration order;
   - port `type` is the Rust `std::any::type_name::<T>()` text (e.g. `f64`, `alloc::string::String`);
   - only maps the manifest's `name`/`kind`/`description`/port direction/default/description; does not express the `required` flag and does not include subtree definition models.
@@ -133,7 +133,8 @@ impl IncludeResolver for MyResolver {
 | Node instance name | Auto-generated when not explicitly named | Taken from the `name` attribute; when omitted, left to `Factory` to use the registration name (subtree defaults to the tree ID) |
 | Pre/postconditions | String script attributes | Rejected by default; opt-in loading stores them as reserved attributes and compiles them into Guard/Hook via `ScriptConditionCompiler` |
 | Verification / XSD | `VerifyXML` reports `Error at line N`; XSD allows `include/@ros_pkg`, requires `BehaviorTree/@ID` and one root node | `verify_xml` reports line numbers and additionally checks port existence/name rules; XSD matches `ros_pkg` and `BehaviorTree` shape while keeping `SubTree` in `treeNodesModelNodeGroup` (needed for modelled subtrees) |
-| XML writer layout | Always writes `name`, `<TreeNodesModel>` (even empty) and `<BehaviorTree _fullpath>`; `BTCPP_version` is library major.minor | Writes `name` only when set, omits an empty `<TreeNodesModel>`, omits `<BehaviorTree _fullpath>`; `write_tree_xml` writes the playact2 crate version as `BTCPP_version` |
+| Root format/version attributes | Upstream `BTCPP` attribute prefix | `PLAYACT_` prefix (`PLAYACT_format`, `PLAYACT_version`) |
+| XML writer layout | Always writes `name`, `<TreeNodesModel>` (even empty) and `<BehaviorTree _fullpath>`; version attribute is library major.minor | Writes `name` only when set, omits an empty `<TreeNodesModel>`, omits `<BehaviorTree _fullpath>`; `write_tree_xml` writes the playact2 crate version as `PLAYACT_version` |
 | Validation timing | Runtime getInput/XML validation | Load-time structural errors + instantiation-time manifest port validation |
 
 ## 6. Test Coverage
@@ -192,7 +193,7 @@ impl IncludeResolver for MyResolver {
 
 `crates/playact2-xml/tests/xml_namespaces.rs` (2 tests):
 - default-namespace documents load, parse models, and instantiate/run;
-- prefixed elements/attributes (`BTCPP_format`/`ID`/`name`/model and port attributes) load, and namespace declarations do not enter ports.
+- prefixed elements/attributes (`PLAYACT_format`/`ID`/`name`/model and port attributes) load, and namespace declarations do not enter ports.
 
 `crates/playact2-xml/tests/xml_validator.rs` (2 tests):
 - a custom `XmlValidator` is called once each for the root document and every included document (before parsing);

@@ -33,7 +33,7 @@ fn factory() -> Factory {
 
 fn tree_xml(body: &str) -> String {
     format!(
-        r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+        r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">{body}</BehaviorTree>
 </root>"#
     )
@@ -50,6 +50,42 @@ fn verify_xml_accepts_valid_tree_and_explicit_syntax() {
     </Sequence>"#,
     );
     verify_xml(&xml, &factory()).unwrap();
+}
+
+#[test]
+fn verify_xml_enforces_playact_format_version() {
+    let factory = factory();
+    let missing = r#"<root><BehaviorTree ID="Main"><AlwaysSuccess /></BehaviorTree></root>"#;
+    let err = verify_xml(missing, &factory).unwrap_err();
+    assert!(err.to_string().contains("PLAYACT_format"), "{err}");
+
+    let wrong = r#"<root PLAYACT_format="3"><BehaviorTree ID="Main"><AlwaysSuccess /></BehaviorTree></root>"#;
+    let err = verify_xml(wrong, &factory).unwrap_err();
+    assert!(err.to_string().contains("PLAYACT_format"), "{err}");
+    assert!(err.to_string().contains("line 1"), "{err}");
+}
+
+#[test]
+fn write_tree_xsd_covers_model_descriptions_and_metadata_fields() {
+    let xsd = write_tree_xsd(&factory(), false).unwrap();
+    assert!(
+        xsd.contains(r#"<xs:attribute name="description" type="xs:string" use="optional"/>"#),
+        "{xsd}"
+    );
+    assert!(
+        xsd.contains(
+            r#"<xs:element name="MetadataFields" type="metadataFieldsType" minOccurs="0" maxOccurs="1"/>"#
+        ),
+        "{xsd}"
+    );
+    assert!(
+        xsd.contains(r#"<xs:complexType name="metadataFieldsType">"#),
+        "{xsd}"
+    );
+    assert!(
+        xsd.contains(r#"<xs:complexType name="metadataType">"#),
+        "{xsd}"
+    );
 }
 
 #[test]
@@ -104,27 +140,27 @@ fn verify_xml_validates_ports_names_models_and_depth() {
     );
     assert!(
         verify_xml(
-            r#"<root BTCPP_format="4"><BehaviorTree ID="Root"><AlwaysSuccess /></BehaviorTree></root>"#,
+            r#"<root PLAYACT_format="1"><BehaviorTree ID="Root"><AlwaysSuccess /></BehaviorTree></root>"#,
             &factory
         )
         .is_err()
     );
 
-    let two_models = r#"<root BTCPP_format="4">
+    let two_models = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess /></BehaviorTree>
   <TreeNodesModel><Action ID="A" /></TreeNodesModel>
   <TreeNodesModel><Action ID="B" /></TreeNodesModel>
 </root>"#;
     assert!(verify_xml(two_models, &factory).is_err());
 
-    let bad_model = r#"<root BTCPP_format="4">
+    let bad_model = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess /></BehaviorTree>
   <TreeNodesModel><Action ID="Bad.Model" /></TreeNodesModel>
 </root>"#;
     assert!(verify_xml(bad_model, &factory).is_err());
 
     let mut deep = String::from(
-        r#"<root BTCPP_format="4" main_tree_to_execute="Main"><BehaviorTree ID="Main">"#,
+        r#"<root PLAYACT_format="1" main_tree_to_execute="Main"><BehaviorTree ID="Main">"#,
     );
     for _ in 0..300 {
         deep.push_str("<Sequence>");

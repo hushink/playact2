@@ -24,7 +24,7 @@ use playact2::*;
 struct MoveTo {
     #[port(input, required = true, description = "Target id")]
     target: Input<u32>,
-    #[port(output, default = "false")]
+    #[port(output)]
     done: Output<bool>,
 }
 
@@ -67,7 +67,7 @@ Port field attribute `#[port(...)]`:
 |---|---|
 | `input` / `output` / `inout` | Port direction (choose exactly one; required) |
 | `required = true\|false` | Whether the port is required; defaults to `true` |
-| `default = "..."` | Default value |
+| `default = "..."` | Default value (input/inout ports only; rejected on output ports) |
 | `description = "..."` | Port description |
 | `convertible` | Allow string port conversion |
 

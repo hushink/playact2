@@ -9,7 +9,7 @@ fn factory() -> Factory {
 
 #[test]
 fn reserved_non_condition_attributes_are_accepted_and_ignored() {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main" _description="this is my tree">
     <Sequence _description="seq desc">
       <AlwaysSuccess name="first" _description="this is my action" _fullpath="/Sequence/first" _uid="7" />
@@ -48,7 +48,7 @@ fn reserved_non_condition_attributes_are_accepted_and_ignored() {
 
 #[test]
 fn condition_attributes_remain_rejected_by_default_but_descriptions_do_not() {
-    let condition_xml = r#"<root BTCPP_format="4" main_tree_to_execute="M">
+    let condition_xml = r#"<root PLAYACT_format="1" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <Sequence><AlwaysSuccess _failureIf="x" _description="ok"/></Sequence>
   </BehaviorTree>

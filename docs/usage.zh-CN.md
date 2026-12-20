@@ -676,7 +676,7 @@ let def = TreeDefinition::new(
 ```
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <ParallelAll max_failures="1">
@@ -903,7 +903,7 @@ assert_eq!(tree.blackboard().get(&Key::<i32>::new("item"))?, Some(10));
 规则细节见 [`docs/design/xml-loader.zh-CN.md`](design/xml-loader.zh-CN.md)。
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence name="root">
       <SubTree ID="Init" target="{mission_target}"/>
@@ -938,7 +938,7 @@ let xml = XmlWriter::new()
 
 支持要点：
 
-- `BTCPP_format="4"` 校验、XML 默认/前缀命名空间、`_description`/`_fullpath`/`_uid` 等元数据属性忽略。
+- `PLAYACT_format="1"` 校验、XML 默认/前缀命名空间、`_description`/`_fullpath`/`_uid` 等元数据属性忽略。
 - `<include path="..."/>` 默认按所在文件目录解析；可插拔 `IncludeResolver` 支持远程/自定义来源。
 - `<SubTree ID="Sub" port="{x}">` 端口重映射在加载期展开。
 - `<TreeNodesModel>` 模型解析：`loader.load_models(xml)` / `load_models_file(path)`；
@@ -1000,7 +1000,7 @@ let yaml = ConfigWriter::new(ConfigFormat::Yaml).write_document(&document)?;
 ### 11.1 XML 子树 + 端口重映射
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <SetBlackboard value="北门" output_key="mission_target"/>
@@ -1043,7 +1043,7 @@ tree.tick_once()?;
 （`cargo run -p playact2-xml --example nested_subtree_usage`）
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <TreeNodesModel>
     <SubTree ID="Mission">
       <input_port name="target" default="{mission_target}"/>
@@ -1174,7 +1174,7 @@ factory.register_script_nodes(Some(Arc::clone(&enums)))?; // Script/ScriptCondit
 factory.set_script_condition_compiler_with_functions(Some(enums), Some(functions));
 
 // XML 中启用 _failureIf/_successIf/_skipIf/_while/_onlyIf/_onStart/_onSuccess/_onFailure/_onHalted/_post：
-let xml = r#"<root BTCPP_format="4" main_tree_to_execute="M">
+let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="M">
   <BehaviorTree ID="M">
     <Sequence>
       <AlwaysSuccess _failureIf="x == 0" _onSuccess="let ok = 1"/>
@@ -1234,7 +1234,7 @@ factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
 **2）XML 配置（需显式开启 `with_script_conditions()`）**
 
 ```xml
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <Sequence>
       <!-- 激活前跳过；_onStart 只有在未短路时才执行 -->
@@ -1816,6 +1816,7 @@ loop {
 | [`quick_start`](../crates/playact2/examples/quick_start.rs) | `playact2` · `cargo run -p playact2 --example quick_start` | `#[derive(BTNode)]`、黑板输入输出、`seq()` |
 | [`battle_commander`](../crates/playact2/examples/battle_commander.rs) | `playact2` · `cargo run -p playact2 --example battle_commander` | 游戏战斗指挥：优先级决策、强类型端口节点、回合制模拟与日志 |
 | [`decision_execution_split`](../crates/playact2/examples/decision_execution_split.rs) | `playact2` · `cargo run -p playact2 --example decision_execution_split` | 决策/执行分离：`AsyncNodeAdapter` + `ThreadExecutor` 长时任务、延迟任务、告警抢占与协作式取消 |
+| [`simple_async_decision`](../crates/playact2/examples/simple_async_decision.rs) | `playact2` · `cargo run -p playact2 --example simple_async_decision` | 最简非阻塞 tick 循环：`ThreadExecutor` 后台任务、`async_action_fn` 轮询与黑板驱动的决策/执行分离 |
 | [`composite_nodes`](../crates/playact2/examples/composite_nodes.rs) | `playact2` · `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
 | [`decorator_nodes`](../crates/playact2/examples/decorator_nodes.rs) | `playact2` · `cargo run -p playact2 --example decorator_nodes` | Inverter/Force*/Repeat/Retry/RunOnce/Timeout/Delay/Finally/ManualSelector |
 | [`simple_nodes`](../crates/playact2/examples/simple_nodes.rs) | `playact2` · `cargo run -p playact2 --example simple_nodes` | 闭包节点、`SimplePorts`、`{key}` 指针、`Factory` 实例化 |

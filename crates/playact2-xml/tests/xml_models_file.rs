@@ -25,7 +25,7 @@ fn load_models_file_reads_document_and_relative_includes() {
     fs::write(
         dir.join("models.xml"),
         r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <TreeNodesModel>
     <Action ID="RemoteAction" />
   </TreeNodesModel>
@@ -37,7 +37,7 @@ fn load_models_file_reads_document_and_relative_includes() {
     fs::write(
         &main,
         r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <include path="models.xml" />
   <TreeNodesModel>
     <Condition ID="LocalCondition" />

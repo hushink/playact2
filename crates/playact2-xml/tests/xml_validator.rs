@@ -42,7 +42,7 @@ fn validator_runs_for_root_and_included_documents() {
     fs::write(
         dir.join("child.xml"),
         r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <BehaviorTree ID="Child">
     <AlwaysSuccess />
   </BehaviorTree>
@@ -54,7 +54,7 @@ fn validator_runs_for_root_and_included_documents() {
     fs::write(
         &main,
         r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <include path="child.xml" />
   <BehaviorTree ID="Main">
     <Sequence>
@@ -85,7 +85,7 @@ fn validator_rejection_propagates_for_included_document() {
     fs::write(
         dir.join("child.xml"),
         r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <BehaviorTree ID="Child">
     <AlwaysFailure />
   </BehaviorTree>
@@ -97,7 +97,7 @@ fn validator_rejection_propagates_for_included_document() {
     fs::write(
         &main,
         r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <include path="child.xml" />
   <BehaviorTree ID="Main">
     <SubTree ID="Child" />
@@ -120,7 +120,7 @@ fn validator_rejection_propagates_for_included_document() {
     let _ = fs::remove_dir_all(&dir);
 
     let err = loader
-        .load_models("<root BTCPP_format=\"4\"><AlwaysFailure /></root>")
+        .load_models("<root PLAYACT_format=\"1\"><AlwaysFailure /></root>")
         .unwrap_err();
     assert!(
         err.to_string().contains("custom validation rejected"),

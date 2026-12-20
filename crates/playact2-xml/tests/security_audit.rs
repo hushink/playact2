@@ -25,10 +25,10 @@ fn include_cannot_escape_base_directory() {
     fs::create_dir_all(&base).unwrap();
     fs::write(
         dir.join("secret.xml"),
-        r#"<root BTCPP_format="4"><BehaviorTree ID="Secret"><AlwaysSuccess/></BehaviorTree></root>"#,
+        r#"<root PLAYACT_format="1"><BehaviorTree ID="Secret"><AlwaysSuccess/></BehaviorTree></root>"#,
     )
     .unwrap();
-    let root_xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let root_xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <include path="../secret.xml"/>
   <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
 </root>"#;
@@ -56,14 +56,14 @@ impl IncludeResolver for DeepIncludeResolver {
         if index >= self.depth {
             return Ok(ResolvedInclude {
                 canonical_id: path.to_string(),
-                xml: r#"<root BTCPP_format="4"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree></root>"#.to_string(),
+                xml: r#"<root PLAYACT_format="1"><BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree></root>"#.to_string(),
                 base_dir: None,
             });
         }
         Ok(ResolvedInclude {
             canonical_id: path.to_string(),
             xml: format!(
-                r#"<root BTCPP_format="4"><include path="n{}"/></root>"#,
+                r#"<root PLAYACT_format="1"><include path="n{}"/></root>"#,
                 index + 1
             ),
             base_dir: None,
@@ -74,7 +74,7 @@ impl IncludeResolver for DeepIncludeResolver {
 #[test]
 fn include_nesting_is_bounded() {
     let loader = XmlLoader::new().with_include_resolver(DeepIncludeResolver { depth: 80 });
-    let root_xml = r#"<root BTCPP_format="4"><include path="n0"/></root>"#;
+    let root_xml = r#"<root PLAYACT_format="1"><include path="n0"/></root>"#;
     let err = loader
         .load(root_xml)
         .expect_err("excessive include nesting must be rejected");
@@ -86,7 +86,7 @@ fn include_nesting_is_bounded() {
 }
 
 fn subtree_chain(depth: usize) -> String {
-    let mut xml = String::from(r#"<root BTCPP_format="4" main_tree_to_execute="Main">"#);
+    let mut xml = String::from(r#"<root PLAYACT_format="1" main_tree_to_execute="Main">"#);
     xml.push_str(r#"<BehaviorTree ID="T0"><AlwaysSuccess/></BehaviorTree>"#);
     for index in 1..depth {
         xml.push_str(&format!(
@@ -116,7 +116,7 @@ fn subtree_expansion_depth_is_bounded() {
 
 #[test]
 fn subtree_expansion_size_is_bounded() {
-    let mut xml = String::from(r#"<root BTCPP_format="4" main_tree_to_execute="Main">"#);
+    let mut xml = String::from(r#"<root PLAYACT_format="1" main_tree_to_execute="Main">"#);
     xml.push_str(r#"<BehaviorTree ID="T0"><AlwaysSuccess/></BehaviorTree>"#);
     for index in 1..=16 {
         xml.push_str(&format!(
@@ -171,13 +171,13 @@ fn xml_writer_rejects_reserved_ports_and_invalid_ids() {
 
 #[test]
 fn xml_loader_ignores_xml_namespace_attributes_and_rejects_duplicate_local_attrs() {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main"><AlwaysSuccess xml:space="preserve"/></BehaviorTree>
 </root>"#;
     let def = XmlLoader::new().load(xml).unwrap();
     assert!(def.root.ports.is_empty(), "{:?}", def.root.ports);
 
-    let dup = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let dup = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main">
     <AlwaysSuccess xmlns:a="urn:a" xmlns:b="urn:b" a:x="1" b:x="2"/>
   </BehaviorTree>
@@ -190,7 +190,7 @@ fn xml_loader_ignores_xml_namespace_attributes_and_rejects_duplicate_local_attrs
 
 #[test]
 fn anonymous_tree_ids_avoid_explicit_collisions() {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="BehaviorTree_0">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="BehaviorTree_0">
   <BehaviorTree ID="BehaviorTree_0"><AlwaysSuccess/></BehaviorTree>
   <BehaviorTree><AlwaysFailure/></BehaviorTree>
 </root>"#;
@@ -205,7 +205,7 @@ fn anonymous_tree_ids_avoid_explicit_collisions() {
 
 #[test]
 fn load_document_does_not_clone_global_models_into_every_subtree() {
-    let xml = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+    let xml = r#"<root PLAYACT_format="1" main_tree_to_execute="Main">
   <BehaviorTree ID="Main"><SubTree ID="Sub"/></BehaviorTree>
   <BehaviorTree ID="Sub"><AlwaysSuccess/></BehaviorTree>
   <TreeNodesModel>
@@ -227,7 +227,7 @@ fn load_document_does_not_clone_global_models_into_every_subtree() {
 fn deep_xml_elements_are_rejected() {
     let depth = 300;
     let mut xml = String::from(
-        r#"<root BTCPP_format="4" main_tree_to_execute="Main"><BehaviorTree ID="Main">"#,
+        r#"<root PLAYACT_format="1" main_tree_to_execute="Main"><BehaviorTree ID="Main">"#,
     );
     for _ in 0..depth {
         xml.push_str("<Sequence>");

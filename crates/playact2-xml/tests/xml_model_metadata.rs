@@ -12,7 +12,7 @@ fn load(xml: &str) -> TreeDefinition {
 
 #[test]
 fn loader_parses_metadata_fields_into_tree_definition() {
-    let xml = r#"<root BTCPP_format="4">
+    let xml = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
   <TreeNodesModel>
     <Action ID="MoveTo">
@@ -49,7 +49,7 @@ fn loader_parses_metadata_fields_into_tree_definition() {
 
 #[test]
 fn writer_roundtrips_metadata_fields_and_escapes() {
-    let xml = r#"<root BTCPP_format="4">
+    let xml = r#"<root PLAYACT_format="1">
   <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
   <TreeNodesModel>
     <Action ID="MoveTo">
@@ -92,7 +92,7 @@ fn invalid_metadata_fields_are_rejected() {
         ),
     ] {
         let xml = format!(
-            r#"<root BTCPP_format="4"><BehaviorTree ID="M"><AlwaysSuccess/></BehaviorTree><TreeNodesModel>{model}</TreeNodesModel></root>"#
+            r#"<root PLAYACT_format="1"><BehaviorTree ID="M"><AlwaysSuccess/></BehaviorTree><TreeNodesModel>{model}</TreeNodesModel></root>"#
         );
         let err = match XmlLoader::new().load(&xml) {
             Ok(_) => panic!("expected error containing {needle:?}"),

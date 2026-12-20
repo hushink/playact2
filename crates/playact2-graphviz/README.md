@@ -30,12 +30,12 @@ let dot: String = GraphvizObserver::to_dot(&tree.tree_snapshot());
 cargo run -p playact2-graphviz --example preview
 ```
 
-Writes a DOT file to the system temp directory, prints its path and contents, then open it with Graphviz (`dot -Tsvg tree.dot -O`) or paste it into an online Graphviz viewer.
+Exports the same 27-node tactical combat showcase tree used by the visualizer preview (`sequence`, `If`, `low_hp`, `Selector`, `WhenAll`, `Race`, `While`, `After`, `WhenAny`, `Wait(2.00s)`, ...), ticks it to tick 69, writes a DOT file to the system temp directory, and prints its path, state summary, and contents; open it with Graphviz (`dot -Tsvg tree.dot -O`) or paste it into an online Graphviz viewer.
 
 ## Capabilities Overview
 
 - `GraphvizObserver::to_file(path)` implements `Observer`: writes the DOT file on the tree snapshot and rewrites it when node states change (flushed at the end of each tick).
-- `GraphvizObserver::to_dot(&TreeSnapshot)` renders a snapshot without I/O: node labels contain name / kind / state; `NodeKind` maps to shapes (action=box, condition=diamond, decorator=trapezium, control=ellipse); `NodeState` maps to fill colors (idle=white, running=yellow, success=green, failure=red, skipped=gray); labels escape quotes, backslashes, and newlines.
+- `GraphvizObserver::to_dot(&TreeSnapshot)` builds the snapshot as a `petgraph` stable directed graph and renders it without I/O in a unified clean style: every node is an `ellipse` with a single-line name label; idle nodes stay white with a black outline, while non-idle states map to fill colors (running=yellow, success=green, failure=red, skipped=gray); labels escape quotes, backslashes, and newlines; missing child references are ignored instead of producing dangling edges.
 - `last_error()` records write failures (observer callbacks cannot return errors).
 
 ## Related Documentation and License

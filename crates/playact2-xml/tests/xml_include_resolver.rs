@@ -63,7 +63,7 @@ fn grand_doc() -> ResolvedInclude {
     ResolvedInclude {
         canonical_id: "remote://grand".into(),
         xml: r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <include path="remote/child.xml" />
   <BehaviorTree ID="Grand">
     <AlwaysSuccess />
@@ -80,7 +80,7 @@ fn custom_resolver_resolves_nested_includes_and_tracks_canonical_ids() {
     let child = ResolvedInclude {
         canonical_id: "remote://child".into(),
         xml: r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <include path="grand.xml" />
   <BehaviorTree ID="Child">
     <Sequence>
@@ -100,7 +100,7 @@ fn custom_resolver_resolves_nested_includes_and_tracks_canonical_ids() {
     let loader = XmlLoader::new().with_include_resolver(resolver);
 
     let main = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <include path="remote/child.xml" />
   <BehaviorTree ID="Main">
     <SubTree ID="Child" />
@@ -130,7 +130,7 @@ fn custom_resolver_resolves_nested_includes_and_tracks_canonical_ids() {
 fn custom_resolver_errors_are_propagated() {
     let loader = XmlLoader::new().with_include_resolver(RejectResolver);
     let main = r#"
-<root BTCPP_format="4" main_tree_to_execute="Main">
+<root PLAYACT_format="1" main_tree_to_execute="Main">
   <include path="missing.xml" />
   <BehaviorTree ID="Main">
     <AlwaysSuccess />
@@ -150,7 +150,7 @@ fn custom_resolver_is_used_by_load_models() {
     let remote_models = ResolvedInclude {
         canonical_id: "remote://models".into(),
         xml: r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <TreeNodesModel>
     <Action ID="RemoteAction" />
   </TreeNodesModel>
@@ -162,7 +162,7 @@ fn custom_resolver_is_used_by_load_models() {
     let (resolver, _calls) = MemoryResolver::new(vec![((None, "models.xml"), remote_models)]);
     let loader = XmlLoader::new().with_include_resolver(resolver);
     let xml = r#"
-<root BTCPP_format="4">
+<root PLAYACT_format="1">
   <include path="models.xml" />
   <TreeNodesModel>
     <Condition ID="LocalCondition" />

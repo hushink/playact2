@@ -1,11 +1,13 @@
-//! Preview example for `VisualizerObserver`.
+//! Preview example for `VisualizerObserver`: a 27-node tactical combat showcase tree.
 //!
 //! Enable one backend feature and run:
 //! - `cargo run -p playact2-visualizer --features terminal --example preview`
 //! - `cargo run -p playact2-visualizer --features file --example preview`
 //! - `cargo run -p playact2-visualizer --features browser --example preview`
 //!
-//! With multiple features enabled, pass the backend as the first argument: `terminal`, `file`, or `browser`.
+//! The file and browser backends render an interactive dark graph (legend, status bar,
+//! pan/zoom, node details); with multiple features enabled, pass the backend as the first
+//! argument: `terminal`, `file`, or `browser`.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1);
@@ -43,7 +45,9 @@ use std::time::Duration;
 
 #[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
 use playact2::{
-    Node, NodeContext, NodeError, NodeKind, Status, Tree, TreeBuilder, always_success, node, seq,
+    NodeBuilder, NodeContext, NodeError, Observer, Status, Tree, TreeBuilder, action_fn,
+    condition_fn, fallback, force_success, if_then_else, inverter, parallel, seq,
+    sequence_with_memory, while_do_else,
 };
 #[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
 use playact2_visualizer::VisualizerObserver;
@@ -52,55 +56,13 @@ use playact2_visualizer::VisualizerObserver;
 const DEFAULT_MODE: &str = "terminal";
 #[cfg(all(not(feature = "terminal"), feature = "file"))]
 const DEFAULT_MODE: &str = "file";
-#[cfg(all(
-    not(feature = "terminal"),
-    not(feature = "file"),
-    feature = "browser"
-))]
+#[cfg(all(not(feature = "terminal"), not(feature = "file"), feature = "browser"))]
 const DEFAULT_MODE: &str = "browser";
 
 #[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
-const TICKS: usize = 25;
+const TICKS: usize = 120;
 #[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
-const TICK_DELAY: Duration = Duration::from_millis(400);
-
-#[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
-struct Cycle {
-    running_ticks: u8,
-    elapsed: u8,
-}
-
-#[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
-impl Cycle {
-    fn new(running_ticks: u8) -> Self {
-        Self {
-            running_ticks,
-            elapsed: 0,
-        }
-    }
-}
-
-#[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
-impl Node for Cycle {
-    fn tick(&mut self, _ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
-        self.elapsed += 1;
-        if self.elapsed >= self.running_ticks {
-            self.elapsed = 0;
-            Ok(Status::Success)
-        } else {
-            Ok(Status::Running)
-        }
-    }
-
-    fn halt(&mut self, _ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
-        self.elapsed = 0;
-        Ok(())
-    }
-
-    fn kind(&self) -> NodeKind {
-        NodeKind::Action
-    }
-}
+const TICK_DELAY: Duration = Duration::from_millis(150);
 
 #[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
 fn default_mode() -> &'static str {
@@ -121,21 +83,129 @@ fn available_modes() -> String {
 }
 
 #[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
-fn build_tree(observer: VisualizerObserver) -> Result<Tree, Box<dyn std::error::Error>> {
-    Ok(TreeBuilder::new()
-        .with_observer(Box::new(observer))
-        .build(
-            seq()
-                .named("root")
-                .child(node(Cycle::new(2)).named("probe"))
-                .child(node(Cycle::new(3)).named("work"))
-                .child(always_success().named("done")),
-        )?)
+fn pulse(name: &str, running_ticks: u64, final_status: Status) -> NodeBuilder {
+    let mut elapsed = 0u64;
+    action_fn(
+        name.to_string(),
+        move |_ctx: &mut dyn NodeContext| -> Result<Status, NodeError> {
+            elapsed += 1;
+            if elapsed < running_ticks {
+                Ok(Status::Running)
+            } else {
+                elapsed = 0;
+                Ok(final_status)
+            }
+        },
+    )
+}
+
+#[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
+fn pulse_cycling(name: &str, running_ticks: u64, fail_period: u64) -> NodeBuilder {
+    let mut elapsed = 0u64;
+    action_fn(
+        name.to_string(),
+        move |ctx: &mut dyn NodeContext| -> Result<Status, NodeError> {
+            elapsed += 1;
+            if elapsed < running_ticks {
+                Ok(Status::Running)
+            } else {
+                elapsed = 0;
+                let failed = ctx.tick_seq().is_multiple_of(fail_period);
+                Ok(if failed {
+                    Status::Failure
+                } else {
+                    Status::Success
+                })
+            }
+        },
+    )
+}
+
+#[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
+fn window(name: &str, period: u64, success_span: u64) -> NodeBuilder {
+    condition_fn(
+        name.to_string(),
+        move |ctx: &mut dyn NodeContext| -> Result<Status, NodeError> {
+            let phase = ctx.tick_seq() % period;
+            Ok(if phase < success_span {
+                Status::Success
+            } else {
+                Status::Failure
+            })
+        },
+    )
+}
+
+#[cfg(any(feature = "terminal", feature = "file", feature = "browser"))]
+fn build_tree(observer: Option<Box<dyn Observer>>) -> Result<Tree, Box<dyn std::error::Error>> {
+    let root = seq()
+        .named("sequence")
+        .child(
+            if_then_else()
+                .named("If")
+                .child(window("low_hp", 13, 4))
+                .child(force_success().named("AlwaysSuccess").child(pulse(
+                    "flee",
+                    4,
+                    Status::Success,
+                )))
+                .child(pulse("regroup", 2, Status::Success)),
+        )
+        .child(
+            fallback()
+                .named("Selector")
+                .child(
+                    seq()
+                        .named("Sequence")
+                        .child(pulse("acquire_target", 2, Status::Success))
+                        .child(
+                            parallel(-1, 1)
+                                .named("WhenAll")
+                                .child(pulse_cycling("aim", 2, 3))
+                                .child(pulse("track", 1, Status::Success)),
+                        ),
+                )
+                .child(
+                    fallback()
+                        .named("Race")
+                        .child(pulse_cycling("dodge", 2, 2))
+                        .child(pulse_cycling("Wait(2.00s)", 3, 4)),
+                )
+                .child(
+                    inverter()
+                        .named("Inverter")
+                        .child(window("enemy_visible", 7, 1)),
+                ),
+        )
+        .child(
+            while_do_else()
+                .named("While")
+                .child(window("has_ammo", 9, 4))
+                .child(pulse("fire", 2, Status::Success))
+                .child(pulse("Wait(0.30s)", 2, Status::Success)),
+        )
+        .child(
+            sequence_with_memory()
+                .named("After")
+                .child(pulse("cooldown", 3, Status::Success))
+                .child(pulse("ready_signal", 1, Status::Success)),
+        )
+        .child(
+            fallback()
+                .named("WhenAny")
+                .child(window("victory_check", 11, 3))
+                .child(pulse("retreat_signal", 1, Status::Success)),
+        );
+    let mut builder = TreeBuilder::new();
+    if let Some(observer) = observer {
+        builder = builder.with_observer(observer);
+    }
+    Ok(builder.build(root)?)
 }
 
 #[cfg(feature = "terminal")]
 fn run_terminal() -> Result<(), Box<dyn std::error::Error>> {
-    let mut tree = build_tree(VisualizerObserver::terminal())?;
+    let mut tree = build_tree(Some(Box::new(VisualizerObserver::terminal())))?;
     for _ in 0..TICKS {
         tree.tick_once()?;
         std::thread::sleep(TICK_DELAY);
@@ -147,8 +217,11 @@ fn run_terminal() -> Result<(), Box<dyn std::error::Error>> {
 fn run_file() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::temp_dir().join("playact2-visualizer-preview.html");
     println!("HTML file: {}", path.display());
-    println!("Open it in a browser (it auto-refreshes every second while the tree ticks).");
-    let mut tree = build_tree(VisualizerObserver::file(&path))?;
+    println!(
+        "Open it in a browser: interactive graph with pan/zoom, node details and 1s refresh while the tree ticks."
+    );
+    let mut tree = build_tree(Some(Box::new(VisualizerObserver::file(&path))))?;
+    println!("showcase tree: {} nodes", tree.node_count());
     for _ in 0..TICKS {
         tree.tick_once()?;
         std::thread::sleep(TICK_DELAY);
@@ -165,10 +238,14 @@ fn run_browser() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!("Live preview: {url}");
     println!(
-        "Open it in a browser; the tree ticks for about {} seconds.",
+        "Open it in a browser: interactive graph over WebSocket with pan/zoom and node details."
+    );
+    let mut tree = build_tree(Some(Box::new(observer)))?;
+    println!("showcase tree: {} nodes", tree.node_count());
+    println!(
+        "Ticking for about {} seconds (Ctrl+C to stop early).",
         TICKS as u64 * TICK_DELAY.as_millis() as u64 / 1000
     );
-    let mut tree = build_tree(observer)?;
     for _ in 0..TICKS {
         tree.tick_once()?;
         std::thread::sleep(TICK_DELAY);
