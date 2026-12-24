@@ -595,7 +595,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "playact2"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "playact2-macros",
  "serde",
@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-config"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "playact2",
  "ron",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-graphviz"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "petgraph",
  "playact2",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-logger"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "playact2",
  "rusqlite",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-macros"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-monitor"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "futures-util",
  "playact2",
@@ -660,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-script"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "playact2",
  "rhai",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-tokio"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "playact2",
  "tokio",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-tracing"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "playact2",
  "tracing",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-visualizer"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "playact2",
  "serde_json",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-xml"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "playact2",
  "playact2-logger",

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.9](https://github.com/hushink/playact2/compare/playact2-xml-v0.0.8...playact2-xml-v0.0.9) - 2026-12-24
+
+### Added
+
+- add multi-tree monitor, tokio bridge, generic LoopNode and builder export metadata
+
 ## [0.0.7](https://github.com/hushink/playact2/compare/playact2-xml-v0.0.6...playact2-xml-v0.0.7) - 2026-12-20
 
 ### Added

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.9](https://github.com/hushink/playact2/compare/playact2-v0.0.8...playact2-v0.0.9) - 2026-12-24
+
+### Added
+
+- add multi-tree monitor, tokio bridge, generic LoopNode and builder export metadata
+
+### Other
+
+- Merge branch 'docs/builtin-node-reference' into feat/capability-hardening
+- add built-in node reference
+
 ## [0.0.8](https://github.com/hushink/playact2/compare/playact2-v0.0.7...playact2-v0.0.8) - 2026-12-20
 
 ### Other
