@@ -1,6 +1,7 @@
 //! Behavior tree instances and the public runtime entry points.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,10 +12,13 @@ use crate::api::{
     Blackboard, BlackboardError, BlackboardMut, BlackboardSnapshot, BuildError, Clock, Error,
     EventMeta, Executor, Guard, GuardId, Hook, HookId, Key, LoaderError, NodeDef, NodeDefKind,
     NodeId, NodeKind, NodeMetadataSnapshot, NodeSnapshot, NodeState, NodeStateChange, Observer,
-    ObserverEvent, ObserverId, PortValueDef, StatusSubscription, TickMonitorInfo, TreeDefinition,
-    TreeMetadataSnapshot, TreeSnapshot, WakeUpSignal,
+    ObserverEvent, ObserverId, PortValueDef, ResolvedPortValue, StatusSubscription,
+    TickMonitorInfo, TreeDefinition, TreeMetadataSnapshot, TreePortValuesSnapshot, TreeSnapshot,
+    WakeUpSignal,
 };
-use crate::runtime::engine::{Runtime, Slot, emit_with_meta, execute_tick, halt_node};
+use crate::runtime::engine::{
+    PortValueCollector, Runtime, Slot, emit_with_meta, execute_tick, halt_node,
+};
 
 /// A built behavior tree runtime.
 pub struct Tree {
@@ -515,7 +519,12 @@ impl Tree {
             &start_meta,
         );
         let started_at = self.started_at;
-        match execute_tick(
+        let capture_ports = self
+            .observers
+            .iter()
+            .any(|observer| observer.wants_port_values());
+        let port_values = capture_ports.then(|| PortValueCollector::new(BTreeMap::new()));
+        let tick_result = execute_tick(
             &mut self.slots,
             &mut self.blackboard,
             &mut self.observers,
@@ -524,10 +533,31 @@ impl Tree {
                 executor: self.executor.as_ref(),
                 started_at,
                 wake_up: &self.wake_up,
+                port_values: port_values.as_ref(),
             },
             seq,
             self.root,
-        ) {
+        );
+        let port_update = port_values.as_ref().and_then(|collector| {
+            let values: Vec<ResolvedPortValue> = std::mem::take(&mut *collector.borrow_mut())
+                .into_values()
+                .collect();
+            if values.is_empty() {
+                None
+            } else {
+                Some(TreePortValuesSnapshot {
+                    tree_id: self.tree_id.clone(),
+                    tick_seq: seq,
+                    values,
+                })
+            }
+        });
+        if let Some(update) = &port_update {
+            for observer in &mut self.observers {
+                observer.on_port_values(update);
+            }
+        }
+        match tick_result {
             Ok(_outcome) => {
                 let root_state = self.slots[self.root.raw() as usize].state;
                 let tick_finished = self.clock.now();
@@ -611,6 +641,7 @@ impl Tree {
                 executor: self.executor.as_ref(),
                 started_at,
                 wake_up: &self.wake_up,
+                port_values: None,
             },
             self.tick_seq,
             node,

@@ -753,7 +753,7 @@ where
                 port: "value".to_string(),
             })
         })?;
-        let value = Output::new(Key::<T>::new(key_name.to_string()));
+        let value = Output::new(Key::<T>::new(key_name.to_string())).with_logical_name("value");
         let if_empty = match port_value(ports, "if_empty") {
             None => IfEmptySource::Literal(Status::Success),
             Some(raw) => match resolve_port_pointer(raw, "if_empty") {

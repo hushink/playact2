@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::api::loader::PortValueDef;
 use crate::api::manifest::NodeKind;
 use crate::api::node::NodeId;
+use crate::api::port::PortDirection;
 use crate::api::status::{NodeState, Status};
 use crate::api::value::ValueView;
 
@@ -118,6 +119,15 @@ pub trait Observer {
     /// when the tree is built, when an observer is added at runtime, or when `Tree::broadcast_tree_snapshot`
     /// is called (ignored by default).
     fn on_tree_structure(&mut self, _metadata: &TreeMetadataSnapshot) {}
+
+    /// Whether this observer wants resolved port values captured for each tick (false by default).
+    /// When no observer requests capture, port reads/writes do not allocate or record values.
+    fn wants_port_values(&self) -> bool {
+        false
+    }
+
+    /// Receives the resolved port values recorded during the latest tree tick (ignored by default).
+    fn on_port_values(&mut self, _update: &TreePortValuesSnapshot) {}
 
     /// Flushes buffers (no-op by default).
     fn flush(&mut self) {}
@@ -322,4 +332,36 @@ pub struct TreeMetadataSnapshot {
     pub tree_id: Option<String>,
     pub root: NodeId,
     pub nodes: Vec<NodeMetadataSnapshot>,
+}
+
+/// Origin of a resolved port value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PortValueSource {
+    Blackboard,
+    Default,
+    Written,
+}
+
+/// A strongly typed port value resolved during a node's `tick` (last read/write per port in that tick).
+#[derive(Debug, Clone)]
+pub struct ResolvedPortValue {
+    pub node: NodeId,
+    /// Logical port name (unaffected by pointer remapping).
+    pub port: String,
+    /// Blackboard key currently bound to the port.
+    pub key: String,
+    pub direction: PortDirection,
+    pub type_name: String,
+    pub value: ValueView,
+    pub source: PortValueSource,
+    pub tick_seq: u64,
+}
+
+/// Resolved port values recorded during one tree tick.
+#[derive(Debug, Clone)]
+pub struct TreePortValuesSnapshot {
+    pub tree_id: Option<String>,
+    pub tick_seq: u64,
+    /// One entry per port accessed during the tick, keyed by `(node, port)` in arena/name order.
+    pub values: Vec<ResolvedPortValue>,
 }

@@ -17,7 +17,7 @@
 
 ## 安全模型要点
 
-- 核心库不进行网络 I/O；监控服务器非 loopback 地址强制 token，支持 TLS/mTLS 与 Origin 校验。
+- 核心库不进行网络 I/O；监控服务器非 loopback 地址强制静态 token 或自定义鉴权，支持 TLS/mTLS 与 Origin 校验。
 - XML/配置/脚本加载器对输入大小、嵌套深度、token/节点数量等设置上限；`<include>` 限制在基准目录内。
 - 日志与回放文件读取有大小上限，原子写入避免截断损坏。
 - 依赖许可证、漏洞公告与来源由 `cargo-deny` 与 `cargo-about` 在 CI 中检查。

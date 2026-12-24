@@ -1,15 +1,21 @@
 //! Core runtime engine: implements the tick/halt state machine according to Section 4 of docs/design/milestone-1-abstractions.md.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    Blackboard, BlackboardMut, Clock, EventMeta, Executor, Guard, GuardId, GuardOutcome, GuardScope, Hook, HookId,
-    Node, NodeContext, NodeError, NodeErrorEvent, NodeId, NodeKind, NodeState, NodeStateChange,
-    Observer, ObserverEvent, PortValueDef, Status, TickMonitorInfo, TickOutcome, WakeUpSignal,
+    Blackboard, BlackboardMut, Clock, EventMeta, Executor, Guard, GuardId, GuardOutcome,
+    GuardScope, Hook, HookId, Node, NodeContext, NodeError, NodeErrorEvent, NodeId, NodeKind,
+    NodeState, NodeStateChange, Observer, ObserverEvent, PortDirection, PortValueDef,
+    PortValueSource, ResolvedPortValue, Status, TickMonitorInfo, TickOutcome, ValueView,
+    WakeUpSignal,
 };
 
 pub(crate) type TickMonitorCallback = Box<dyn FnMut(&TickMonitorInfo)>;
+
+pub(crate) type PortValueCollector = RefCell<BTreeMap<(u32, String), ResolvedPortValue>>;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Runtime<'a> {
@@ -17,6 +23,7 @@ pub(crate) struct Runtime<'a> {
     pub executor: &'a dyn Executor,
     pub started_at: Instant,
     pub wake_up: &'a WakeUpSignal,
+    pub port_values: Option<&'a PortValueCollector>,
 }
 
 pub(crate) struct Slot {
@@ -131,6 +138,7 @@ struct RuntimeCtx<'a> {
     started_at: Instant,
     wake_up: &'a WakeUpSignal,
     tick_seq: u64,
+    port_values: Option<&'a PortValueCollector>,
 }
 
 impl NodeContext for RuntimeCtx<'_> {
@@ -166,6 +174,7 @@ impl NodeContext for RuntimeCtx<'_> {
                 executor: self.executor,
                 started_at: self.started_at,
                 wake_up: self.wake_up,
+                port_values: self.port_values,
             },
             self.tick_seq,
             child,
@@ -188,6 +197,7 @@ impl NodeContext for RuntimeCtx<'_> {
                 executor: self.executor,
                 started_at: self.started_at,
                 wake_up: self.wake_up,
+                port_values: self.port_values,
             },
             self.tick_seq,
             child,
@@ -230,6 +240,36 @@ impl NodeContext for RuntimeCtx<'_> {
     fn tick_seq(&self) -> u64 {
         self.tick_seq
     }
+
+    fn port_capture_enabled(&self) -> bool {
+        self.port_values.is_some()
+    }
+
+    fn record_resolved_port(
+        &self,
+        port: &str,
+        key: &str,
+        direction: PortDirection,
+        value: ValueView,
+        source: PortValueSource,
+    ) {
+        if let Some(collector) = self.port_values {
+            let type_name = value.type_name().to_string();
+            let record = ResolvedPortValue {
+                node: self.id,
+                port: port.to_string(),
+                key: key.to_string(),
+                direction,
+                type_name,
+                value,
+                source,
+                tick_seq: self.tick_seq,
+            };
+            collector
+                .borrow_mut()
+                .insert((self.id.raw(), port.to_string()), record);
+        }
+    }
 }
 
 pub(crate) fn execute_tick(
@@ -245,6 +285,7 @@ pub(crate) fn execute_tick(
         executor,
         started_at,
         wake_up,
+        port_values,
     } = runtime;
     let idx = id.raw() as usize;
     let full_path = slots[idx].full_path.clone();
@@ -263,6 +304,7 @@ pub(crate) fn execute_tick(
             started_at,
             wake_up,
             tick_seq,
+            port_values,
         };
         let mut out: Result<Option<GuardOutcome>, NodeError> = Ok(None);
         for guard in guards.iter_mut() {
@@ -309,6 +351,7 @@ pub(crate) fn execute_tick(
                         executor,
                         started_at,
                         wake_up,
+                        port_values,
                     },
                     tick_seq,
                     id,
@@ -333,6 +376,7 @@ pub(crate) fn execute_tick(
                         started_at,
                         wake_up,
                         tick_seq,
+                        port_values,
                     };
                     let mut current = status;
                     let mut out: Result<Status, NodeError> = Ok(current);
@@ -393,6 +437,7 @@ pub(crate) fn execute_tick(
             started_at,
             wake_up,
             tick_seq,
+            port_values,
         };
         let mut out: Result<(), NodeError> = Ok(());
         for hook in hooks.iter_mut() {
@@ -431,6 +476,7 @@ pub(crate) fn execute_tick(
             started_at,
             wake_up,
             tick_seq,
+            port_values,
         };
         node.tick(&mut ctx)
     }));
@@ -477,6 +523,7 @@ pub(crate) fn execute_tick(
             started_at,
             wake_up,
             tick_seq,
+            port_values,
         };
         let mut current = status;
         let mut out: Result<Status, NodeError> = Ok(current);
@@ -538,6 +585,7 @@ pub(crate) fn halt_node(
         executor,
         started_at,
         wake_up,
+        port_values,
     } = runtime;
     let idx = id.raw() as usize;
     let full_path = slots[idx].full_path.clone();
@@ -567,6 +615,7 @@ pub(crate) fn halt_node(
             started_at,
             wake_up,
             tick_seq,
+            port_values,
         };
         node.halt(&mut ctx)
     }));
@@ -617,6 +666,7 @@ pub(crate) fn halt_node(
             started_at,
             wake_up,
             tick_seq,
+            port_values,
         };
         let mut out: Result<(), NodeError> = Ok(());
         for hook in hooks.iter_mut() {

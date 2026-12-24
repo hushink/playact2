@@ -1,6 +1,7 @@
 //! playact2's own monitor protocol (WebSocket + JSON + JSON Schema).
 //!
-//! A single protocol provides both read-only observation (snapshots, state event stream, blackboard snapshots) and interactive control
+//! A single protocol provides both read-only observation (snapshots, state event stream, blackboard snapshots,
+//! static tree metadata, and client-subscribed resolved port values) and interactive control
 //! (pause/resume/step, event and node breakpoints, online blackboard edits, online halt, event recording).
 //!
 //! Usage overview:
@@ -29,4 +30,6 @@ pub use replay::{
     AuditRecording, AuditReplay, AuditReplayState, ControlAuditAction, ControlAuditRecord,
     RecordedMonitorEvent, Replay, ReplayNodeError, ReplayState,
 };
-pub use server::{MonitorError, MonitorServer, MonitorServerConfig};
+pub use server::{
+    MonitorAuthRequest, MonitorAuthenticator, MonitorError, MonitorServer, MonitorServerConfig,
+};

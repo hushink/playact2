@@ -1,6 +1,6 @@
 //! Monitor example: attach the `Monitor` observer, run an interactive host loop, record events, and start a WebSocket server.
 //!
-//! Run: `cargo run -p playact2-monitor --example monitor_server`
+//! Run: `cargo run -p playact2-monitor --example monitor_server [PORT]` (default 0 = OS-assigned)
 //!
 //! The connection address is printed after startup; this example does not start a client and exits gracefully after a shutdown signal is sent.
 
@@ -32,7 +32,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     monitor.stop_recording();
     println!("recorded events: {}", monitor.recorded_events().len());
 
-    let server = MonitorServer::bind(MonitorServerConfig::loopback(0), monitor).await?;
+    let port = std::env::args()
+        .nth(1)
+        .map(|arg| arg.parse::<u16>().expect("PORT must be 0..=65535"))
+        .unwrap_or(0);
+    let server = MonitorServer::bind(MonitorServerConfig::loopback(port), monitor).await?;
     let addr = server.local_addr()?;
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let handle = tokio::spawn(async move {

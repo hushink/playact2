@@ -4,7 +4,7 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::stream::{SplitSink, SplitStream};
@@ -104,9 +104,60 @@ impl From<std::io::Error> for MonitorError {
     }
 }
 
+/// Authentication details available to a custom [`MonitorAuthenticator`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorAuthRequest {
+    pub remote_addr: SocketAddr,
+    pub path: String,
+    pub query: Option<String>,
+    pub headers: Vec<(String, String)>,
+    pub token: Option<String>,
+}
+
+impl MonitorAuthRequest {
+    /// Case-insensitive lookup of a WebSocket handshake HTTP header.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(header, _)| header.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Raw value of a query parameter from the WebSocket handshake URL (no percent-decoding).
+    pub fn query_param(&self, name: &str) -> Option<&str> {
+        self.query.as_deref()?.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (key == name).then_some(value)
+        })
+    }
+}
+
+/// Custom authentication hook; return `Ok(())` to accept the connection or `Err(message)`
+/// to reject it with `error(code = "unauthorized", message)` and close the connection.
+pub trait MonitorAuthenticator: Send + Sync {
+    fn authenticate(&self, request: &MonitorAuthRequest) -> Result<(), String>;
+}
+
+impl<F> MonitorAuthenticator for F
+where
+    F: Fn(&MonitorAuthRequest) -> Result<(), String> + Send + Sync,
+{
+    fn authenticate(&self, request: &MonitorAuthRequest) -> Result<(), String> {
+        self(request)
+    }
+}
+
+#[derive(Clone, Default)]
+struct HandshakeDetails {
+    path: String,
+    query: Option<String>,
+    headers: Vec<(String, String)>,
+}
+
 #[derive(Clone)]
 struct ConnectionSettings {
     token: Option<String>,
+    authenticator: Option<Arc<dyn MonitorAuthenticator>>,
     allowed_origins: Arc<Vec<String>>,
     max_message_size: usize,
     heartbeat_interval: Option<Duration>,
@@ -134,6 +185,7 @@ impl fmt::Debug for TlsCredentials {
 pub struct MonitorServerConfig {
     bind_addr: SocketAddr,
     token: Option<String>,
+    authenticator: Option<Arc<dyn MonitorAuthenticator>>,
     tls: Option<TlsCredentials>,
     heartbeat_interval: Option<Duration>,
     handshake_timeout: Option<Duration>,
@@ -147,6 +199,7 @@ impl fmt::Debug for MonitorServerConfig {
         f.debug_struct("MonitorServerConfig")
             .field("bind_addr", &self.bind_addr)
             .field("has_token", &self.token.is_some())
+            .field("has_authenticator", &self.authenticator.is_some())
             .field("tls", &self.tls)
             .field("heartbeat_interval", &self.heartbeat_interval)
             .field("handshake_timeout", &self.handshake_timeout)
@@ -169,6 +222,7 @@ impl MonitorServerConfig {
         Ok(Self {
             bind_addr,
             token,
+            authenticator: None,
             tls: None,
             heartbeat_interval: None,
             handshake_timeout: Some(Duration::from_secs(10)),
@@ -178,11 +232,31 @@ impl MonitorServerConfig {
         })
     }
 
+    /// Creates a config with a custom authenticator; this allows binding non-loopback addresses
+    /// without a static token because the authenticator is responsible for access control.
+    pub fn new_with_authenticator<A>(bind_addr: SocketAddr, authenticator: A) -> Self
+    where
+        A: MonitorAuthenticator + 'static,
+    {
+        Self {
+            bind_addr,
+            token: None,
+            authenticator: Some(Arc::new(authenticator)),
+            tls: None,
+            heartbeat_interval: None,
+            handshake_timeout: Some(Duration::from_secs(10)),
+            allowed_origins: Vec::new(),
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_message_size: DEFAULT_MAX_MESSAGE_SIZE,
+        }
+    }
+
     /// Listens only on IPv4 loopback (no token authentication).
     pub fn loopback(port: u16) -> Self {
         Self {
             bind_addr: SocketAddr::from(([127, 0, 0, 1], port)),
             token: None,
+            authenticator: None,
             tls: None,
             heartbeat_interval: None,
             handshake_timeout: Some(Duration::from_secs(10)),
@@ -196,8 +270,30 @@ impl MonitorServerConfig {
         self.bind_addr
     }
 
+    /// Current listen port (0 means an OS-assigned ephemeral port).
+    pub fn port(&self) -> u16 {
+        self.bind_addr.port()
+    }
+
+    /// Sets the listen port while keeping the configured bind address; `0` requests an
+    /// OS-assigned ephemeral port (readable afterwards via [`MonitorServer::local_addr`]).
+    pub fn with_port(mut self, port: u16) -> Self {
+        self.bind_addr.set_port(port);
+        self
+    }
+
     pub fn token(&self) -> Option<&str> {
         self.token.as_deref()
+    }
+
+    /// Replaces token verification with a custom authenticator. The authenticator receives the
+    /// WebSocket handshake path/query/headers, the peer address, and the `hello` token.
+    pub fn with_authenticator<A>(mut self, authenticator: A) -> Self
+    where
+        A: MonitorAuthenticator + 'static,
+    {
+        self.authenticator = Some(Arc::new(authenticator));
+        self
     }
 
     /// Periodically sends `ServerMessage::Heartbeat` to connected clients (a zero interval is clamped to 1ms).
@@ -380,6 +476,7 @@ pub struct MonitorServer {
     listener: TcpListener,
     backend: ServerBackend,
     token: Option<String>,
+    authenticator: Option<Arc<dyn MonitorAuthenticator>>,
     tls: Option<TlsAcceptor>,
     heartbeat_interval: Option<Duration>,
     handshake_timeout: Option<Duration>,
@@ -410,6 +507,7 @@ impl MonitorServer {
         let MonitorServerConfig {
             bind_addr,
             token,
+            authenticator,
             tls: tls_credentials,
             heartbeat_interval,
             handshake_timeout,
@@ -426,6 +524,7 @@ impl MonitorServer {
             listener,
             backend,
             token,
+            authenticator,
             tls,
             heartbeat_interval,
             handshake_timeout,
@@ -455,6 +554,7 @@ impl MonitorServer {
             listener,
             backend,
             token,
+            authenticator,
             tls,
             heartbeat_interval,
             handshake_timeout,
@@ -473,7 +573,7 @@ impl MonitorServer {
                 }
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
                 accepted = listener.accept() => {
-                    let (stream, _peer) = accepted?;
+                    let (stream, peer) = accepted?;
                     if connections.len() >= max_connections {
                         drop(stream);
                         continue;
@@ -482,13 +582,14 @@ impl MonitorServer {
                     let tls = tls.clone();
                     let settings = ConnectionSettings {
                         token: token.clone(),
+                        authenticator: authenticator.clone(),
                         allowed_origins: Arc::clone(&allowed_origins),
                         max_message_size,
                         heartbeat_interval,
                         handshake_timeout,
                     };
                     connections.spawn(async move {
-                        let _ = handle_connection(stream, tls, backend, settings).await;
+                        let _ = handle_connection(stream, peer, tls, backend, settings).await;
                     });
                 }
             }
@@ -511,18 +612,22 @@ type Reader = SplitStream<WebSocketStream<Stream>>;
 
 async fn handle_connection(
     stream: TcpStream,
+    peer: SocketAddr,
     tls: Option<TlsAcceptor>,
     backend: ServerBackend,
     settings: ConnectionSettings,
 ) -> Result<(), MonitorError> {
     let ConnectionSettings {
         token,
+        authenticator,
         allowed_origins,
         max_message_size,
         heartbeat_interval,
         handshake_timeout,
     } = settings;
     let deadline = handshake_timeout.map(|timeout| tokio::time::Instant::now() + timeout);
+    let handshake_details = Arc::new(Mutex::new(HandshakeDetails::default()));
+    let details_slot = Arc::clone(&handshake_details);
     let upgraded = async {
         let stream: Stream = match tls {
             Some(acceptor) => Box::new(
@@ -545,6 +650,22 @@ async fn handle_connection(
                     return Err(forbidden_response("origin not allowed"));
                 }
             }
+            let headers = request
+                .headers()
+                .iter()
+                .map(|(name, value)| {
+                    let value = value
+                        .to_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|_| String::from_utf8_lossy(value.as_bytes()).into_owned());
+                    (name.as_str().to_string(), value)
+                })
+                .collect();
+            *details_slot.lock().unwrap() = HandshakeDetails {
+                path: request.uri().path().to_string(),
+                query: request.uri().query().map(str::to_string),
+                headers,
+            };
             Ok(response)
         };
         accept_hdr_async_with_config(stream, callback, Some(config))
@@ -601,15 +722,27 @@ async fn handle_connection(
         .await;
         return Ok(());
     };
-    if let Some(expected) = &token
-        && !token_matches(expected, client_token.as_deref())
-    {
-        let _ = send_error(
-            &mut writer,
-            "unauthorized",
-            "invalid or missing token".into(),
-        )
-        .await;
+    let auth_result = if let Some(authenticator) = &authenticator {
+        let details = handshake_details.lock().unwrap().clone();
+        let request = MonitorAuthRequest {
+            remote_addr: peer,
+            path: details.path,
+            query: details.query,
+            headers: details.headers,
+            token: client_token.clone(),
+        };
+        authenticator.authenticate(&request)
+    } else if let Some(expected) = &token {
+        if token_matches(expected, client_token.as_deref()) {
+            Ok(())
+        } else {
+            Err("invalid or missing token".to_string())
+        }
+    } else {
+        Ok(())
+    };
+    if let Err(message) = auth_result {
+        let _ = send_error(&mut writer, "unauthorized", message).await;
         return Ok(());
     }
 
@@ -622,7 +755,14 @@ async fn handle_connection(
         tokio::sync::broadcast::channel::<crate::replay::RecordedMonitorEvent>(1);
     let (dummy_control_tx, dummy_control_rx) =
         tokio::sync::broadcast::channel::<crate::protocol::ControlNotification>(1);
-    let _dummy_senders = (dummy_events_tx, dummy_records_tx, dummy_control_tx);
+    let (dummy_port_values_tx, dummy_port_values_rx) =
+        tokio::sync::broadcast::channel::<playact2::TreePortValuesSnapshot>(1);
+    let _dummy_senders = (
+        dummy_events_tx,
+        dummy_records_tx,
+        dummy_control_tx,
+        dummy_port_values_tx,
+    );
     let initial_monitor = backend.initial_monitor();
     let mut events = match &initial_monitor {
         Some(monitor) => monitor.subscribe(),
@@ -681,6 +821,8 @@ async fn handle_connection(
     let has_heartbeat = heartbeat_timer.is_some();
     let connection_started = Instant::now();
     let mut timestamped = false;
+    let mut port_values_enabled = false;
+    let mut port_values_rx = dummy_port_values_rx;
 
     loop {
         tokio::select! {
@@ -750,6 +892,9 @@ async fn handle_connection(
                                     ClientMessage::SelectTree { tree } => match &backend {
                                         ServerBackend::Multi(multi) => match multi.monitor(&tree) {
                                             Some(monitor) => {
+                                                if port_values_enabled {
+                                                    port_values_rx = monitor.subscribe_port_values();
+                                                }
                                                 events = monitor.subscribe();
                                                 record_events = monitor.subscribe_records();
                                                 control_events = monitor.subscribe_control();
@@ -781,6 +926,21 @@ async fn handle_connection(
                                                 )
                                                 .await
                                                 .is_err()
+                                                {
+                                                    break;
+                                                }
+                                                if port_values_enabled
+                                                    && send_message(
+                                                        &mut writer,
+                                                        ServerEnvelope {
+                                                            protocol_version: PROTOCOL_VERSION,
+                                                            message: ServerMessage::PortValuesSnapshot {
+                                                                values: monitor.resolved_ports_snapshot(),
+                                                            },
+                                                        },
+                                                    )
+                                                    .await
+                                                    .is_err()
                                                 {
                                                     break;
                                                 }
@@ -828,6 +988,52 @@ async fn handle_connection(
                                             message: ServerMessage::EventTimestamps { enabled },
                                         };
                                         if send_message(&mut writer, ack).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                    ClientMessage::SubscribePortValues { enabled } => {
+                                        let Some(monitor) = active.as_ref() else {
+                                            if send_error(
+                                                &mut writer,
+                                                "tree_not_selected",
+                                                "select a tree with select_tree first".into(),
+                                            )
+                                            .await
+                                            .is_err()
+                                            {
+                                                break;
+                                            }
+                                            continue;
+                                        };
+                                        port_values_enabled = enabled;
+                                        if enabled {
+                                            port_values_rx = monitor.subscribe_port_values();
+                                        }
+                                        if send_message(
+                                            &mut writer,
+                                            ServerEnvelope {
+                                                protocol_version: PROTOCOL_VERSION,
+                                                message: ServerMessage::PortValuesSubscription { enabled },
+                                            },
+                                        )
+                                        .await
+                                        .is_err()
+                                        {
+                                            break;
+                                        }
+                                        if enabled
+                                            && send_message(
+                                                &mut writer,
+                                                ServerEnvelope {
+                                                    protocol_version: PROTOCOL_VERSION,
+                                                    message: ServerMessage::PortValuesSnapshot {
+                                                        values: monitor.resolved_ports_snapshot(),
+                                                    },
+                                                },
+                                            )
+                                            .await
+                                            .is_err()
+                                        {
                                             break;
                                         }
                                     }
@@ -930,6 +1136,50 @@ async fn handle_connection(
                         }
                     }
                     Err(RecvError::Closed) => break,
+                }
+            }
+            port_update = port_values_rx.recv(), if port_values_enabled => {
+                match port_update {
+                    Ok(update) => {
+                        if let Some(monitor) = active.as_ref() {
+                            let values = monitor.monitor_port_values(&update.values);
+                            if !values.is_empty() {
+                                let envelope = ServerEnvelope {
+                                    protocol_version: PROTOCOL_VERSION,
+                                    message: ServerMessage::PortValues { values },
+                                };
+                                if send_message(&mut writer, envelope).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Err(RecvError::Lagged(_)) => {
+                        if let Some(monitor) = active.as_ref() {
+                            if send_error(
+                                &mut writer,
+                                "port_values_lagged",
+                                "client fell behind the port value stream".into(),
+                            )
+                            .await
+                            .is_err()
+                            {
+                                break;
+                            }
+                            let envelope = ServerEnvelope {
+                                protocol_version: PROTOCOL_VERSION,
+                                message: ServerMessage::PortValuesSnapshot {
+                                    values: monitor.resolved_ports_snapshot(),
+                                },
+                            };
+                            if send_message(&mut writer, envelope).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Err(RecvError::Closed) => {
+                        port_values_enabled = false;
+                    }
                 }
             }
         }
@@ -1113,6 +1363,29 @@ async fn handle_client_message(
             .await
         }
         ClientMessage::SetEventTimestamps { .. } => Ok(()),
+        ClientMessage::GetTreeMetadata => match monitor.tree_metadata_snapshot() {
+            Some(metadata) => {
+                send_message(
+                    writer,
+                    ServerEnvelope {
+                        protocol_version: PROTOCOL_VERSION,
+                        message: ServerMessage::TreeMetadata {
+                            metadata: (&metadata).into(),
+                        },
+                    },
+                )
+                .await
+            }
+            None => {
+                send_error(
+                    writer,
+                    "metadata_unavailable",
+                    "no tree metadata has been published".into(),
+                )
+                .await
+            }
+        },
+        ClientMessage::SubscribePortValues { .. } => Ok(()),
         ClientMessage::ListTrees | ClientMessage::SelectTree { .. } => {
             send_error(
                 writer,

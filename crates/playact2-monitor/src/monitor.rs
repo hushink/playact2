@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use playact2::{
     BlackboardChange, BlackboardChangeKind, BlackboardMut, BlackboardSnapshot, Clock, EventMeta,
     Hook, Key, NodeContext, NodeError, NodeId, NodeState, NodeStateChange, Observer, ObserverEvent,
-    Status, SystemClock, Tree, TreeSnapshot, ValueView,
+    ResolvedPortValue, Status, SystemClock, Tree, TreeMetadataSnapshot, TreePortValuesSnapshot,
+    TreeSnapshot, ValueView,
 };
 use tokio::sync::broadcast;
 
@@ -17,7 +18,8 @@ use crate::codec::{JsonValueCodec, MonitorValueCodec};
 use crate::protocol::{
     BlackboardBreakpointHitInfo, BreakpointCondition, BreakpointHitInfo, BreakpointInfo,
     CommandResultInfo, ControlNotification, ControlStateInfo, MonitorBlackboardEntry,
-    MonitorBlackboardSnapshot, MonitorEvent, MonitorNodeState, MonitorTreeSnapshot, MonitorValue,
+    MonitorBlackboardSnapshot, MonitorEvent, MonitorNodeState, MonitorResolvedPort,
+    MonitorTreeSnapshot, MonitorValue,
 };
 use crate::replay::{
     AuditRecording, AuditReplay, ControlAuditAction, ControlAuditRecord, RecordedMonitorEvent,
@@ -39,6 +41,8 @@ type CodecMap = BTreeMap<String, Arc<dyn MonitorValueCodec>>;
 struct MonitorState {
     tree: Option<MonitorTreeSnapshot>,
     blackboard: BTreeMap<String, ValueView>,
+    metadata: Option<TreeMetadataSnapshot>,
+    port_values: BTreeMap<(u32, String), ResolvedPortValue>,
 }
 
 struct RecordingState {
@@ -188,6 +192,7 @@ struct MonitorInner {
     control: Mutex<ControlState>,
     condvar: Condvar,
     control_events: broadcast::Sender<ControlNotification>,
+    port_values: broadcast::Sender<TreePortValuesSnapshot>,
     recording: Mutex<RecordingState>,
     installed_node_hooks: Mutex<BTreeSet<u32>>,
     event_counter: AtomicU64,
@@ -226,6 +231,32 @@ impl MonitorInner {
     fn set_tree_snapshot(&self, snapshot: TreeSnapshot) {
         self.state.lock().unwrap().tree = Some(snapshot.into());
         self.installed_node_hooks.lock().unwrap().clear();
+    }
+
+    fn set_tree_metadata(&self, metadata: TreeMetadataSnapshot) {
+        self.state.lock().unwrap().metadata = Some(metadata);
+    }
+
+    fn handle_port_values(&self, update: &TreePortValuesSnapshot) {
+        if update.values.is_empty() {
+            return;
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            for value in &update.values {
+                state
+                    .port_values
+                    .insert((value.node.raw(), value.port.clone()), value.clone());
+            }
+        }
+        let _ = self.port_values.send(update.clone());
+    }
+
+    fn monitor_port_values(&self, values: &[ResolvedPortValue]) -> Vec<MonitorResolvedPort> {
+        values
+            .iter()
+            .map(|value| MonitorResolvedPort::from_resolved(value, |view| self.monitor_value(view)))
+            .collect()
     }
 
     fn handle_event(&self, event: ObserverEvent) {
@@ -496,6 +527,7 @@ impl Monitor {
         let (events, _) = broadcast::channel(event_capacity.max(1));
         let (event_records, _) = broadcast::channel(event_capacity.max(1));
         let (control_events, _) = broadcast::channel(control_capacity.max(1));
+        let (port_values, _) = broadcast::channel(event_capacity.max(1));
         let created_at = clock.now();
         Self {
             inner: Arc::new(MonitorInner {
@@ -505,6 +537,7 @@ impl Monitor {
                 control: Mutex::new(ControlState::default()),
                 condvar: Condvar::new(),
                 control_events,
+                port_values,
                 recording: Mutex::new(RecordingState::default()),
                 installed_node_hooks: Mutex::new(BTreeSet::new()),
                 event_counter: AtomicU64::new(0),
@@ -569,6 +602,13 @@ impl Monitor {
         self.inner.control_events.subscribe()
     }
 
+    /// Subscribes to resolved port value updates. Port capture stays enabled while a
+    /// [`MonitorObserver`] is attached (even with no subscribers), so a client that connects
+    /// later can immediately read the latest values via [`Monitor::resolved_ports_snapshot`].
+    pub fn subscribe_port_values(&self) -> broadcast::Receiver<TreePortValuesSnapshot> {
+        self.inner.port_values.subscribe()
+    }
+
     /// Publishes the initial tree structure snapshot (call after building the tree and before starting the server).
     /// The attached `MonitorObserver` also publishes snapshots automatically via `Observer::on_tree_snapshot`.
     pub fn set_tree_snapshot(&self, snapshot: TreeSnapshot) {
@@ -582,6 +622,31 @@ impl Monitor {
         for (key, view) in snapshot.entries {
             state.blackboard.insert(key, view);
         }
+    }
+
+    /// Publishes static tree structure metadata (the attached `MonitorObserver` also publishes it
+    /// automatically via `Observer::on_tree_structure`).
+    pub fn set_tree_metadata(&self, metadata: TreeMetadataSnapshot) {
+        self.inner.set_tree_metadata(metadata);
+    }
+
+    /// Current static tree structure metadata (if published).
+    pub fn tree_metadata_snapshot(&self) -> Option<TreeMetadataSnapshot> {
+        self.inner.state.lock().unwrap().metadata.clone()
+    }
+
+    /// Encodes resolved port values into their wire representation using registered codecs.
+    pub fn monitor_port_values(&self, values: &[ResolvedPortValue]) -> Vec<MonitorResolvedPort> {
+        self.inner.monitor_port_values(values)
+    }
+
+    /// Current full resolved port value mirror encoded for the wire.
+    pub fn resolved_ports_snapshot(&self) -> Vec<MonitorResolvedPort> {
+        let values: Vec<ResolvedPortValue> = {
+            let state = self.inner.state.lock().unwrap();
+            state.port_values.values().cloned().collect()
+        };
+        self.inner.monitor_port_values(&values)
     }
 
     /// Current tree snapshot (maintained from the initial snapshot + `NodeStateChanged` events).
@@ -1232,6 +1297,18 @@ impl Observer for MonitorObserver {
 
     fn on_tree_snapshot(&mut self, snapshot: &TreeSnapshot) {
         self.inner.set_tree_snapshot(snapshot.clone());
+    }
+
+    fn on_tree_structure(&mut self, metadata: &TreeMetadataSnapshot) {
+        self.inner.set_tree_metadata(metadata.clone());
+    }
+
+    fn wants_port_values(&self) -> bool {
+        true
+    }
+
+    fn on_port_values(&mut self, update: &TreePortValuesSnapshot) {
+        self.inner.handle_port_values(update);
     }
 }
 

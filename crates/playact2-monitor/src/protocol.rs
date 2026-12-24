@@ -2,8 +2,8 @@
 //! Currently unified at protocol version 1 (every envelope carries `protocol_version`).
 
 use playact2::{
-    BlackboardChangeKind, BlackboardSnapshot, NodeKind, NodeState, ObserverEvent, TreeSnapshot,
-    ValueView,
+    BlackboardChangeKind, BlackboardSnapshot, NodeKind, NodeState, ObserverEvent, PortDirection,
+    PortValueSource, ResolvedPortValue, TreeMetadataSnapshot, TreeSnapshot, ValueView,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,8 @@ pub const CAPABILITIES: &[&str] = &[
     "audit_recording",
     "event_timestamps",
     "heartbeat",
+    "tree_metadata",
+    "resolved_ports",
 ];
 
 /// Extra capability advertised by multi-tree monitor servers.
@@ -112,6 +114,13 @@ pub enum ClientMessage {
     /// Selects the active tree on a multi-tree monitor server.
     SelectTree {
         tree: String,
+    },
+    /// Requests static tree structure metadata (tree ID, registration names, raw port values).
+    GetTreeMetadata,
+    /// Subscribes to resolved port values for the active tree (sending a snapshot on enable, then
+    /// per-tick updates); disabling stops updates and releases capture when no subscriber remains.
+    SubscribePortValues {
+        enabled: bool,
     },
 }
 
@@ -253,6 +262,14 @@ pub enum ServerMessage {
     TreeList { trees: Vec<String> },
     /// Confirmation that the active tree was selected on a multi-tree monitor server.
     TreeSelected { tree: String },
+    /// Static tree structure metadata.
+    TreeMetadata { metadata: MonitorTreeMetadata },
+    /// Acknowledgment of `SubscribePortValues`.
+    PortValuesSubscription { enabled: bool },
+    /// Full current resolved port values (sent when port-value streaming is enabled or resynced).
+    PortValuesSnapshot { values: Vec<MonitorResolvedPort> },
+    /// Incremental resolved port values captured during one tree tick.
+    PortValues { values: Vec<MonitorResolvedPort> },
     /// Server heartbeat (sent periodically when `with_heartbeat_interval` is enabled).
     Heartbeat { elapsed_ms: u64 },
     /// Error (code is a stable machine-readable identifier).
@@ -370,6 +387,127 @@ pub struct MonitorNodeSnapshot {
     pub kind: MonitorNodeKind,
     pub state: MonitorNodeState,
     pub children: Vec<u32>,
+}
+
+/// Wire port direction enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MonitorPortDirection {
+    Input,
+    Output,
+    InOut,
+}
+
+impl From<PortDirection> for MonitorPortDirection {
+    fn from(direction: PortDirection) -> Self {
+        match direction {
+            PortDirection::Input => MonitorPortDirection::Input,
+            PortDirection::Output => MonitorPortDirection::Output,
+            PortDirection::InOut => MonitorPortDirection::InOut,
+        }
+    }
+}
+
+/// Origin of a resolved port value on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MonitorPortSource {
+    Blackboard,
+    Default,
+    Written,
+}
+
+impl From<PortValueSource> for MonitorPortSource {
+    fn from(source: PortValueSource) -> Self {
+        match source {
+            PortValueSource::Blackboard => MonitorPortSource::Blackboard,
+            PortValueSource::Default => MonitorPortSource::Default,
+            PortValueSource::Written => MonitorPortSource::Written,
+        }
+    }
+}
+
+/// Wire representation of a resolved, strongly typed port value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MonitorResolvedPort {
+    pub node: u32,
+    pub port: String,
+    pub key: String,
+    pub direction: MonitorPortDirection,
+    pub value: MonitorValue,
+    pub source: MonitorPortSource,
+    pub tick_seq: u64,
+}
+
+impl MonitorResolvedPort {
+    pub(crate) fn from_resolved(
+        resolved: &ResolvedPortValue,
+        monitor_value: impl FnOnce(&ValueView) -> MonitorValue,
+    ) -> Self {
+        Self {
+            node: resolved.node.raw(),
+            port: resolved.port.clone(),
+            key: resolved.key.clone(),
+            direction: resolved.direction.into(),
+            value: monitor_value(&resolved.value),
+            source: resolved.source.into(),
+            tick_seq: resolved.tick_seq,
+        }
+    }
+}
+
+/// Raw port binding from tree metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MonitorPortBinding {
+    pub port: String,
+    pub value: String,
+}
+
+/// Static metadata of a single node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MonitorNodeMetadata {
+    pub id: u32,
+    pub name: String,
+    pub full_path: String,
+    pub kind: MonitorNodeKind,
+    pub registration_name: Option<String>,
+    pub ports: Vec<MonitorPortBinding>,
+}
+
+/// Static tree structure metadata (tree ID, registration names, raw port bindings, hierarchy).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MonitorTreeMetadata {
+    pub tree_id: Option<String>,
+    pub root: u32,
+    pub nodes: Vec<MonitorNodeMetadata>,
+}
+
+impl From<&TreeMetadataSnapshot> for MonitorTreeMetadata {
+    fn from(metadata: &TreeMetadataSnapshot) -> Self {
+        Self {
+            tree_id: metadata.tree_id.clone(),
+            root: metadata.root.raw(),
+            nodes: metadata
+                .nodes
+                .iter()
+                .map(|node| MonitorNodeMetadata {
+                    id: node.id.raw(),
+                    name: node.name.clone(),
+                    full_path: node.full_path.clone(),
+                    kind: node.kind.into(),
+                    registration_name: node.registration_name.clone(),
+                    ports: node
+                        .ports
+                        .iter()
+                        .map(|port| MonitorPortBinding {
+                            port: port.port.clone(),
+                            value: port.value.clone(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Read-only blackboard value representation: always includes the type name; primitives and strings include a JSON value; other types have `value` as `None`.

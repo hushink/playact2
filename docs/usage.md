@@ -381,6 +381,7 @@ impl Observer for AuditObserver {
 - `on_event` remains compatible with older implementations; `on_event_with_meta` forwards to `on_event` by default.
 - `ObserverEvent::BlackboardChanged(BlackboardChange { key, kind })` is emitted automatically by guarded blackboard writes (see 5.1): `kind` is `Written(ValueView)` or `Removed`; keys are canonicalized (`@key` → `key`); failed or no-op writes emit nothing; all write paths share this single emission point.
 - `Observer::on_tree_structure(&TreeMetadataSnapshot)` receives static structure metadata (tree ID, per-node `registration_name`, raw `ports`, `children`) at build, runtime `add_observer`, and `broadcast_tree_snapshot`; `Tree::tree_metadata_snapshot()` exposes the same data. Use it together with `TreeSnapshot` / events for live XML or tooling. The `playact2-runtime-xml` crate provides `RuntimeXmlObserver` (`render_xml()` for live BT-shaped XML with `_state`/`_id` attributes, `tree_definition()` / `render_definition_xml()` for loadable XML).
+- `Observer::wants_port_values()` / `on_port_values(&TreePortValuesSnapshot)` opt in to capturing resolved, strongly typed port values (`ResolvedPortValue { node, port, key, direction, type_name, value, source, tick_seq }`) read or written through `Input`/`Output`/`InOut` during each tick. Capture is off by default (no clone/allocation unless an observer returns `true`). `port` is the logical port declaration name (preserved across `{key}` pointer remapping), `key` is the bound blackboard key, and `source` is `Blackboard` / `Default` / `Written`; each tick reports the last access per `(node, port)` (including error-tick paths).
 
 ### 5.3 Runtime Guard / Hook
 
@@ -1437,7 +1438,20 @@ Wire format example:
     "condition": { "kind": "node_state", "node": 2, "state": "success" } } }
 ```
 
-All successful blackboard writes — including `blackboard_mut()` guards, ports, built-ins, script writes, monitor online edits, and `Tree` blackboard methods — emit `BlackboardChanged`, so the monitor mirror follows every write after the observer is attached. `set_blackboard_snapshot` is still useful for entries written before attaching (or when not observing from build time). `MonitorObserver` also publishes the initial/refreshed tree snapshot automatically via `Observer::on_tree_snapshot`, so `monitor.set_tree_snapshot(...)` is optional for trees observed from build time.
+All successful blackboard writes — including `blackboard_mut()` guards, ports, built-ins, script writes, monitor online edits, and `Tree` blackboard methods — emit `BlackboardChanged`, so the monitor mirror follows every write after the observer is attached. `set_blackboard_snapshot` is still useful for entries written before attaching (or when not observing from build time). `MonitorObserver` also publishes the initial/refreshed tree snapshot automatically via `Observer::on_tree_snapshot` and static structure metadata via `Observer::on_tree_structure`, so `monitor.set_tree_snapshot(...)` is optional for trees observed from build time.
+
+**Resolved port values (client-subscribed)**: the server also advertises `tree_metadata` and `resolved_ports`. A GUI client subscribes explicitly instead of the host pushing unsolicited data:
+
+```json
+{ "protocol_version": 1, "message": { "type": "get_tree_metadata" } }
+{ "protocol_version": 1, "message": { "type": "subscribe_port_values", "enabled": true } }
+```
+
+- `get_tree_metadata` → `tree_metadata { tree_id?, root, nodes: [{id, name, full_path, kind, registration_name?, ports: [{port, value}]}] }` (`metadata_unavailable` if none published; `MonitorObserver::on_tree_structure` publishes it automatically).
+- `subscribe_port_values { enabled: true }` → `port_values_subscription { enabled: true }` + `port_values_snapshot { values }` (current full mirror), then per-tick `port_values { values }` deltas. `enabled: false` stops updates; closing the connection releases the subscription automatically.
+- Each value is `{ node, port, key, direction: "input"|"output"|"in_out", value: { type_name, value? }, source: "blackboard"|"default"|"written", tick_seq }`. `port` is the logical port name, `key` is the bound blackboard key; custom types are encoded with registered `MonitorValueCodec`s (unregistered codecs report `type_name` with no `value`).
+- Capture stays enabled while a `MonitorObserver` is attached, even when no client is subscribed: a GUI may connect and subscribe at any time and immediately receives the latest values in `port_values_snapshot`. Subscribing only controls per-tick `port_values` pushes, never capture itself; other observers opt in via `Observer::wants_port_values()`.
+- Values reflect the latest actual port read/write per tick (unread ports are absent; last values stay in the mirror with their `tick_seq` for stale detection). A slow subscriber gets `port_values_lagged` followed by a fresh `port_values_snapshot`. With `select_tree` on a multi-tree server, an active subscription automatically moves to the new tree and sends its snapshot; clients that never subscribe receive no new messages, keeping existing protocol version 1 clients unchanged.
 
 Multi-tree observation: `MultiMonitor` keeps an independent `Monitor` per named tree (isolated node ids, blackboards, control state, recordings, and event streams). Attach `multi.observer(name)` to each tree and serve all of them from one endpoint with `MonitorServer::bind_multi`:
 
@@ -1470,7 +1484,8 @@ Optional configuration:
   `with_handshake_timeout(duration)` limits the entire TLS / WebSocket / `Hello` handshake time (default 10 seconds,
   non-zero lower bound 1ms); the send path has a 10-second write timeout.
 - **Custom type codecs**: implement `MonitorValueCodec`, or use `monitor.register_json_value_codec::<T>()`; `MonitorValueCodec::set_in_blackboard` takes `&mut BlackboardMut<'_>` and writes through the guard (the guard emits the event; the returned event is only used for the unattached-mirror fallback).
-- **Server security**: loopback by default; non-loopback requires a token; cross-site
+- **Server security**: loopback by default; non-loopback requires a static token or a custom authenticator (`MonitorServerConfig::new_with_authenticator(addr, auth)` / `with_authenticator(auth)`). A `MonitorAuthenticator` receives `MonitorAuthRequest { remote_addr, path, query, headers, token }` after `hello` (with case-insensitive `header(name)` and `query_param(name)` helpers) and returns `Ok(())` or `Err(message)` → `unauthorized` + close; a configured authenticator replaces static token verification and still receives the `hello` token.
+  **Custom port**: `MonitorServerConfig::loopback(port)` / `new(addr, token)` bind the given port, and `config.port()` / `config.with_port(port)` read or change it on any config (`0` requests an OS-assigned port, readable from `server.local_addr()` afterwards). Cross-site
   WebSocket requests with an `Origin` header are rejected by default, and browser access must be explicitly allowed with `with_allowed_origins([...])`;
   defaults are a maximum of 64 concurrent connections (`with_max_connections`) and a maximum inbound message size of 1 MiB (`with_max_message_size`); breakpoints and pending command queues
   are both bounded; optional TLS (`wss://`): `with_tls_pem(...)` / `with_tls_files(cert, key)`, and mTLS:

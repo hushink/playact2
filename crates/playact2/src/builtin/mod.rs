@@ -39,6 +39,7 @@ pub(crate) fn configure_string_input(
     ports: &[PortValueDef],
     port_name: &str,
 ) -> Result<(), Error> {
+    input.set_logical_name(port_name);
     let Some(raw) = port_value(ports, port_name) else {
         return Ok(());
     };

@@ -129,6 +129,7 @@ where
     T: PortValue + Clone + Send + Sync + 'static,
 {
     input.set_parser(crate::api::port::parse_port_text::<T>);
+    input.set_logical_name(port_name);
     let Some(raw) = port_value(ports, port_name) else {
         if let Some(port) = manifest.port(port_name)
             && let Some(default) = port.default_value
