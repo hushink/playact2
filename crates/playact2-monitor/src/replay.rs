@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::protocol::{
     BreakpointCondition, MonitorBlackboardChange, MonitorBlackboardSnapshot, MonitorEvent,
-    MonitorNodeState, MonitorTreeSnapshot, MonitorValue,
+    MonitorNodeState, MonitorResolvedPort, MonitorTreeSnapshot, MonitorValue,
 };
 
 const MAX_REPLAY_JSON_BYTES: usize = 64 * 1024 * 1024;
@@ -155,6 +155,53 @@ pub struct RecordedMonitorEvent {
     pub event: MonitorEvent,
 }
 
+/// Recorded resolved port values from one tree tick.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RecordedPortValues {
+    pub elapsed_us: u64,
+    pub tick_seq: u64,
+    pub values: Vec<MonitorResolvedPort>,
+}
+
+/// State reconstructed by replaying recorded port value updates.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PortValuesReplayState {
+    pub tick_sequence: u64,
+    pub elapsed_us: u64,
+    pub values: BTreeMap<(u32, String), MonitorResolvedPort>,
+    pub records_applied: usize,
+}
+
+impl PortValuesReplayState {
+    /// Applies one recorded port value update (last resolution per `(node, port)` wins).
+    pub fn apply(&mut self, record: &RecordedPortValues) {
+        self.tick_sequence = record.tick_seq;
+        self.elapsed_us = record.elapsed_us;
+        for value in &record.values {
+            self.values
+                .insert((value.node, value.port.clone()), value.clone());
+        }
+        self.records_applied += 1;
+    }
+
+    /// Builds state after applying all recorded updates in order.
+    pub fn from_records(records: &[RecordedPortValues]) -> Self {
+        let mut state = Self::default();
+        for record in records {
+            state.apply(record);
+        }
+        state
+    }
+
+    /// Seeks to a prefix containing the first `applied` records.
+    pub fn seek(&mut self, records: &[RecordedPortValues], applied: usize) {
+        *self = Self::default();
+        for record in records.iter().take(applied) {
+            self.apply(record);
+        }
+    }
+}
+
 /// Audit action of a control-plane operation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -192,6 +239,13 @@ pub enum ControlAuditAction {
         request_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
+    },
+    ReplaceTree {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        xml: String,
+        #[serde(default)]
+        preserve_blackboard: bool,
     },
     StopRecording,
 }

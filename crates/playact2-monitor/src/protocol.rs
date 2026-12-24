@@ -2,14 +2,15 @@
 //! Currently unified at protocol version 1 (every envelope carries `protocol_version`).
 
 use playact2::{
-    BlackboardChangeKind, BlackboardSnapshot, NodeKind, NodeState, ObserverEvent, PortDirection,
-    PortValueSource, ResolvedPortValue, TreeMetadataSnapshot, TreeSnapshot, ValueView,
+    BlackboardChangeKind, BlackboardSnapshot, NodeKind, NodeModel, NodeModelKind, NodeState,
+    ObserverEvent, PortDirection, PortModel, PortModelDirection, PortValueSource, ResolvedPortValue,
+    TreeMetadataSnapshot, TreeSnapshot, ValueView,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::replay::{AuditRecording, RecordedMonitorEvent};
+use crate::replay::{AuditRecording, RecordedMonitorEvent, RecordedPortValues};
 
 /// Current protocol version (unified at 1 during development).
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -30,20 +31,28 @@ pub const CAPABILITIES: &[&str] = &[
     "heartbeat",
     "tree_metadata",
     "resolved_ports",
+    "node_models",
+    "port_value_recording",
+    "runtime_xml",
+    "tree_definition",
+    "port_value_breakpoints",
+    "port_value_filter",
+    "tree_replacement",
+    "script_breakpoints",
 ];
 
 /// Extra capability advertised by multi-tree monitor servers.
 pub const MULTI_TREE_CAPABILITY: &str = "multi_tree";
 
 /// Client → server envelope (every message carries the protocol version).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ClientEnvelope {
     pub protocol_version: u32,
     pub message: ClientMessage,
 }
 
 /// Client request messages.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
     /// Handshake; non-loopback connections must provide a token.
@@ -122,10 +131,37 @@ pub enum ClientMessage {
     SubscribePortValues {
         enabled: bool,
     },
+    /// Requests registered node models (port declarations, defaults, descriptions).
+    GetNodeModels,
+    /// Requests resolved port value records captured by `start_recording`.
+    GetPortValuesRecording,
+    /// Requests the live runtime XML rendered by the host-registered provider.
+    GetRuntimeXml,
+    /// Requests the loadable tree definition XML from the host-registered provider.
+    GetTreeDefinition,
+    /// Sets the per-connection resolved port value filter/throttle (`None` means unrestricted).
+    SetPortValueFilter {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nodes: Option<Vec<u32>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ports: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_interval_ms: Option<u64>,
+    },
+    /// Requests a full resolved port value snapshot for the active tree using the current filter.
+    GetPortValues,
+    /// Queues an atomic whole-tree replacement from a definition XML (applied at the host tick boundary via `Monitor::before_tick` / `apply_pending_commands`).
+    ReplaceTreeDefinition {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        xml: String,
+        #[serde(default)]
+        preserve_blackboard: bool,
+    },
 }
 
 /// Breakpoint trigger conditions (event breakpoints are evaluated when observer events arrive; `node_before_tick` is evaluated by a runtime hook before the node ticks).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BreakpointCondition {
     /// The specified node enters the specified state (pauses the next tick on a hit).
@@ -144,17 +180,35 @@ pub enum BreakpointCondition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
     },
+    /// A resolved port value matches (`node`/`type_name`/`value` omitted match any); pauses the next tick on a hit.
+    PortValue {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        port: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        type_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<Value>,
+    },
+    /// Script execution reaches the specified line (`node`/`column` omitted match any); pauses inside script evaluation.
+    ScriptLine {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        line: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        column: Option<u32>,
+    },
 }
 
 /// Breakpoint definition.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BreakpointInfo {
     pub id: String,
     pub condition: BreakpointCondition,
 }
 
 /// Control-state snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ControlStateInfo {
     pub paused: bool,
     pub pending_steps: u32,
@@ -178,6 +232,27 @@ pub struct BlackboardBreakpointHitInfo {
     pub message: String,
 }
 
+/// Port-value breakpoint hit notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PortValueBreakpointHitInfo {
+    pub id: String,
+    pub node: u32,
+    pub port: String,
+    pub tick_seq: u64,
+    pub message: String,
+}
+
+/// Script-line breakpoint hit notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ScriptBreakpointHitInfo {
+    pub id: String,
+    pub node: u32,
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    pub message: String,
+}
+
 /// Online blackboard edit/halt result notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CommandResultInfo {
@@ -195,6 +270,8 @@ pub enum ControlNotification {
     State(ControlStateInfo),
     BreakpointHit(BreakpointHitInfo),
     BlackboardBreakpointHit(BlackboardBreakpointHitInfo),
+    PortValueBreakpointHit(PortValueBreakpointHitInfo),
+    ScriptBreakpointHit(ScriptBreakpointHitInfo),
     CommandResult(CommandResultInfo),
 }
 
@@ -241,6 +318,23 @@ pub enum ServerMessage {
         key: String,
         message: String,
     },
+    /// Port-value breakpoint hit notification.
+    PortValueBreakpointHit {
+        id: String,
+        node: u32,
+        port: String,
+        tick_seq: u64,
+        message: String,
+    },
+    /// Script-line breakpoint hit notification.
+    ScriptBreakpointHit {
+        id: String,
+        node: u32,
+        line: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        column: Option<u32>,
+        message: String,
+    },
     /// Online blackboard edit/halt result.
     CommandResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -270,6 +364,25 @@ pub enum ServerMessage {
     PortValuesSnapshot { values: Vec<MonitorResolvedPort> },
     /// Incremental resolved port values captured during one tree tick.
     PortValues { values: Vec<MonitorResolvedPort> },
+    /// Acknowledgment of `SetPortValueFilter`; subsequent snapshots/deltas use this filter.
+    PortValueFilter {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nodes: Option<Vec<u32>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ports: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_interval_ms: Option<u64>,
+    },
+    /// Registered node models (response to `get_node_models`).
+    NodeModels { models: Vec<MonitorNodeModel> },
+    /// Recorded resolved port value updates (response to `get_port_values_recording`).
+    PortValuesRecording {
+        records: Vec<RecordedPortValues>,
+    },
+    /// Live runtime XML from the host-registered provider.
+    RuntimeXml { xml: String },
+    /// Loadable tree definition XML from the host-registered provider.
+    TreeDefinition { xml: String },
     /// Server heartbeat (sent periodically when `with_heartbeat_interval` is enabled).
     Heartbeat { elapsed_ms: u64 },
     /// Error (code is a stable machine-readable identifier).
@@ -294,6 +407,24 @@ impl ServerMessage {
                 ServerMessage::BlackboardBreakpointHit {
                     id: hit.id,
                     key: hit.key,
+                    message: hit.message,
+                }
+            }
+            ControlNotification::PortValueBreakpointHit(hit) => {
+                ServerMessage::PortValueBreakpointHit {
+                    id: hit.id,
+                    node: hit.node,
+                    port: hit.port,
+                    tick_seq: hit.tick_seq,
+                    message: hit.message,
+                }
+            }
+            ControlNotification::ScriptBreakpointHit(hit) => {
+                ServerMessage::ScriptBreakpointHit {
+                    id: hit.id,
+                    node: hit.node,
+                    line: hit.line,
+                    column: hit.column,
                     message: hit.message,
                 }
             }
@@ -408,6 +539,27 @@ impl From<PortDirection> for MonitorPortDirection {
     }
 }
 
+impl From<PortModelDirection> for MonitorPortDirection {
+    fn from(direction: PortModelDirection) -> Self {
+        match direction {
+            PortModelDirection::Input => MonitorPortDirection::Input,
+            PortModelDirection::Output => MonitorPortDirection::Output,
+            PortModelDirection::InOut => MonitorPortDirection::InOut,
+        }
+    }
+}
+
+impl From<NodeModelKind> for MonitorNodeKind {
+    fn from(kind: NodeModelKind) -> Self {
+        match kind {
+            NodeModelKind::Action => MonitorNodeKind::Action,
+            NodeModelKind::Condition => MonitorNodeKind::Condition,
+            NodeModelKind::Control => MonitorNodeKind::Control,
+            NodeModelKind::Decorator | NodeModelKind::SubTree => MonitorNodeKind::Decorator,
+        }
+    }
+}
+
 /// Origin of a resolved port value on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -506,6 +658,52 @@ impl From<&TreeMetadataSnapshot> for MonitorTreeMetadata {
                         .collect(),
                 })
                 .collect(),
+        }
+    }
+}
+
+/// Wire port declaration from a node model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MonitorPortModel {
+    pub name: String,
+    pub direction: MonitorPortDirection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Wire node model (manifest) with declared ports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MonitorNodeModel {
+    pub id: String,
+    pub kind: MonitorNodeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub ports: Vec<MonitorPortModel>,
+}
+
+impl From<PortModel> for MonitorPortModel {
+    fn from(port: PortModel) -> Self {
+        Self {
+            name: port.name,
+            direction: port.direction.into(),
+            type_name: port.type_name,
+            default_value: port.default_value,
+            description: port.description,
+        }
+    }
+}
+
+impl From<NodeModel> for MonitorNodeModel {
+    fn from(model: NodeModel) -> Self {
+        Self {
+            id: model.id,
+            kind: model.kind.into(),
+            description: model.description,
+            ports: model.ports.into_iter().map(Into::into).collect(),
         }
     }
 }

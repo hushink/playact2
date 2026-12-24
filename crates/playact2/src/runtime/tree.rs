@@ -158,8 +158,10 @@ impl Tree {
         self.prune_inactive_observers();
         let snapshot = self.tree_snapshot();
         let metadata = self.tree_metadata_snapshot();
+        let blackboard = self.blackboard_snapshot();
         observer.on_tree_snapshot(&snapshot);
         observer.on_tree_structure(&metadata);
+        observer.on_blackboard_snapshot(&blackboard);
         let id = ObserverId::new(self.next_observer_id);
         self.next_observer_id += 1;
         self.observers.push(observer);
@@ -596,9 +598,11 @@ impl Tree {
         self.prune_inactive_observers();
         let snapshot = self.tree_snapshot();
         let metadata = self.tree_metadata_snapshot();
+        let blackboard = self.blackboard_snapshot();
         for observer in &mut self.observers {
             observer.on_tree_snapshot(&snapshot);
             observer.on_tree_structure(&metadata);
+            observer.on_blackboard_snapshot(&blackboard);
         }
     }
 

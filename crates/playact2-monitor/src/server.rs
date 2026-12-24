@@ -1,5 +1,6 @@
 //! WebSocket monitor server: a single protocol supporting both read-only observation and interactive control.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error as StdError;
 use std::fmt;
 use std::net::SocketAddr;
@@ -24,6 +25,9 @@ use tokio_tungstenite::{WebSocketStream, accept_hdr_async_with_config};
 const DEFAULT_MAX_CONNECTIONS: usize = 64;
 const DEFAULT_MAX_MESSAGE_SIZE: usize = 1024 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_PORT_VALUE_FILTER_ENTRIES: usize = 1024;
+const MAX_PORT_VALUE_FILTER_KEY_BYTES: usize = 1024;
+const MAX_PORT_VALUE_FILTER_INTERVAL_MS: u64 = 86_400_000;
 
 use crate::monitor::Monitor;
 use crate::multi::MultiMonitor;
@@ -152,6 +156,45 @@ struct HandshakeDetails {
     path: String,
     query: Option<String>,
     headers: Vec<(String, String)>,
+}
+
+#[derive(Clone, Default)]
+struct PortValueFilterState {
+    nodes: Option<BTreeSet<u32>>,
+    ports: Option<BTreeSet<String>>,
+    min_interval_ms: Option<u64>,
+}
+
+impl PortValueFilterState {
+    fn allows(&self, value: &crate::protocol::MonitorResolvedPort) -> bool {
+        self.nodes
+            .as_ref()
+            .is_none_or(|nodes| nodes.contains(&value.node))
+            && self
+                .ports
+                .as_ref()
+                .is_none_or(|ports| ports.contains(&value.port))
+    }
+
+    fn filter(
+        &self,
+        values: Vec<crate::protocol::MonitorResolvedPort>,
+    ) -> Vec<crate::protocol::MonitorResolvedPort> {
+        values
+            .into_iter()
+            .filter(|value| self.allows(value))
+            .collect()
+    }
+}
+
+fn filter_within_limits(nodes: Option<&[u32]>, ports: Option<&[String]>) -> bool {
+    nodes.is_none_or(|nodes| nodes.len() <= MAX_PORT_VALUE_FILTER_ENTRIES)
+        && ports.is_none_or(|ports| {
+            ports.len() <= MAX_PORT_VALUE_FILTER_ENTRIES
+                && ports
+                    .iter()
+                    .all(|port| port.len() <= MAX_PORT_VALUE_FILTER_KEY_BYTES)
+        })
 }
 
 #[derive(Clone)]
@@ -823,8 +866,14 @@ async fn handle_connection(
     let mut timestamped = false;
     let mut port_values_enabled = false;
     let mut port_values_rx = dummy_port_values_rx;
+    let mut port_value_filter = PortValueFilterState::default();
+    let mut pending_port_values: BTreeMap<(u32, String), crate::protocol::MonitorResolvedPort> =
+        BTreeMap::new();
+    let mut port_flush_deadline: Option<tokio::time::Instant> = None;
+    let mut last_port_push: Option<tokio::time::Instant> = None;
 
     loop {
+        let port_flush_at = port_flush_deadline;
         tokio::select! {
             _ = async {
                 if let Some(timer) = heartbeat_timer.as_mut() {
@@ -894,6 +943,9 @@ async fn handle_connection(
                                             Some(monitor) => {
                                                 if port_values_enabled {
                                                     port_values_rx = monitor.subscribe_port_values();
+                                                    pending_port_values.clear();
+                                                    port_flush_deadline = None;
+                                                    last_port_push = Some(tokio::time::Instant::now());
                                                 }
                                                 events = monitor.subscribe();
                                                 record_events = monitor.subscribe_records();
@@ -935,7 +987,9 @@ async fn handle_connection(
                                                         ServerEnvelope {
                                                             protocol_version: PROTOCOL_VERSION,
                                                             message: ServerMessage::PortValuesSnapshot {
-                                                                values: monitor.resolved_ports_snapshot(),
+                                                                values: port_value_filter.filter(
+                                                                    monitor.resolved_ports_snapshot(),
+                                                                ),
                                                             },
                                                         },
                                                     )
@@ -1006,8 +1060,13 @@ async fn handle_connection(
                                             continue;
                                         };
                                         port_values_enabled = enabled;
+                                        pending_port_values.clear();
+                                        port_flush_deadline = None;
                                         if enabled {
                                             port_values_rx = monitor.subscribe_port_values();
+                                            last_port_push = Some(tokio::time::Instant::now());
+                                        } else {
+                                            last_port_push = None;
                                         }
                                         if send_message(
                                             &mut writer,
@@ -1021,20 +1080,121 @@ async fn handle_connection(
                                         {
                                             break;
                                         }
-                                        if enabled
-                                            && send_message(
+                                        if enabled {
+                                            let values = port_value_filter
+                                                .filter(monitor.resolved_ports_snapshot());
+                                            if send_message(
                                                 &mut writer,
                                                 ServerEnvelope {
                                                     protocol_version: PROTOCOL_VERSION,
-                                                    message: ServerMessage::PortValuesSnapshot {
-                                                        values: monitor.resolved_ports_snapshot(),
-                                                    },
+                                                    message: ServerMessage::PortValuesSnapshot { values },
                                                 },
                                             )
                                             .await
                                             .is_err()
+                                            {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    ClientMessage::GetPortValues => {
+                                        let Some(monitor) = active.as_ref() else {
+                                            if send_error(
+                                                &mut writer,
+                                                "tree_not_selected",
+                                                "select a tree with select_tree first".into(),
+                                            )
+                                            .await
+                                            .is_err()
+                                            {
+                                                break;
+                                            }
+                                            continue;
+                                        };
+                                        let values = port_value_filter
+                                            .filter(monitor.resolved_ports_snapshot());
+                                        if send_message(
+                                            &mut writer,
+                                            ServerEnvelope {
+                                                protocol_version: PROTOCOL_VERSION,
+                                                message: ServerMessage::PortValuesSnapshot { values },
+                                            },
+                                        )
+                                        .await
+                                        .is_err()
                                         {
                                             break;
+                                        }
+                                    }
+                                    ClientMessage::SetPortValueFilter {
+                                        nodes,
+                                        ports,
+                                        min_interval_ms,
+                                    } => {
+                                        if !filter_within_limits(
+                                            nodes.as_deref(),
+                                            ports.as_deref(),
+                                        ) {
+                                            if send_error(
+                                                &mut writer,
+                                                "invalid_message",
+                                                "port value filter exceeds limits".into(),
+                                            )
+                                            .await
+                                            .is_err()
+                                            {
+                                                break;
+                                            }
+                                            continue;
+                                        }
+                                        port_value_filter = PortValueFilterState {
+                                            nodes: nodes
+                                                .as_ref()
+                                                .map(|nodes| nodes.iter().copied().collect()),
+                                            ports: ports.as_ref().map(|ports| {
+                                                ports.iter().cloned().collect()
+                                            }),
+                                            min_interval_ms: min_interval_ms
+                                                .map(|ms| ms.min(MAX_PORT_VALUE_FILTER_INTERVAL_MS)),
+                                        };
+                                        pending_port_values.clear();
+                                        port_flush_deadline = None;
+                                        if send_message(
+                                            &mut writer,
+                                            ServerEnvelope {
+                                                protocol_version: PROTOCOL_VERSION,
+                                                message: ServerMessage::PortValueFilter {
+                                                    nodes,
+                                                    ports,
+                                                    min_interval_ms,
+                                                },
+                                            },
+                                        )
+                                        .await
+                                        .is_err()
+                                        {
+                                            break;
+                                        }
+                                        if port_values_enabled
+                                            && let Some(monitor) = active.as_ref()
+                                        {
+                                            pending_port_values.clear();
+                                            port_flush_deadline = None;
+                                            last_port_push = Some(tokio::time::Instant::now());
+                                            let values = port_value_filter
+                                                .filter(monitor.resolved_ports_snapshot());
+                                            if send_message(
+                                                &mut writer,
+                                                ServerEnvelope {
+                                                    protocol_version: PROTOCOL_VERSION,
+                                                    message: ServerMessage::PortValuesSnapshot { values },
+                                                },
+                                            )
+                                            .await
+                                            .is_err()
+                                            {
+                                                break;
+                                            }
                                         }
                                     }
                                     message => {
@@ -1142,14 +1302,40 @@ async fn handle_connection(
                 match port_update {
                     Ok(update) => {
                         if let Some(monitor) = active.as_ref() {
-                            let values = monitor.monitor_port_values(&update.values);
+                            let values = port_value_filter.filter(
+                                monitor.monitor_port_values(&update.values),
+                            );
                             if !values.is_empty() {
-                                let envelope = ServerEnvelope {
-                                    protocol_version: PROTOCOL_VERSION,
-                                    message: ServerMessage::PortValues { values },
-                                };
-                                if send_message(&mut writer, envelope).await.is_err() {
-                                    break;
+                                for value in values {
+                                    pending_port_values
+                                        .insert((value.node, value.port.clone()), value);
+                                }
+                                let now = tokio::time::Instant::now();
+                                let interval = port_value_filter
+                                    .min_interval_ms
+                                    .filter(|ms| *ms > 0)
+                                    .map(Duration::from_millis);
+                                let can_flush = interval.is_none_or(|interval| {
+                                    last_port_push
+                                        .is_none_or(|last| now.duration_since(last) >= interval)
+                                });
+                                if can_flush {
+                                    let values: Vec<_> = std::mem::take(&mut pending_port_values)
+                                        .into_values()
+                                        .collect();
+                                    port_flush_deadline = None;
+                                    last_port_push = Some(now);
+                                    let envelope = ServerEnvelope {
+                                        protocol_version: PROTOCOL_VERSION,
+                                        message: ServerMessage::PortValues { values },
+                                    };
+                                    if send_message(&mut writer, envelope).await.is_err() {
+                                        break;
+                                    }
+                                } else if port_flush_deadline.is_none() {
+                                    port_flush_deadline = interval.and_then(|interval| {
+                                        last_port_push.and_then(|last| last.checked_add(interval))
+                                    });
                                 }
                             }
                         }
@@ -1166,11 +1352,14 @@ async fn handle_connection(
                             {
                                 break;
                             }
+                            pending_port_values.clear();
+                            port_flush_deadline = None;
+                            last_port_push = Some(tokio::time::Instant::now());
+                            let values =
+                                port_value_filter.filter(monitor.resolved_ports_snapshot());
                             let envelope = ServerEnvelope {
                                 protocol_version: PROTOCOL_VERSION,
-                                message: ServerMessage::PortValuesSnapshot {
-                                    values: monitor.resolved_ports_snapshot(),
-                                },
+                                message: ServerMessage::PortValuesSnapshot { values },
                             };
                             if send_message(&mut writer, envelope).await.is_err() {
                                 break;
@@ -1179,6 +1368,27 @@ async fn handle_connection(
                     }
                     Err(RecvError::Closed) => {
                         port_values_enabled = false;
+                    }
+                }
+            }
+            _ = async move {
+                match port_flush_at {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending::<()>().await,
+                }
+            }, if port_flush_at.is_some() && port_values_enabled => {
+                port_flush_deadline = None;
+                let values: Vec<_> = std::mem::take(&mut pending_port_values)
+                    .into_values()
+                    .collect();
+                if !values.is_empty() {
+                    last_port_push = Some(tokio::time::Instant::now());
+                    let envelope = ServerEnvelope {
+                        protocol_version: PROTOCOL_VERSION,
+                        message: ServerMessage::PortValues { values },
+                    };
+                    if send_message(&mut writer, envelope).await.is_err() {
+                        break;
                     }
                 }
             }
@@ -1363,6 +1573,72 @@ async fn handle_client_message(
             .await
         }
         ClientMessage::SetEventTimestamps { .. } => Ok(()),
+        ClientMessage::GetNodeModels => {
+            send_message(
+                writer,
+                ServerEnvelope {
+                    protocol_version: PROTOCOL_VERSION,
+                    message: ServerMessage::NodeModels {
+                        models: monitor.node_models(),
+                    },
+                },
+            )
+            .await
+        }
+        ClientMessage::GetPortValuesRecording => {
+            send_message(
+                writer,
+                ServerEnvelope {
+                    protocol_version: PROTOCOL_VERSION,
+                    message: ServerMessage::PortValuesRecording {
+                        records: monitor.recorded_port_values(),
+                    },
+                },
+            )
+            .await
+        }
+        ClientMessage::GetRuntimeXml => match monitor.runtime_xml() {
+            Ok(Some(xml)) => {
+                send_message(
+                    writer,
+                    ServerEnvelope {
+                        protocol_version: PROTOCOL_VERSION,
+                        message: ServerMessage::RuntimeXml { xml },
+                    },
+                )
+                .await
+            }
+            Ok(None) => {
+                send_error(
+                    writer,
+                    "runtime_xml_unavailable",
+                    "no runtime XML provider is configured".into(),
+                )
+                .await
+            }
+            Err(message) => send_error(writer, "runtime_xml_error", message).await,
+        },
+        ClientMessage::GetTreeDefinition => match monitor.tree_definition_xml() {
+            Ok(Some(xml)) => {
+                send_message(
+                    writer,
+                    ServerEnvelope {
+                        protocol_version: PROTOCOL_VERSION,
+                        message: ServerMessage::TreeDefinition { xml },
+                    },
+                )
+                .await
+            }
+            Ok(None) => {
+                send_error(
+                    writer,
+                    "tree_definition_unavailable",
+                    "no tree definition provider is configured".into(),
+                )
+                .await
+            }
+            Err(message) => send_error(writer, "tree_definition_error", message).await,
+        },
         ClientMessage::GetTreeMetadata => match monitor.tree_metadata_snapshot() {
             Some(metadata) => {
                 send_message(
@@ -1386,6 +1662,24 @@ async fn handle_client_message(
             }
         },
         ClientMessage::SubscribePortValues { .. } => Ok(()),
+        ClientMessage::SetPortValueFilter { .. } => Ok(()),
+        ClientMessage::GetPortValues => Ok(()),
+        ClientMessage::ReplaceTreeDefinition {
+            request_id,
+            xml,
+            preserve_blackboard,
+        } => {
+            if monitor.queue_replace_tree(request_id, xml, preserve_blackboard) {
+                Ok(())
+            } else {
+                send_error(
+                    writer,
+                    "invalid_message",
+                    "tree replacement rejected: queue full or XML exceeds limit".into(),
+                )
+                .await
+            }
+        }
         ClientMessage::ListTrees | ClientMessage::SelectTree { .. } => {
             send_error(
                 writer,

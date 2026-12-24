@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::api::blackboard::BlackboardSnapshot;
 use crate::api::loader::PortValueDef;
 use crate::api::manifest::NodeKind;
 use crate::api::node::NodeId;
@@ -128,6 +129,21 @@ pub trait Observer {
 
     /// Receives the resolved port values recorded during the latest tree tick (ignored by default).
     fn on_port_values(&mut self, _update: &TreePortValuesSnapshot) {}
+
+    /// Receives the current blackboard snapshot when the tree is built, when an observer is added at
+    /// runtime, or when `Tree::broadcast_tree_snapshot` is called (ignored by default).
+    fn on_blackboard_snapshot(&mut self, _snapshot: &BlackboardSnapshot) {}
+
+    /// Called for script execution checkpoints (line/column) reported by the active node; observers
+    /// may block (e.g. breakpoints) or return an error to abort the script (ignored by default).
+    fn on_script_breakpoint(
+        &mut self,
+        _node: NodeId,
+        _line: usize,
+        _column: Option<usize>,
+    ) -> Result<(), crate::api::NodeError> {
+        Ok(())
+    }
 
     /// Flushes buffers (no-op by default).
     fn flush(&mut self) {}

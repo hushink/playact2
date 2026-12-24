@@ -25,7 +25,7 @@ English | [简体中文](monitoring-protocol.zh-CN.md)
 - **Custom authentication**: `MonitorServerConfig::new_with_authenticator(addr, auth)` (allows non-loopback without a static token) or `with_authenticator(auth)` installs a `MonitorAuthenticator` (any `Fn(&MonitorAuthRequest) -> Result<(), String> + Send + Sync` works). It is invoked after `Hello` with `MonitorAuthRequest { remote_addr, path, query, headers, token }` (where `path`/`query`/`headers` come from the WebSocket handshake and `header(name)` is case-insensitive, `query_param(name)` parses the raw query); `Err(message)` returns `error(code = "unauthorized", message)` and closes the connection. A configured authenticator replaces the built-in static token check and still receives the `hello` token.
 - Plaintext `ws://` by default, suitable for local/trusted-network debugging; TLS (`wss://`, rustls + ring) is enabled via `MonitorServerConfig::with_tls_pem(cert_pem, key_pem)` or `with_tls_files(cert_path, key_path)`. PEMs are parsed and validated during `MonitorServer::bind` (missing certificate / missing private key / mismatch returns `MonitorError::Tls`); the TLS handshake runs in the connection task, and a failure only closes that connection without changing the protocol or session flow. mTLS can be enabled via `with_client_ca_pem(ca_pem)` / `with_client_ca_files(ca_path)`: the server uses `WebPkiClientVerifier` to verify client certificates; clients without a certificate or with an untrusted signature are rejected during the TLS handshake; an invalid or empty CA PEM returns `MonitorError::Tls`.
 - Cross-site WebSocket protection: handshake requests carrying an `Origin` header are rejected by default (non-browser clients usually do not send `Origin`); if browser connections are genuinely needed, use `with_allowed_origins([...])` to configure an exact allowlist.
-- Resource limits: default `max_connections = 64` (`with_max_connections`), inbound WebSocket message/frame default 1 MiB (`with_max_message_size`); default `handshake_timeout = 10s` covers the whole TLS, WebSocket, and `Hello` handshake process; outbound sends use a 10-second write timeout; breakpoint limit 1024, pending command queue limit 1024, command key/request_id max 1024 bytes, JSON value max 64 KiB; default recording event limit 100000; requests exceeding these limits return an error or are rejected outright, preventing unbounded memory growth caused by slow connections / command floods.
+- Resource limits: default `max_connections = 64` (`with_max_connections`), inbound WebSocket message/frame default 1 MiB (`with_max_message_size`); default `handshake_timeout = 10s` covers the whole TLS, WebSocket, and `Hello` handshake process; outbound sends use a 10-second write timeout; breakpoint limit 1024, pending command queue limit 1024, command key/request_id max 1024 bytes, JSON value max 64 KiB, tree replacement XML max 1 MiB, port filter lists max 1024 entries/1024 bytes per port and throttle interval max 24h; default recording event limit 100000; requests exceeding these limits return an error or are rejected outright, preventing unbounded memory growth caused by slow connections / command floods. XML/definition providers and tree rebuilders are host-supplied trusted callbacks invoked on the server task; tree replacement can only be queued by authenticated clients but executes the host's rebuilder at the tick boundary.
 
 ## 3. Wire Format
 
@@ -45,32 +45,41 @@ All messages are envelopes:
 | `pause` | — | Pause: the next host `before_tick` blocks (does not interrupt an in-progress tick) |
 | `resume` | — | Resume execution and clear unconsumed step permits |
 | `step` | — | Single-step: allow one tick (if not paused, pause first and then allow one) |
-| `add_breakpoint` | `id`, `condition` | Add/update a breakpoint: `condition` is `{kind:"node_state", node, state}`, `{kind:"node_error", node?}`, `{kind:"node_before_tick", node}`, `{kind:"node_after_tick", node}`, or `{kind:"blackboard_changed", key?}` (omitting `key` matches any blackboard change) |
+| `add_breakpoint` | `id`, `condition` | Add/update a breakpoint: `condition` is `{kind:"node_state", node, state}`, `{kind:"node_error", node?}`, `{kind:"node_before_tick", node}`, `{kind:"node_after_tick", node}`, `{kind:"blackboard_changed", key?}`, `{kind:"port_value", node?, port, type_name?, value?}`, or `{kind:"script_line", node?, line, column?}` (omitted match-all fields mean any) |
 | `remove_breakpoint` | `id` | Remove a breakpoint; if absent, returns an `unknown_breakpoint` error |
 | `set_blackboard` | `request_id?`, `key`, `value`, `value_type?` | Edit a blackboard value online (applied between host ticks or while a node hook is paused waiting) |
 | `unset_blackboard` | `request_id?`, `key` | Remove a blackboard entry online (same application timing as above) |
 | `clear_blackboard` | `request_id?` | Clear all blackboard entries online (same application timing as above; `command_result.key` is `"*"`) |
 | `halt` | `request_id?`, `node?` | Halt the entire tree online (omit `node`; result key is `"*"`) or a specific node (result key is the node ID; out-of-range node reports an error); applied at a host tick boundary |
-| `start_recording` | — | Clear and start recording observer events (also captures initial tree/blackboard snapshots) |
+| `start_recording` | — | Clear and start recording observer events and resolved port value updates (also captures initial tree/blackboard snapshots) |
 | `stop_recording` | — | Stop recording (keeps recorded events) |
 | `get_recording` | — | Retrieve the recorded event list |
 | `get_audit_recording` | — | Retrieve the complete `AuditRecording` (initial snapshots + timestamped events + control command audit) |
 | `set_event_timestamps` | `enabled: bool` | Switches the live event stream to `timestamped_event`; the server returns `event_timestamps` as confirmation |
 | `get_tree_metadata` | — | Requests static tree metadata (`tree_metadata`) |
-| `subscribe_port_values` | `enabled: bool` | Opt in/out of resolved port value updates for the active tree; enabling returns `port_values_subscription { enabled: true }` + `port_values_snapshot`, then per-tick `port_values`; disabling stops updates and releases capture when no other subscriber remains |
+| `subscribe_port_values` | `enabled: bool` | Opt in/out of resolved port value updates for the active tree; enabling returns `port_values_subscription { enabled: true }` + `port_values_snapshot`, then per-tick `port_values`; disabling stops pushes (capture itself stays enabled while `MonitorObserver` is attached) |
+| `set_port_value_filter` | `nodes?: [u32]`, `ports?: [String]`, `min_interval_ms?: u64` | Sets the per-connection port value filter and optional coalescing interval (`None` = unrestricted); acknowledges with `port_value_filter` and, while subscribed, sends a filtered `port_values_snapshot` |
+| `get_port_values` | — | Requests a filtered `port_values_snapshot` for the active tree (useful after tree replacement or reconnect) |
+| `get_node_models` | — | Requests registered node models (`node_models`) |
+| `get_port_values_recording` | — | Retrieves recorded resolved port value updates (`port_values_recording`) |
+| `get_runtime_xml` | — | Requests live runtime XML from the host-registered provider (`runtime_xml`) |
+| `get_tree_definition` | — | Requests loadable tree definition XML from the host-registered provider (`tree_definition`) |
+| `replace_tree_definition` | `request_id?`, `xml`, `preserve_blackboard: bool` | Queues an atomic whole-tree replacement applied at the host tick boundary; result arrives as `command_result { key: "tree" }` |
 
 ### 3.2 Server → Client (`ServerMessage`)
 
 | type | Fields | Description |
 |---|---|---|
-| `welcome` | `server_version`, `capabilities: [String]` | Handshake succeeded; capabilities are `tree_snapshot`, `state_stream`, `blackboard_snapshot`, `blackboard_changes`, `interactive`, `control`, `breakpoints`, `blackboard_edit`, `recording`, `audit_recording`, `event_timestamps`, `heartbeat`, `tree_metadata`, `resolved_ports` |
+| `welcome` | `server_version`, `capabilities: [String]` | Handshake succeeded; capabilities are `tree_snapshot`, `state_stream`, `blackboard_snapshot`, `blackboard_changes`, `interactive`, `control`, `breakpoints`, `blackboard_edit`, `recording`, `audit_recording`, `event_timestamps`, `heartbeat`, `tree_metadata`, `resolved_ports`, `node_models`, `port_value_recording`, `runtime_xml`, `tree_definition`, `port_value_breakpoints`, `port_value_filter`, `tree_replacement`, `script_breakpoints` |
 | `tree_snapshot` | `tree: MonitorTreeSnapshot` | `{root: u32, nodes: [{id, name, full_path, kind, state, children}]}` |
 | `blackboard_snapshot` | `blackboard: {entries: [{key, value}]}` | Sorted by key; `value: {type_name, value?: any}` |
 | `event` | `event: MonitorEvent` | Live event stream pushed automatically after a successful handshake |
 | `control_state` | `paused`, `pending_steps`, `recording`, `breakpoints: [{id, condition}]` | Sent immediately after handshake and broadcast whenever control state changes |
 | `breakpoint_hit` | `id`, `node`, `message` | Breakpoint hit notification (also sets control state to paused) |
 | `blackboard_breakpoint_hit` | `id`, `key`, `message` | Blackboard-change breakpoint hit notification (`key` is the name of the entry that actually changed; also sets control state to paused) |
-| `command_result` | `request_id?`, `key`, `ok`, `error?` | Result of online blackboard edit / halt |
+| `port_value_breakpoint_hit` | `id`, `node`, `port`, `tick_seq`, `message` | Port-value breakpoint hit notification (pauses the next tick) |
+| `script_breakpoint_hit` | `id`, `node`, `line`, `column?`, `message` | Script-line breakpoint hit notification (pauses inside script evaluation until resume/step) |
+| `command_result` | `request_id?`, `key`, `ok`, `error?` | Result of online blackboard edit / halt / `replace_tree_definition` (`key` is `"tree"` for replacement) |
 | `recording` | `events: [MonitorEvent]` | Response to `get_recording` |
 | `audit_recording` | `recording: AuditRecording` | Response to `get_audit_recording` |
 | `timestamped_event` | `record: RecordedMonitorEvent` | Live event after enabling `set_event_timestamps` (includes `elapsed_us` / `tick_duration_us?`) |
@@ -79,8 +88,13 @@ All messages are envelopes:
 | `port_values_subscription` | `enabled: bool` | Confirmation of `subscribe_port_values` |
 | `port_values_snapshot` | `values: [MonitorResolvedPort]` | Full current resolved port value mirror (sent when subscribing and when resyncing, e.g. after `port_values_lagged` or `select_tree` while subscribed) |
 | `port_values` | `values: [MonitorResolvedPort]` | Per-tick resolved port value delta, sent only to connections that enabled `subscribe_port_values` |
+| `port_value_filter` | `nodes?`, `ports?`, `min_interval_ms?` | Acknowledgment of `set_port_value_filter` |
+| `node_models` | `models: [MonitorNodeModel]` | Response to `get_node_models`: `{id, kind, description?, ports: [{name, direction, type_name?, default_value?, description?}]}` |
+| `port_values_recording` | `records: [RecordedPortValues]` | Response to `get_port_values_recording`: each `{elapsed_us, tick_seq, values: [MonitorResolvedPort]}` |
+| `runtime_xml` | `xml: String` | Live runtime XML from the host provider |
+| `tree_definition` | `xml: String` | Loadable tree definition XML from the host provider |
 | `heartbeat` | `elapsed_ms: u64` | Sent periodically after configuring `with_heartbeat_interval` |
-| `error` | `code`, `message` | Stable codes: `invalid_message`, `unsupported_protocol_version`, `hello_expected`, `unauthorized`, `unexpected_message`, `snapshot_unavailable`, `events_lagged`, `unknown_breakpoint`, `control_lagged`, `metadata_unavailable`, `port_values_lagged` (plus multi-tree `tree_not_selected` / `unknown_tree`) |
+| `error` | `code`, `message` | Stable codes: `invalid_message`, `unsupported_protocol_version`, `hello_expected`, `unauthorized`, `unexpected_message`, `snapshot_unavailable`, `events_lagged`, `unknown_breakpoint`, `control_lagged`, `metadata_unavailable`, `port_values_lagged`, `runtime_xml_unavailable`, `runtime_xml_error`, `tree_definition_unavailable`, `tree_definition_error` (plus multi-tree `tree_not_selected` / `unknown_tree`) |
 
 `event.type` values:
 - `tree_tick_started { sequence }`
@@ -104,7 +118,8 @@ All wire enums for `NodeKind` / `NodeState` are snake_case.
 - `AuditRecording`:
   - `initial_tree: Option<MonitorTreeSnapshot>`, `initial_blackboard: Option<MonitorBlackboardSnapshot>` (captured at `start_recording`);
   - `events: Vec<RecordedMonitorEvent>`, each item `{ elapsed_us, tick_duration_us?, event }`;
-  - `commands: Vec<ControlAuditRecord>`, each item `{ elapsed_us, action }`; `action` covers pause/resume/step, add/remove breakpoint, blackboard edit/remove/clear, halt, and stop recording.
+  - `commands: Vec<ControlAuditRecord>`, each item `{ elapsed_us, action }`; `action` covers pause/resume/step, add/remove breakpoint, blackboard edit/remove/clear, halt, replace tree, and stop recording.
+- Resolved port values are recorded separately from `AuditRecording` (`Monitor::recorded_port_values()`, `get_port_values_recording`) so existing event/replay documents remain unchanged.
 - Access interface: `Monitor::audit_recording()`, `recorded_records()`, `recorded_commands()`, `replay_audit_recording()`;
   `AuditRecording::{to_json, from_json, to_json_file, from_json_file}`; `AuditReplay` replays from the initial snapshots, and
   `AuditReplayState` contains `tree`, `nodes`, `blackboard`, `root_state`, `tick_sequence`, `elapsed_us`,
@@ -122,6 +137,31 @@ All wire enums for `NodeKind` / `NodeState` are snake_case.
 - Semantics: values represent the last actual `Input::get`/`Output::set`/`InOut::get|set|modify` resolution for each `(node, port)` during that tick. Unread ports are absent; values persist in the mirror with their original `tick_seq` for staleness checks.
 - Subscriptions are per connection and client-driven: `port_values` pushes are only sent after `subscribe_port_values { enabled: true }`; old clients that never subscribe receive no new message types. On `select_tree`, an enabled subscription moves to the new tree and sends its `port_values_snapshot`; on `port_values_lagged` the server sends a fresh `port_values_snapshot`.
 
+### 3.6 Node Models and XML/Definition Providers
+
+- `Monitor::set_node_models(factory.node_models())` stores wire node models sorted by ID (`MonitorNodeModel` / `MonitorPortModel`); `get_node_models` returns them. Unread ports can then be displayed with declared direction/type/default/description from the manifest.
+- `Monitor::set_runtime_xml_provider(Fn() -> Result<String, String>)` and `Monitor::set_tree_definition_provider(...)` register host-side renderers (for example wrapping `RuntimeXmlObserver::render_xml()` / `render_definition_xml()`). Requests invoke the provider on the server task; missing provider returns `runtime_xml_unavailable` / `tree_definition_unavailable`, provider errors return `runtime_xml_error` / `tree_definition_error`. The monitor crate does not depend on XML crates.
+
+### 3.7 Port Value Recording and Replay
+
+- While recording is active, each flushed port value update is stored as `RecordedPortValues { elapsed_us, tick_seq, values }` in a dedicated recording buffer with independent count/byte limits (the same `limit`/`byte_limit` settings, separate counters so existing event/audit limits are unchanged). `start_recording` clears it; `stop_recording` keeps it; `get_port_values_recording` returns records.
+- `PortValuesReplayState` (`Monitor::replay_port_values()`) applies records in order, keeping the latest value per `(node, port)` and tracking `tick_sequence`/`elapsed_us`/`records_applied`; existing `ReplayState`/`AuditRecording` stay unchanged.
+
+### 3.8 Port Value Filtering, Throttling and Snapshot Pull
+
+- `set_port_value_filter { nodes?, ports?, min_interval_ms? }` is per connection: `None` means unrestricted (all nodes/ports); lists are capped at 1024 entries and 1024 bytes per port; `min_interval_ms` is capped at 24h. The filter applies to snapshots (subscribe, filter change, `get_port_values`, resync) and deltas.
+- With `min_interval_ms`, incoming matching deltas are merged per `(node, port)` and flushed at the interval boundary (latest value/tick wins), limiting push rate without stopping monitor capture.
+- `get_port_values` requests a filtered `port_values_snapshot` on demand (useful after reconnect, lag, or tree replacement).
+
+### 3.9 Online Tree Replacement
+
+- `replace_tree_definition { request_id?, xml, preserve_blackboard }` queues a whole-tree replacement applied at the host tick boundary in `before_tick` / `apply_pending_commands` (never inside a node hook; `Halt`/`ReplaceTree` wait for the boundary).
+- The host registers `Monitor::set_tree_rebuilder(Fn(String) -> Result<Tree, String>)` (e.g. parse XML with `XmlLoader` and instantiate with `Factory`). On success the monitor attaches its observer, optionally restores the old blackboard, replaces the tree, refreshes snapshot/metadata/blackboard, clears port value mirror, and returns `command_result { key: "tree", ok: true }`; failures keep the old tree and return `ok: false` with `error`. Node IDs/tick sequence belong to the new tree.
+
+### 3.10 Script Line Breakpoints
+
+- `add_breakpoint` supports `{kind:"script_line", node?, line, column?}`. Script nodes emit line checkpoints (via `NodeContext::script_breakpoint` → `Observer::on_script_breakpoint`, implemented by Rhai debugger breakpoints per line in `playact2-script`). A matching line pauses inside script evaluation, sets `paused = true`, broadcasts `script_breakpoint_hit { id, node, line, column?, message }` + `control_state`, and blocks the tick until `resume` or `step` (commands queued while paused apply at the next host tick boundary). Core `NodeContext`/`Observer` hooks are optional/default so custom contexts and observers are unaffected.
+
 ## 4. Integration
 
 ```rust
@@ -137,7 +177,7 @@ let server = MonitorServer::bind(config, monitor).await?;
 tokio::spawn(server.run());
 ```
 
-- `Monitor::observer()` implements `Observer`: it synchronously updates the mirror state (node states, blackboard, static tree metadata, and resolved port values) on the tick thread and forwards events through `tokio::sync::broadcast` (default capacity 1024); slow clients trigger an `events_lagged` error message. The event stream/control notification buffer capacities can be customized via `Monitor::with_buffer_capacities(event_capacity, control_capacity)` (defaults 1024/256; 0 is clamped to 1). `MonitorObserver::on_tree_structure` automatically publishes metadata, and it always requests port capture via `wants_port_values()`; capture is never disabled for lack of subscribers.
+- `Monitor::observer()` implements `Observer`: it synchronously updates the mirror state (node states, blackboard, static tree metadata, node models are host-published, and resolved port values) on the tick thread and forwards events through `tokio::sync::broadcast` (default capacity 1024); slow clients trigger an `events_lagged` error message. The event stream/control notification buffer capacities can be customized via `Monitor::with_buffer_capacities(event_capacity, control_capacity)` (defaults 1024/256; 0 is clamped to 1). `MonitorObserver::on_tree_structure` and `on_blackboard_snapshot` automatically publish structure metadata and the initial/runtime blackboard snapshot; it always requests port capture via `wants_port_values()`; capture is never disabled for lack of subscribers. Use `monitor.set_node_models(factory.node_models())` for node model declarations, `set_runtime_xml_provider` / `set_tree_definition_provider` for XML endpoints, and `set_tree_rebuilder` for `replace_tree_definition`.
 - Snapshots: `tree_snapshot()` / `blackboard_snapshot()` return read-only views maintained from the initial snapshots + subsequent events.
 - Shutdown: `MonitorServer::run_with_shutdown(shutdown_future)` returns `Ok(())` when the `shutdown` future completes, releases the listening socket, stops accepting new connections, and aborts and reaps all active connection tasks (`run()` is equivalent to a shutdown future that never completes).
 - Note: every successful blackboard mutation emits `BlackboardChanged` — including `NodeContext::blackboard_mut()` / `Tree::blackboard_mut()` guards, port `Output`/`InOut::set` writes, `SetBlackboard`/`UnsetBlackboard` nodes, script node/condition writes in `playact2-script`, monitor online edits, and `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` / `clear_blackboard` / `restore_blackboard` — so the monitor mirror tracks all writes; `Blackboard::subscribe_entry` remains available for direct in-process subscriptions.
@@ -180,6 +220,8 @@ Event breakpoints are evaluated when `MonitorObserver` receives an observer even
 - `node_error`: matches `NodeError` events (`node` omitted means any node);
 - `blackboard_changed`: matches `BlackboardChanged` events (write or remove; `key` omitted means any key).
 On a hit: control state is set to `paused = true`, the corresponding `breakpoint_hit` / `blackboard_breakpoint_hit` and the new `control_state` are broadcast; the host blocks at the next tick boundary.
+- `port_value`: evaluated when resolved port values arrive at tick end (`node`/`type_name`/`value` omitted match any; `value` compares the encoded JSON `MonitorValue`); on a hit `port_value_breakpoint_hit` is broadcast and the next tick is paused (does not interrupt the current tick).
+- `script_line`: evaluated inside script node evaluation via the script checkpoint hook (`node`/`column` optional); on a hit `script_breakpoint_hit` is broadcast and the current tick blocks until `resume` or `step` (pending commands are applied at the next host tick boundary).
 
 Node breakpoints are evaluated by a runtime `Hook` in the node's `before_tick`/`after_tick` stages (supported by the core `Tree::add_hook`, see [Runtime Guard/Hook Injection](runtime-injection.md)):
 - `node_before_tick { node }`: pause **before** the node executes `tick` (message `node N before tick`); at this point the node state is still the previous state.
@@ -213,7 +255,7 @@ Node breakpoints are evaluated by a runtime `Hook` in the node's `before_tick`/`
 
 - `start_recording` clears the buffer and records subsequent `ObserverEvent`s (converted to `MonitorEvent`); `stop_recording` keeps the contents; `get_recording` returns a copy.
 - The recording buffer has a default event limit of 100000, along with a default 64 MiB byte budget and a 100000-command budget; these can be adjusted via `Monitor::set_recording_limit(Some(n))`, `set_recording_byte_limit`, and `set_recording_command_limit` (once a limit is reached, subsequent events/commands are no longer appended until the next `start_recording` clears the buffer; `None` restores the corresponding limit to unlimited, without truncating already recorded content). See Section 11 for offline replay and state reconstruction.
-- Known limitations: blackboard values and resolved port values of custom types without a registered `MonitorValueCodec` report only the type name, without a value; the server does not persist event history, so subscribers must reconnect and call `get_tree` / `get_tree_metadata` / `get_blackboard`, then `subscribe_port_values`, to obtain snapshots.
+- Known limitations: blackboard values and resolved port values of custom types without a registered `MonitorValueCodec` report only the type name, without a value; the server does not persist event history, so subscribers must reconnect and call `get_tree` / `get_tree_metadata` / `get_blackboard` / `get_node_models`, then `subscribe_port_values` or `get_port_values`, to obtain snapshots. Port value records are separate from `AuditRecording`/`ReplayState`; XML/definition output depends on host providers; script breakpoints pause inside the tick and queue blackboard edits until the next tick boundary; tree replacement requires a host-registered rebuilder and replaces node IDs/tick sequence.
 
 ## 10. Test Coverage
 
@@ -243,7 +285,15 @@ Node breakpoints are evaluated by a runtime `Hook` in the node's `before_tick`/`
 - `tests/recording_limit.rs` (2): `set_recording_limit` truncates at limit and `start_recording` clears / `None` removes limit, stops appending after reaching limit across multiple ticks.
 - `tests/event_capacity.rs` (2): custom broadcast buffer capacity triggers `Lagged` count, capacity 0 is clamped to 1.
 - `tests/port_values_stream.rs` (5): protocol metadata/port-value wire round-trip and schema; continuous capture without subscribers and streaming on subscribe; WebSocket metadata + subscribe snapshot/delta/unsubscribe; custom codec encoding; multi-tree subscription migration on `select_tree`.
-- `tests/custom_auth.rs` (3): custom authenticator using handshake header/cookie/query/`hello` token and rejection message; non-loopback config with custom authenticator; custom port configuration via `with_port`/`port`.
+- `tests/custom_auth.rs` (3): custom authenticator using handshake header/cookie/query/`hello` token and rejection message; non-loopback custom authenticator; custom port configuration.
+- `tests/node_models.rs` (3): node model wire round-trip/schema; initial blackboard auto-publish + `set_node_models`; WebSocket `get_node_models`.
+- `tests/port_recording.rs` (3): port value recording/replay state and limits; wire round-trip/schema; server `get_port_values_recording`.
+- `tests/runtime_xml_provider.rs` (2): XML/definition protocol round-trip/schema; provider configured/unavailable/error responses.
+- `tests/port_breakpoints.rs` (3): `port_value` breakpoint round-trip/schema; matching pause + hit; non-matching no pause.
+- `tests/port_value_filter.rs` (3): filter protocol round-trip/schema; node/port filtering + `get_port_values` semantics; `min_interval_ms` coalescing.
+- `tests/tree_replacement.rs` (3): replacement protocol/schema; whole-tree replacement state/blackboard/port reset; failure keeps old tree and missing rebuilder error.
+- `tests/script_breakpoints.rs` (3): script line breakpoint protocol/schema; pause inside tick + resume; non-matching line no pause.
+- Core `playact2/tests/resolved_ports.rs` (3) and `initial_blackboard_snapshot.rs` (1), plus `playact2-script/tests/script_breakpoints.rs` (3): port capture, initial blackboard hooks, and script line checkpoints.
 - `tests/observer_propagation_untracked.rs` (1): after `Monitor::observer()` has been created but not attached to the tree, online edits still notify other tree observers and synchronize the monitoring mirror.
 - `tests/tls_server.rs` (3): `wss://` handshake and welcome with self-signed certificate `with_tls_pem`, invalid PEM returns `MonitorError::Tls`, `with_tls_files` loads from files and missing file reports error.
 - `tests/server_shutdown.rs` (2): after shutdown, tasks finish and the port is released, an already-ready shutdown returns immediately;

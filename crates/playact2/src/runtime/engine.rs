@@ -270,6 +270,18 @@ impl NodeContext for RuntimeCtx<'_> {
                 .insert((self.id.raw(), port.to_string()), record);
         }
     }
+
+    fn script_breakpoint(
+        &mut self,
+        line: usize,
+        column: Option<usize>,
+    ) -> Result<(), NodeError> {
+        let node = self.id;
+        for observer in self.observers.iter_mut() {
+            observer.on_script_breakpoint(node, line, column)?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn execute_tick(

@@ -152,4 +152,13 @@ pub trait NodeContext {
         _source: PortValueSource,
     ) {
     }
+
+    /// Reports a script execution checkpoint (line/column) to observers; custom contexts ignore it by default.
+    fn script_breakpoint(
+        &mut self,
+        _line: usize,
+        _column: Option<usize>,
+    ) -> Result<(), NodeError> {
+        Ok(())
+    }
 }
