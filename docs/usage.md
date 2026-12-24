@@ -46,6 +46,7 @@ Responsibilities of each crate in the workspace:
 | `playact2-monitor` | Built-in monitoring protocol (WebSocket + JSON, `protocol_version = 1`), including multi-tree selection |
 | `playact2-tokio` | Optional tokio bridge node (`tokio_task` / `tokio_action`): explicit runtime `Handle`, generation-guarded progress, cancellation |
 | `playact2-runtime-xml` | Live runtime tree XML observer (`RuntimeXmlObserver`) and loadable definition export |
+| `playact2-lint` | XML linter (`lint_xml` / `Linter` + CLI) with semantic, structural, and style diagnostics |
 | `playact2-logger` | JSON Lines event logs, statistics observer, audit/replay, and optional SQLite logger |
 
 Add them to your business crate's `Cargo.toml` as needed (local development example):
@@ -966,6 +967,10 @@ Supported points:
   are exportable after `TreeBuilder::named(id)`. `NodeBuilder` records a registration name (default: Rust short type name; override
   with `with_definition_name`) and ports (`with_port`); built-in combinator helpers record their ports automatically. Closure
   nodes (`action_fn`/`condition_fn`/`decorator_fn`) have no registration metadata unless you provide it explicitly.
+- XML linting: `playact2-lint` adds style/semantic diagnostics beyond hard validation (e.g. duplicate sibling names, unreachable siblings,
+  impossible `Parallel` thresholds, deprecated nodes, undefined/duplicate trees and subtrees, unnamed composites, redundant single-child
+  composites / double inverters). Use it as a library (`playact2_lint::lint_xml(xml)` / `Linter`) or CLI
+  (`playact2-lint [--format json] [--deny-warnings] [--disable <rule>] <file.xml>`); see `crates/playact2-lint/README.md` for the rule list.
 
 ## 10. Config Formats (JSON / YAML / TOML / RON)
 

@@ -93,6 +93,7 @@ See the [usage guide](docs/usage.md) for the full walkthrough.
 | `playact2-monitor` | WebSocket + JSON monitoring protocol (observation, interactive control, audit replay) | [crates/playact2-monitor/README.md](crates/playact2-monitor/README.md) |
 | `playact2-tokio` | Optional tokio bridge node (explicit `Handle`, generation-guarded progress, cancellation) | [crates/playact2-tokio/README.md](crates/playact2-tokio/README.md) |
 | `playact2-runtime-xml` | Live runtime tree XML observer (`render_xml`) and loadable definition export | [crates/playact2-runtime-xml/README.md](crates/playact2-runtime-xml/README.md) |
+| `playact2-lint` | XML linter with rule ids, severities, positions, and CLI | [crates/playact2-lint/README.md](crates/playact2-lint/README.md) |
 | `playact2-logger` | Event loggers, audit, statistics, and offline replay | [crates/playact2-logger/README.md](crates/playact2-logger/README.md) |
 | `playact2-tracing` | `tracing`-based Observer (tick span and structured events) | [crates/playact2-tracing/README.md](crates/playact2-tracing/README.md) |
 | `playact2-graphviz` | Graphviz (DOT) export Observer | [crates/playact2-graphviz/README.md](crates/playact2-graphviz/README.md) |

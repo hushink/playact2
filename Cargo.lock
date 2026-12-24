@@ -624,6 +624,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "playact2-lint"
+version = "0.0.9"
+dependencies = [
+ "playact2",
+ "roxmltree",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "playact2-logger"
 version = "0.0.9"
 dependencies = [

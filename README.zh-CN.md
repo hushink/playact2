@@ -93,6 +93,7 @@ fn main() -> Result<(), Error> {
 | `playact2-monitor` | WebSocket + JSON 监控协议（观测、交互控制、审计回放） | [crates/playact2-monitor/README.zh-CN.md](crates/playact2-monitor/README.zh-CN.md) |
 | `playact2-tokio` | 可选 tokio 桥接节点（显式 `Handle`、generation 防旧结果进度、取消） | [crates/playact2-tokio/README.zh-CN.md](crates/playact2-tokio/README.zh-CN.md) |
 | `playact2-runtime-xml` | 运行时树实时 XML 观察者（`render_xml`）与可加载定义导出 | [crates/playact2-runtime-xml/README.zh-CN.md](crates/playact2-runtime-xml/README.zh-CN.md) |
+| `playact2-lint` | XML linter：规则 ID、严重级别、源码位置与 CLI | [crates/playact2-lint/README.zh-CN.md](crates/playact2-lint/README.zh-CN.md) |
 | `playact2-logger` | 事件日志、审计、统计与离线回放 | [crates/playact2-logger/README.zh-CN.md](crates/playact2-logger/README.zh-CN.md) |
 | `playact2-tracing` | 基于 `tracing` 的 Observer（tick span 与结构化事件） | [crates/playact2-tracing/README.zh-CN.md](crates/playact2-tracing/README.zh-CN.md) |
 | `playact2-graphviz` | Graphviz（DOT）导出 Observer | [crates/playact2-graphviz/README.zh-CN.md](crates/playact2-graphviz/README.zh-CN.md) |
