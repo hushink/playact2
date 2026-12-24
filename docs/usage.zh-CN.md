@@ -45,6 +45,7 @@ Workspace 中各 crate 的职责：
 | `playact2-script` | 脚本表达式、脚本节点、脚本前后置条件、`TestNode` |
 | `playact2-monitor` | 自有监控协议（WebSocket + JSON，`protocol_version = 1`），含多树选择 |
 | `playact2-tokio` | 可选 tokio 桥接节点（`tokio_task` / `tokio_action`）：显式 runtime `Handle`、generation 防旧结果进度、取消 |
+| `playact2-lint` | XML linter（`lint_xml` / `Linter` + CLI），提供语义、结构与风格诊断 |
 | `playact2-logger` | JSON Lines 事件日志、统计观察者、审计/回放与可选 SQLite 日志器 |
 
 在业务 crate 的 `Cargo.toml` 中按需引入（本地开发示例）：
@@ -963,6 +964,10 @@ let xml = XmlWriter::new()
   `TreeBuilder::named(id)` 后也可导出。`NodeBuilder` 会记录注册名（默认 Rust 短类型名，可用 `with_definition_name` 覆盖）与端口
   （`with_port`）；内置组合器 helper 会自动记录其端口。闭包节点（`action_fn`/`condition_fn`/`decorator_fn`）默认没有注册元数据，
   需要显式提供。
+- XML lint：`playact2-lint` 在硬性校验之外提供风格/语义诊断（例如兄弟节点重名、不可达兄弟、`Parallel` 阈值不可能满足、已弃用节点、
+  重复/未定义的树与子树、未命名组合节点、冗余单子节点组合节点/双重 `Inverter`）。可作为库（`playact2_lint::lint_xml(xml)` / `Linter`）
+  或 CLI（`playact2-lint [--format json] [--deny-warnings] [--disable <rule>] <file.xml>`）使用；规则清单见
+  `crates/playact2-lint/README.zh-CN.md`。
 
 ## 10. 配置格式（JSON / YAML / TOML / RON）
 
