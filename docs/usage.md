@@ -7,6 +7,7 @@ formats/scripts/monitoring/logging → game battle case”. Every section includ
 full source is located in each crate's `examples/` directory.
 
 - For design and protocol details, see [`docs/design/`](design/)
+- For every built-in node's meaning, ports, and usage examples, see the [Built-in Node Reference](builtin-nodes.md)
 - For cross-validation against upstream v4.11.2 official examples, see [`docs/design/upstream-examples-cross-validation.md`](design/upstream-examples-cross-validation.md)
 - For example run commands, see the [Example List](#17-example-list) at the end
 - Project README: [`README.md`](../README.md)
@@ -863,14 +864,19 @@ let def = TreeDefinition::new(
 ### 8.1 Blackboard Actions and Update Detection
 
 ```rust
-let tree = seq()
-    .child(set_blackboard("status", "running"))
-    .child(was_entry_updated("status").child(node(Notify)))
-    .child(unset_blackboard("status"));
+let mut tree = TreeBuilder::new()
+    .build(
+        seq()
+            .child(set_blackboard("status", "running"))
+            .child(was_entry_updated("status"))
+            .child(unset_blackboard("status")),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
 ```
 
-- `SetBlackboard` / `UnsetBlackboard` write or remove string entries; their guarded writes emit observer events automatically.
-- `WasEntryUpdated`'s return behavior depends on whether the entry was updated since the most recent tick (it can have a child as a post-update action).
+- `SetBlackboard` / `UnsetBlackboard` write/copy or remove entries (a literal write creates a `String` entry unless the target already exists with a type); their guarded writes emit observer events automatically.
+- `WasEntryUpdated` is a leaf action (no children): it returns `Success` when the entry was updated since its previous tick, otherwise `Failure`.
+- See the [Built-in Node Reference](builtin-nodes.md#setblackboard--unsetblackboard--wasentryupdated) for full port and semantics details.
 - Every successful blackboard mutation — including `blackboard_mut()` guard methods, ports, `SetBlackboard`/`UnsetBlackboard`, script writes, monitor online edits, and `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` / `clear_blackboard` / `restore_blackboard` — emits `BlackboardChanged`.
 
 ### 8.2 Shared Queue Nodes
