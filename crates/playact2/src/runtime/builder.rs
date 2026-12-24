@@ -20,12 +20,13 @@ pub struct NodeBuilder {
 }
 
 impl NodeBuilder {
-    /// Wraps a node instance; the default instance name is the Rust type's short name.
+    /// Wraps a node instance; the default instance name and registration metadata default to the Rust type's short name.
     pub fn new<N: Node>(node: N) -> Self {
+        let type_name = short_type_name::<N>().to_string();
         Self {
             node: Box::new(node),
-            name: short_type_name::<N>().to_string(),
-            registration_name: None,
+            name: type_name.clone(),
+            registration_name: Some(type_name),
             ports: Vec::new(),
             children: Vec::new(),
             guards: Vec::new(),
@@ -49,6 +50,21 @@ impl NodeBuilder {
     /// Sets the node instance name (used for paths and snapshots).
     pub fn named(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
+        self
+    }
+
+    /// Sets the registration name recorded for XML/definition export (defaults to the Rust type's short name).
+    pub fn with_definition_name(mut self, name: impl Into<String>) -> Self {
+        self.registration_name = Some(name.into());
+        self
+    }
+
+    /// Records a port value for XML/definition export.
+    pub fn with_port(mut self, port: impl Into<String>, value: impl Into<String>) -> Self {
+        self.ports.push(PortValueDef {
+            port: port.into(),
+            value: value.into(),
+        });
         self
     }
 
@@ -82,7 +98,9 @@ where
     N: Into<String>,
     F: FnMut(&mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
 {
-    node(FnNode::action(tick)).named(name)
+    let mut builder = node(FnNode::action(tick)).named(name);
+    builder.registration_name = None;
+    builder
 }
 
 /// Builds a closure-backed Condition leaf node.
@@ -91,7 +109,9 @@ where
     N: Into<String>,
     F: FnMut(&mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
 {
-    node(FnNode::condition(tick)).named(name)
+    let mut builder = node(FnNode::condition(tick)).named(name);
+    builder.registration_name = None;
+    builder
 }
 
 /// Builds a closure-backed Decorator node; the closure receives the child's tick status.
@@ -100,14 +120,16 @@ where
     N: Into<String>,
     F: FnMut(Status, &mut dyn NodeContext) -> Result<Status, NodeError> + Send + 'static,
 {
-    node(FnNode::new(
+    let mut builder = node(FnNode::new(
         NodeKind::Decorator,
         move |ctx: &mut dyn NodeContext| {
             let child_status: Status = ctx.tick_child(0)?.into();
             tick(child_status, ctx)
         },
     ))
-    .named(name)
+    .named(name);
+    builder.registration_name = None;
+    builder
 }
 
 fn short_type_name<T: ?Sized>() -> &'static str {
@@ -122,11 +144,18 @@ pub struct TreeBuilder {
     clock: Option<Box<dyn Clock>>,
     executor: Option<Box<dyn Executor>>,
     blackboard: Option<Blackboard>,
+    tree_id: Option<String>,
 }
 
 impl TreeBuilder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets the tree definition ID stored on the built `Tree` (used by `Tree::tree_id` and XML/definition export).
+    pub fn named(mut self, id: impl Into<String>) -> Self {
+        self.tree_id = Some(id.into());
+        self
     }
 
     /// Injects an observer (may be called multiple times).
@@ -177,7 +206,7 @@ impl TreeBuilder {
             started_at,
             last_tick_duration: None,
             wake_up: crate::api::WakeUpSignal::new(),
-            tree_id: None,
+            tree_id: self.tree_id,
         };
         let snapshot = tree.tree_snapshot();
         for observer in &mut tree.observers {

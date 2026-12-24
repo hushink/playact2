@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-`playact2`'s own monitoring protocol implementation: WebSocket + JSON, a single protocol (`protocol_version = 1`, not compatible with Groot2) that provides tree/blackboard observation, interactive control, event recording, and audit replay.
+`playact2`'s own monitoring protocol implementation: WebSocket + JSON, a single protocol (`protocol_version = 1`, not compatible with Groot2) that provides tree/blackboard observation, interactive control, event recording, and audit replay, plus multi-tree selection via `MultiMonitor` and `MonitorServer::bind_multi`.
 
 [Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [Monitoring Protocol Design Document](https://github.com/hushink/playact2/blob/main/docs/design/monitoring-protocol.md)
 
@@ -69,7 +69,8 @@ cargo run -p playact2-monitor --example monitor_server
 
 ## Capabilities Overview
 
-- **Observation and snapshots**: tree snapshots, blackboard snapshots, and status event streams; every successful blackboard write emits `BlackboardChanged` (including `blackboard_mut()` guards, ports, scripts, built-ins, and online edits), so the blackboard mirror tracks all writes after attaching; `MonitorObserver` hooks in as a tree observer, and `Monitor::before_tick` drives the interactive host loop.
+- **Observation and snapshots**: tree snapshots, blackboard snapshots, and status event streams; every successful blackboard write emits `BlackboardChanged` (including `blackboard_mut()` guards, ports, scripts, built-ins, and online edits), so the blackboard mirror tracks all writes after attaching; `MonitorObserver` hooks in as a tree observer and also publishes the tree snapshot automatically via `Observer::on_tree_snapshot`, and `Monitor::before_tick` drives the interactive host loop.
+- **Multi-tree observation**: `MultiMonitor` keeps an independent `Monitor` per named tree (isolated node ids, blackboard mirrors, control state, recordings, and event streams); `MonitorServer::bind_multi` exposes them over one WebSocket endpoint with `multi_tree` capability, `list_trees` / `tree_list`, and `select_tree` / `tree_selected` messages (the selected tree applies to the connection until switched; before selection other commands return `tree_not_selected`, unknown names return `unknown_tree`).
 - **Interactive control**: pause/resume/step, event breakpoints and pre/post node tick breakpoints, blackboard key change breakpoints, online blackboard edit/delete/clear, and online `halt` of the entire tree or a node.
 - **Recording and replay**: `Replay` / `ReplayState` offline replay and JSON persistence; `AuditRecording` (initial snapshots + events with `elapsed_us`/`tick_duration_us` + control command audit `ControlAuditRecord`/`ControlAuditAction`) and `AuditReplay`/`AuditReplayState`; the protocol provides `get_audit_recording`, `set_event_timestamps`, and `timestamped_event`.
 - **Server and security**: `MonitorServer` provides a loopback configuration by default, and non-loopback use requires a token; `MonitorServerConfig::with_tls_pem`/`with_tls_files` enable `wss://`; `with_heartbeat_interval` configures heartbeats and `with_handshake_timeout` configures the handshake timeout; `run_with_shutdown` provides graceful shutdown.

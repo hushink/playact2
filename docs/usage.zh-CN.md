@@ -42,7 +42,8 @@ Workspace 中各 crate 的职责：
 | `playact2-xml` | 读写 BT.CPP v4 兼容 XML |
 | `playact2-config` | 读写 JSON / YAML / TOML / RON 树定义 |
 | `playact2-script` | 脚本表达式、脚本节点、脚本前后置条件、`TestNode` |
-| `playact2-monitor` | 自有监控协议（WebSocket + JSON，`protocol_version = 1`） |
+| `playact2-monitor` | 自有监控协议（WebSocket + JSON，`protocol_version = 1`），含多树选择 |
+| `playact2-tokio` | 可选 tokio 桥接节点（`tokio_task` / `tokio_action`）：显式 runtime `Handle`、generation 防旧结果进度、取消 |
 | `playact2-logger` | JSON Lines 事件日志、统计观察者、审计/回放与可选 SQLite 日志器 |
 
 在业务 crate 的 `Cargo.toml` 中按需引入（本地开发示例）：
@@ -839,6 +840,8 @@ assert_eq!(tree.tick_until_complete()?, NodeState::Success);
 - `LoopInt` / `LoopDouble` / `LoopString` / `LoopBool` 的 `queue` 可以是静态分号队列、
   黑板 `Vec<T>` 或 `SharedQueue<T>`；`value` 写入当前元素黑板 key。
 - 支持 `if_empty` 端口（默认 `SUCCESS`），可接受 `{key}` 指针。
+- 自定义元素类型：`LoopNode<T>` 对任意 `T: PortValue` 提供相同端口与语义；用自定义名注册
+  （如 `factory.register_ports_as::<LoopNode<Pose>>("LoopPose")?`）后即可在 `NodeDef`/XML 中使用。
 
 ### 7.5 黑板/标量参数指针
 
@@ -950,6 +953,10 @@ let xml = XmlWriter::new()
   - `with_main_tree(id)`：XML 未声明 `main_tree_to_execute` 时指定主树；
   - `with_runtime_subtrees()`：未定义 `<SubTree>` 保留为 `SubTreeRef`，由 `Factory::register_tree_definition`
     在实例化期解析。
+- 运行期树导出（`write_tree_xml(&tree, &factory, ..)`）：除 `Factory::instantiate_tree` 构建的树外，`TreeBuilder` 构建的树在调用
+  `TreeBuilder::named(id)` 后也可导出。`NodeBuilder` 会记录注册名（默认 Rust 短类型名，可用 `with_definition_name` 覆盖）与端口
+  （`with_port`）；内置组合器 helper 会自动记录其端口。闭包节点（`action_fn`/`condition_fn`/`decorator_fn`）默认没有注册元数据，
+  需要显式提供。
 
 ## 10. 配置格式（JSON / YAML / TOML / RON）
 
@@ -1423,7 +1430,26 @@ tokio::spawn(server.run_with_shutdown(shutdown_future));
     "condition": { "kind": "node_state", "node": 2, "state": "success" } } }
 ```
 
-每次成功的黑板写入——包括 `blackboard_mut()` 守卫、端口、内置节点、脚本写入、monitor 在线编辑与 `Tree` 黑板方法——都会发出 `BlackboardChanged`，因此挂载观察者后 monitor 镜像会跟踪所有写入；`set_blackboard_snapshot` 仍适用于挂载前已存在的条目（或未从建树时开始观察的场景）。
+每次成功的黑板写入——包括 `blackboard_mut()` 守卫、端口、内置节点、脚本写入、monitor 在线编辑与 `Tree` 黑板方法——都会发出 `BlackboardChanged`，因此挂载观察者后 monitor 镜像会跟踪所有写入；`set_blackboard_snapshot` 仍适用于挂载前已存在的条目（或未从建树时开始观察的场景）。`MonitorObserver` 还会通过 `Observer::on_tree_snapshot` 自动发布初始/刷新后的树快照，因此从建树时开始观察的树无需手动调用 `monitor.set_tree_snapshot(...)`。
+
+多树观测：`MultiMonitor` 为每个命名树维护独立的 `Monitor`（节点 ID、黑板、控制状态、录制与事件流相互隔离）。为每棵树挂载 `multi.observer(name)`，并通过 `MonitorServer::bind_multi` 在单个端点服务所有树：
+
+```rust
+use playact2_monitor::{MonitorServer, MonitorServerConfig, MultiMonitor};
+
+let multi = MultiMonitor::new();
+let alpha = multi.add_tree("alpha");
+let beta = multi.add_tree("beta");
+let mut tree_a = TreeBuilder::new()
+    .with_observer(Box::new(alpha.observer()))
+    .build(root_a)?;
+let server = MonitorServer::bind_multi(MonitorServerConfig::loopback(1667), multi).await?;
+```
+
+- 多树服务器在 `welcome` 中声明 `multi_tree` 能力，并在 `welcome` 后发送初始 `tree_list`。
+- 客户端发送 `list_trees` → `tree_list { trees }`，发送 `select_tree { tree }` → `tree_selected { tree }` + `control_state`；
+  所选树对当前连接生效直到切换，其余命令/事件/控制均作用于所选树。
+- 未选择树时其他命令返回错误 `tree_not_selected`；未知树名返回 `unknown_tree` 且不改变当前选择。单树服务器会以 `unsupported_message` 拒绝这些消息。
 
 按需配置：
 
@@ -1840,6 +1866,7 @@ runtime.block_on(async {
 - **取消**：每次激活都持有取消 channel 与 `JoinHandle`；抢占触发 `halt` 时，`AsyncActionNode::cancel` 发送取消信号并调用 `join.abort()`，tick 内不等待 join；任务内部用 `tokio::select!` 监听取消；`Drop` 也会取消未完成任务。
 - **旧结果回写**：每次激活递增 generation，并为新激活创建独立 channel；`poll` 只接受 `message.generation` 匹配的消息，`cancel` 丢弃旧接收端，确保被取消/旧激活的结果无法覆盖新激活写入的黑板状态。
 - **测试时钟**：使用暂停时间的 current-thread runtime（`Builder::new_current_thread().enable_time().start_paused(true)` 或 `#[tokio::test(start_paused = true)]`），通过 `tokio::time::advance(...).await` 推进时间；推进前先 `yield` 一次，让新 spawn 的任务注册第一个定时器；除非测试显式同步推进，否则不要把 tokio paused time 与 playact2 `ManualClock` 混用。
+- **可复用组件**：可选的 `playact2-tokio` crate 将该模式封装为 `tokio_task(handle, task, on_message)`（通过 `TokioTaskReporter::report` 上报进度消息）与 `tokio_action(handle, task)`（无进度消息），均返回 `AsyncNodeAdapter<TokioTaskNode<T>>`；`TokioTaskNode` 实现了上述取消、generation 与 abort 规则。
 
 ## 17. 示例清单
 

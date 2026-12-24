@@ -17,8 +17,8 @@ pub use controls::{
 };
 pub use decorators::{
     Delay, ForceFailure, ForceSuccess, Inverter, KeepRunningUntilFailure, LoopBool, LoopDouble,
-    LoopInt, LoopString, Repeat, RetryUntilSuccessful, RunOnce, SkipUnlessUpdated, SubTree,
-    Timeout, WaitValueUpdate,
+    LoopInt, LoopNode, LoopString, Repeat, RetryUntilSuccessful, RunOnce, SkipUnlessUpdated,
+    SubTree, Timeout, WaitValueUpdate,
 };
 pub use manual::ManualSelector;
 pub use queue::{ConsumeQueue, PopFromQueue, QueueSize};
@@ -102,7 +102,10 @@ pub fn reactive_fallback() -> NodeBuilder {
 }
 
 pub fn parallel(success_count: i32, failure_count: i32) -> NodeBuilder {
-    node(Parallel::new(success_count, failure_count)).named("Parallel")
+    node(Parallel::new(success_count, failure_count))
+        .named("Parallel")
+        .with_port("success_count", success_count.to_string())
+        .with_port("failure_count", failure_count.to_string())
 }
 
 pub fn if_then_else() -> NodeBuilder {
@@ -126,16 +129,22 @@ pub fn force_failure() -> NodeBuilder {
 }
 
 pub fn repeat(num_cycles: i32) -> NodeBuilder {
-    node(Repeat::new(num_cycles)).named("Repeat")
+    node(Repeat::new(num_cycles))
+        .named("Repeat")
+        .with_port("num_cycles", num_cycles.to_string())
 }
 
 pub fn retry_until_successful(num_attempts: i32) -> NodeBuilder {
-    node(RetryUntilSuccessful::new(num_attempts)).named("RetryUntilSuccessful")
+    node(RetryUntilSuccessful::new(num_attempts))
+        .named("RetryUntilSuccessful")
+        .with_port("num_attempts", num_attempts.to_string())
 }
 
 pub fn subtree(id: impl Into<String>) -> NodeBuilder {
     let id = id.into();
-    node(SubTree::new(id.clone())).named(id)
+    node(SubTree::new(id.clone()))
+        .named(id.clone())
+        .with_port("ID", id)
 }
 
 pub fn always_success() -> NodeBuilder {
@@ -147,19 +156,27 @@ pub fn always_failure() -> NodeBuilder {
 }
 
 pub fn sleep(msec: u64) -> NodeBuilder {
-    node(Sleep::new(msec)).named("Sleep")
+    node(Sleep::new(msec))
+        .named("Sleep")
+        .with_port("msec", msec.to_string())
 }
 
 pub fn timeout(msec: u64) -> NodeBuilder {
-    node(Timeout::new(msec)).named("Timeout")
+    node(Timeout::new(msec))
+        .named("Timeout")
+        .with_port("msec", msec.to_string())
 }
 
 pub fn delay(msec: u64) -> NodeBuilder {
-    node(Delay::new(msec)).named("Delay")
+    node(Delay::new(msec))
+        .named("Delay")
+        .with_port("delay_msec", msec.to_string())
 }
 
 pub fn run_once(then_skip: bool) -> NodeBuilder {
-    node(RunOnce::new(then_skip)).named("RunOnce")
+    node(RunOnce::new(then_skip))
+        .named("RunOnce")
+        .with_port("then_skip", then_skip.to_string())
 }
 
 pub fn keep_running_until_failure() -> NodeBuilder {
@@ -167,11 +184,15 @@ pub fn keep_running_until_failure() -> NodeBuilder {
 }
 
 pub fn try_catch(catch_on_halt: bool) -> NodeBuilder {
-    node(TryCatch::new(catch_on_halt)).named("TryCatch")
+    node(TryCatch::new(catch_on_halt))
+        .named("TryCatch")
+        .with_port("catch_on_halt", catch_on_halt.to_string())
 }
 
 pub fn parallel_all(max_failures: i32) -> NodeBuilder {
-    node(ParallelAll::new(max_failures)).named("ParallelAll")
+    node(ParallelAll::new(max_failures))
+        .named("ParallelAll")
+        .with_port("max_failures", max_failures.to_string())
 }
 
 pub fn sequence_with_memory() -> NodeBuilder {
@@ -179,23 +200,40 @@ pub fn sequence_with_memory() -> NodeBuilder {
 }
 
 pub fn set_blackboard(output_key: impl Into<String>, value: impl Into<String>) -> NodeBuilder {
-    node(SetBlackboard::new(output_key, value)).named("SetBlackboard")
+    let output_key = output_key.into();
+    let value = value.into();
+    node(SetBlackboard::new(output_key.clone(), value.clone()))
+        .named("SetBlackboard")
+        .with_port("value", value)
+        .with_port("output_key", output_key)
 }
 
 pub fn unset_blackboard(key: impl Into<String>) -> NodeBuilder {
-    node(UnsetBlackboard::new(key)).named("UnsetBlackboard")
+    let key = key.into();
+    node(UnsetBlackboard::new(key.clone()))
+        .named("UnsetBlackboard")
+        .with_port("key", key)
 }
 
 pub fn was_entry_updated(entry: impl Into<String>) -> NodeBuilder {
-    node(WasEntryUpdated::new(entry)).named("WasEntryUpdated")
+    let entry = entry.into();
+    node(WasEntryUpdated::new(entry.clone()))
+        .named("WasEntryUpdated")
+        .with_port("entry", entry)
 }
 
 pub fn skip_unless_updated(entry: impl Into<String>) -> NodeBuilder {
-    node(SkipUnlessUpdated::new(entry)).named("SkipUnlessUpdated")
+    let entry = entry.into();
+    node(SkipUnlessUpdated::new(entry.clone()))
+        .named("SkipUnlessUpdated")
+        .with_port("entry", entry)
 }
 
 pub fn wait_value_update(entry: impl Into<String>) -> NodeBuilder {
-    node(WaitValueUpdate::new(entry)).named("WaitValueUpdate")
+    let entry = entry.into();
+    node(WaitValueUpdate::new(entry.clone()))
+        .named("WaitValueUpdate")
+        .with_port("entry", entry)
 }
 
 pub fn finally() -> NodeBuilder {
@@ -203,16 +241,23 @@ pub fn finally() -> NodeBuilder {
 }
 
 pub fn manual_selector(repeat_last_selection: bool, selection: impl Into<String>) -> NodeBuilder {
-    node(ManualSelector::new(repeat_last_selection).with_selection(selection))
+    let selection = selection.into();
+    node(ManualSelector::new(repeat_last_selection).with_selection(selection.clone()))
         .named("ManualSelector")
+        .with_port("repeat_last_selection", repeat_last_selection.to_string())
+        .with_port("selection", selection)
 }
 
 pub fn async_sequence() -> NodeBuilder {
-    node(Sequence::new().with_async(true)).named("AsyncSequence")
+    node(Sequence::new().with_async(true))
+        .named("AsyncSequence")
+        .with_definition_name("AsyncSequence")
 }
 
 pub fn async_fallback() -> NodeBuilder {
-    node(Fallback::new().with_async(true)).named("AsyncFallback")
+    node(Fallback::new().with_async(true))
+        .named("AsyncFallback")
+        .with_definition_name("AsyncFallback")
 }
 
 pub fn switch2() -> NodeBuilder {

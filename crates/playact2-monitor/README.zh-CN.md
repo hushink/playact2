@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-`playact2` 自有监控协议实现：WebSocket + JSON，单一协议（`protocol_version = 1`，不兼容 Groot2）同时提供树/黑板观测、交互控制、事件录制与审计回放。
+`playact2` 自有监控协议实现：WebSocket + JSON，单一协议（`protocol_version = 1`，不兼容 Groot2）同时提供树/黑板观测、交互控制、事件录制与审计回放，并通过 `MultiMonitor` 与 `MonitorServer::bind_multi` 支持多树选择。
 
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [监控协议设计文档](https://github.com/hushink/playact2/blob/main/docs/design/monitoring-protocol.zh-CN.md)
 
@@ -69,7 +69,8 @@ cargo run -p playact2-monitor --example monitor_server
 
 ## 能力概览
 
-- **观测与快照**：树快照、黑板快照与状态事件流；每次成功的黑板写入都会发出 `BlackboardChanged`（包括 `blackboard_mut()` 守卫、端口、脚本、内置节点与在线编辑），因此挂载后黑板镜像会跟踪所有写入；`MonitorObserver` 作为树观察者接入，`Monitor::before_tick` 驱动交互式宿主循环。
+- **观测与快照**：树快照、黑板快照与状态事件流；每次成功的黑板写入都会发出 `BlackboardChanged`（包括 `blackboard_mut()` 守卫、端口、脚本、内置节点与在线编辑），因此挂载后黑板镜像会跟踪所有写入；`MonitorObserver` 作为树观察者接入，并通过 `Observer::on_tree_snapshot` 自动发布树快照；`Monitor::before_tick` 驱动交互式宿主循环。
+- **多树观测**：`MultiMonitor` 为每个命名树维护独立的 `Monitor`（节点 ID、黑板镜像、控制状态、录制与事件流相互隔离）；`MonitorServer::bind_multi` 在单个 WebSocket 端点上暴露多棵树，提供 `multi_tree` 能力以及 `list_trees` / `tree_list`、`select_tree` / `tree_selected` 消息（所选树对当前连接生效直到切换；未选择时其他命令返回 `tree_not_selected`，未知树名返回 `unknown_tree`）。
 - **交互控制**：暂停/恢复/单步、事件断点与节点 tick 前/后断点、黑板 key 变更断点、在线黑板编辑/删除/清空、在线 `halt` 整树或节点。
 - **录制与回放**：`Replay` / `ReplayState` 离线回放与 JSON 持久化；`AuditRecording`（初始快照 + 带 `elapsed_us`/`tick_duration_us` 的事件 + 控制命令审计 `ControlAuditRecord`/`ControlAuditAction`）与 `AuditReplay`/`AuditReplayState`；协议提供 `get_audit_recording`、`set_event_timestamps` 与 `timestamped_event`。
 - **服务与安全**：`MonitorServer` 默认提供 loopback 配置，非 loopback 使用需 token；`MonitorServerConfig::with_tls_pem`/`with_tls_files` 启用 `wss://`；`with_heartbeat_interval` 心跳与 `with_handshake_timeout` 握手超时；`run_with_shutdown` 优雅关闭。

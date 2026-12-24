@@ -1,7 +1,7 @@
 //! Observer integration point: synchronous `Observer` callbacks → mirrored state + broadcast channels;
 //! also owns interactive control (pause/step gating, breakpoints, online blackboard edits, recording).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -223,6 +223,11 @@ impl MonitorInner {
         }
     }
 
+    fn set_tree_snapshot(&self, snapshot: TreeSnapshot) {
+        self.state.lock().unwrap().tree = Some(snapshot.into());
+        self.installed_node_hooks.lock().unwrap().clear();
+    }
+
     fn handle_event(&self, event: ObserverEvent) {
         let meta = self.meta_now();
         self.handle_event_with_meta(event, meta);
@@ -407,17 +412,18 @@ impl MonitorInner {
 
     fn sync_tree_states(&self, tree: &Tree) {
         let snapshot = tree.tree_snapshot();
+        let states: HashMap<u32, MonitorNodeState> = snapshot
+            .nodes
+            .into_iter()
+            .map(|node| (node.id.raw(), node.state.into()))
+            .collect();
         let mut state = self.state.lock().unwrap();
         let Some(monitor_tree) = &mut state.tree else {
             return;
         };
-        for node in snapshot.nodes {
-            if let Some(monitor_node) = monitor_tree
-                .nodes
-                .iter_mut()
-                .find(|entry| entry.id == node.id.raw())
-            {
-                monitor_node.state = MonitorNodeState::from(node.state);
+        for monitor_node in &mut monitor_tree.nodes {
+            if let Some(new_state) = states.get(&monitor_node.id) {
+                monitor_node.state = *new_state;
             }
         }
     }
@@ -564,9 +570,9 @@ impl Monitor {
     }
 
     /// Publishes the initial tree structure snapshot (call after building the tree and before starting the server).
+    /// The attached `MonitorObserver` also publishes snapshots automatically via `Observer::on_tree_snapshot`.
     pub fn set_tree_snapshot(&self, snapshot: TreeSnapshot) {
-        self.inner.state.lock().unwrap().tree = Some(snapshot.into());
-        self.inner.installed_node_hooks.lock().unwrap().clear();
+        self.inner.set_tree_snapshot(snapshot);
     }
 
     /// Publishes the initial blackboard snapshot.
@@ -1223,6 +1229,10 @@ impl Observer for MonitorObserver {
     fn on_event_with_meta(&mut self, event: &ObserverEvent, meta: &EventMeta) {
         self.inner.handle_event_with_meta(event.clone(), *meta);
     }
+
+    fn on_tree_snapshot(&mut self, snapshot: &TreeSnapshot) {
+        self.inner.set_tree_snapshot(snapshot.clone());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1571,4 +1581,67 @@ where
     let typed_key = Key::<T>::new(key.to_string());
     tree.set_blackboard(&typed_key, parsed)
         .map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+    use crate::protocol::{
+        MonitorNodeKind, MonitorNodeSnapshot, MonitorNodeState, MonitorTreeSnapshot,
+    };
+    use playact2::{TreeBuilder, always_success, seq};
+
+    #[test]
+    fn sync_tree_states_matches_sparse_snapshot_ids() {
+        let monitor = Monitor::new();
+        let mut tree = TreeBuilder::new()
+            .build(seq().named("root").child(always_success().named("leaf")))
+            .unwrap();
+        assert_eq!(tree.tick_once().unwrap(), NodeState::Success);
+        let expected = tree.tree_snapshot();
+
+        let monitor_tree = MonitorTreeSnapshot {
+            root: 0,
+            nodes: vec![
+                MonitorNodeSnapshot {
+                    id: 0,
+                    name: "root".into(),
+                    full_path: "root".into(),
+                    kind: MonitorNodeKind::Control,
+                    state: MonitorNodeState::Running,
+                    children: vec![1],
+                },
+                MonitorNodeSnapshot {
+                    id: 1,
+                    name: "leaf".into(),
+                    full_path: "root/leaf".into(),
+                    kind: MonitorNodeKind::Action,
+                    state: MonitorNodeState::Running,
+                    children: vec![],
+                },
+                MonitorNodeSnapshot {
+                    id: 99,
+                    name: "ghost".into(),
+                    full_path: "root/ghost".into(),
+                    kind: MonitorNodeKind::Action,
+                    state: MonitorNodeState::Running,
+                    children: vec![],
+                },
+            ],
+        };
+        monitor.inner.state.lock().unwrap().tree = Some(monitor_tree);
+        monitor.inner.sync_tree_states(&tree);
+        let snapshot = monitor.tree_snapshot().unwrap();
+        let expected_state = |id: u32| {
+            expected
+                .nodes
+                .iter()
+                .find(|node| node.id.raw() == id)
+                .map(|node| MonitorNodeState::from(node.state))
+                .unwrap()
+        };
+        assert_eq!(snapshot.nodes[0].state, expected_state(0));
+        assert_eq!(snapshot.nodes[1].state, expected_state(1));
+        assert_eq!(snapshot.nodes[2].state, MonitorNodeState::Running);
+    }
 }

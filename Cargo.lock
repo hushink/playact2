@@ -668,6 +668,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "playact2-tokio"
+version = "0.0.8"
+dependencies = [
+ "playact2",
+ "tokio",
+]
+
+[[package]]
 name = "playact2-tracing"
 version = "0.0.8"
 dependencies = [

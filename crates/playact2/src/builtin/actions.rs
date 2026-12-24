@@ -9,6 +9,7 @@ use crate::api::{
 };
 use crate::builtin::{configure_string_input, required_key_port};
 
+/// Leaf action that always returns `Success`.
 #[derive(Debug, Default)]
 pub struct AlwaysSuccess;
 
@@ -32,6 +33,7 @@ impl Node for AlwaysSuccess {
     }
 }
 
+/// Leaf action that always returns `Failure`.
 #[derive(Debug, Default)]
 pub struct AlwaysFailure;
 
@@ -55,6 +57,7 @@ impl Node for AlwaysFailure {
     }
 }
 
+/// Action that returns `Running` until `msec` has elapsed on the injected clock.
 #[derive(Debug)]
 pub struct Sleep {
     pub(crate) msec: Input<u64>,
