@@ -625,6 +625,7 @@ Full subtree examples: [`docs/usage.md`](usage.md#11-subtree-usage-examples), ru
 | `LoopBool` | `LoopBool` | `bool` | same as above | same |
 | `LoopDouble` | `LoopDouble` | `f64` | same as above | same |
 | `LoopString` | `LoopString` | `String` | same as above | same |
+| `LoopNode<T>` | `LoopNode` (custom name via `register_ports_as`) | any `T: PortValue` | none (`NodeDef`/XML only) | same |
 
 **Meaning**
 
@@ -635,6 +636,8 @@ Full subtree examples: [`docs/usage.md`](usage.md#11-subtree-usage-examples), ru
 - Each tick pops one element and ticks the child. Child `Running` resumes without popping a new element; child `Success` returns `Running` and the next tick pops the next element; child `Skipped` also continues with the next element (`Running`); child `Failure` stops the loop and returns `Failure`.
 - When the queue is empty and the child is not running, returns `if_empty` (default `Success`; accepts `SUCCESS`/`FAILURE`/`SKIPPED`, including a `{key}` pointer to a `String`).
 - After completion or `halt()`, the next activation starts from the beginning (or re-reads the dynamic queue).
+- `LoopNode<T>` provides the same ports and behavior for any custom `T: PortValue`; register it under a name such as
+  `factory.register_ports_as::<LoopNode<Pose>>("LoopPose")?` and use it from `NodeDef`/XML.
 
 ```rust
 let mut factory = Factory::new();

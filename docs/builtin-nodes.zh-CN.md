@@ -625,6 +625,7 @@ let tree = seq()
 | `LoopBool` | `LoopBool` | `bool` | 同上 | 同上 |
 | `LoopDouble` | `LoopDouble` | `f64` | 同上 | 同上 |
 | `LoopString` | `LoopString` | `String` | 同上 | 同上 |
+| `LoopNode<T>` | `LoopNode`（可用 `register_ports_as` 自定义名称） | 任意 `T: PortValue` | 无（仅 `NodeDef`/XML） | 同上 |
 
 **含义**
 
@@ -635,6 +636,8 @@ let tree = seq()
 - 每个 tick 弹出一个元素并 tick 子节点。子节点 `Running` 时直接恢复、不弹新元素；子节点 `Success` 返回 `Running`，下一 tick 弹出下一个元素；子节点 `Skipped` 也继续处理下一元素（返回 `Running`）；子节点 `Failure` 停止循环并返回 `Failure`。
 - 队列为空且子节点未运行时，返回 `if_empty`（默认 `Success`；只接受 `SUCCESS`/`FAILURE`/`SKIPPED`，也支持 `{key}` 指向 `String` 黑板条目）。
 - 完成后或 `halt()` 后，下一次激活从头开始（或重新读取动态队列）。
+- `LoopNode<T>` 对任意自定义 `T: PortValue` 提供相同端口与语义；用
+  `factory.register_ports_as::<LoopNode<Pose>>("LoopPose")?` 注册后即可在 `NodeDef`/XML 中使用。
 
 ```rust
 let mut factory = Factory::new();
