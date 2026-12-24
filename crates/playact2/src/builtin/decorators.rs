@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    Error, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifestInfo, Output, PortError,
-    PortValue, PortValueDef, Status, TickOutcome, port_value, resolve_port_pointer, validate_ports,
+    Error, FromPortValues, Input, Key, Node, NodeContext, NodeError, NodeKind, NodeManifest,
+    NodeManifestInfo, Output, PortDirection, PortError, PortManifest, PortValue, PortValueDef,
+    Status, TickOutcome, port_value, resolve_port_pointer, validate_ports,
 };
 use crate::builtin::{SharedQueue, required_key_port};
 
+/// Decorator that swaps the child's `Success` and `Failure` results.
 #[derive(Debug, Default)]
 pub struct Inverter;
 
@@ -52,6 +54,7 @@ impl Node for Inverter {
     }
 }
 
+/// Decorator that maps any terminal child result to `Success`.
 #[derive(Debug, Default)]
 pub struct ForceSuccess;
 
@@ -89,6 +92,7 @@ impl Node for ForceSuccess {
     }
 }
 
+/// Decorator that maps any terminal child result to `Failure`.
 #[derive(Debug, Default)]
 pub struct ForceFailure;
 
@@ -126,6 +130,7 @@ impl Node for ForceFailure {
     }
 }
 
+/// Decorator that repeats the child until it succeeds `num_cycles` times (`-1` = infinite).
 #[derive(Debug)]
 pub struct Repeat {
     pub(crate) num_cycles: Input<i32>,
@@ -189,6 +194,7 @@ impl Node for Repeat {
     }
 }
 
+/// Decorator that retries a failing child until it succeeds or `num_attempts` are exhausted (`-1` = infinite).
 #[derive(Debug)]
 pub struct RetryUntilSuccessful {
     pub(crate) max_attempts: Input<i32>,
@@ -253,6 +259,7 @@ impl Node for RetryUntilSuccessful {
     }
 }
 
+/// Subtree boundary decorator around an expanded subtree; forwards the child's status unchanged.
 #[derive(Debug)]
 pub struct SubTree {
     subtree_id: String,
@@ -629,6 +636,7 @@ impl EntryUpdatedDecorator {
 
 macro_rules! entry_updated_decorator {
     ($name:ident, $status:expr) => {
+        /// Decorator that ticks its child only when the tracked blackboard entry was updated.
         #[derive(Debug)]
         pub struct $name {
             inner: EntryUpdatedDecorator,
@@ -903,6 +911,7 @@ where
 
 macro_rules! loop_node {
     ($name:ident, $ty:ty) => {
+        /// Loop decorator that iterates over a queue of elements, ticking its child for each element.
         pub struct $name(LoopBase<$ty>);
 
         impl $name {
@@ -934,3 +943,69 @@ loop_node!(LoopInt, i32);
 loop_node!(LoopBool, bool);
 loop_node!(LoopDouble, f64);
 loop_node!(LoopString, String);
+
+/// Generic loop decorator over any [`PortValue`] element type.
+///
+/// Register under a custom name with `Factory::register_ports_as::<LoopNode<T>>("LoopPose")`
+/// (the default manifest name is `LoopNode`). Behavior matches `LoopInt`/`LoopString`.
+pub struct LoopNode<T: Clone + Send + Sync + 'static>(LoopBase<T>);
+
+impl<T> LoopNode<T>
+where
+    T: PortValue + Clone + Send + Sync + 'static,
+{
+    pub(crate) fn from_ports(
+        ports: &[PortValueDef],
+        manifest: NodeManifestInfo,
+    ) -> Result<Self, Error> {
+        LoopBase::<T>::from_ports(ports, manifest).map(Self)
+    }
+}
+
+impl<T> Node for LoopNode<T>
+where
+    T: PortValue + Clone + Send + Sync + 'static,
+{
+    fn tick(&mut self, ctx: &mut dyn NodeContext) -> Result<Status, NodeError> {
+        self.0.tick(ctx)
+    }
+
+    fn halt(&mut self, ctx: &mut dyn NodeContext) -> Result<(), NodeError> {
+        self.0.halt(ctx)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Decorator
+    }
+}
+
+impl<T> NodeManifest for LoopNode<T>
+where
+    T: PortValue + Clone + Send + Sync + 'static,
+{
+    const MANIFEST: NodeManifestInfo = NodeManifestInfo::new(
+        "LoopNode",
+        NodeKind::Decorator,
+        &[
+            PortManifest::convertible::<String>("queue", PortDirection::InOut)
+                .description("Semicolon-separated items or a {blackboard_key} pointer"),
+            PortManifest::convertible::<String>("if_empty", PortDirection::Input)
+                .default_value("SUCCESS")
+                .description(
+                    "Status returned when the queue is empty: SUCCESS, FAILURE or SKIPPED",
+                ),
+            PortManifest::convertible::<T>("value", PortDirection::Output)
+                .description("Current element of the queue"),
+        ],
+    )
+    .description("Iterates over a queue of values, ticking the child for each element");
+}
+
+impl<T> FromPortValues for LoopNode<T>
+where
+    T: PortValue + Clone + Send + Sync + 'static,
+{
+    fn from_port_values(ports: &[PortValueDef]) -> Result<Self, Error> {
+        Self::from_ports(ports, Self::MANIFEST)
+    }
+}

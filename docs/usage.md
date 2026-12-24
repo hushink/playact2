@@ -7,6 +7,7 @@ formats/scripts/monitoring/logging → game battle case”. Every section includ
 full source is located in each crate's `examples/` directory.
 
 - For design and protocol details, see [`docs/design/`](design/)
+- For every built-in node's meaning, ports, and usage examples, see the [Built-in Node Reference](builtin-nodes.md)
 - For cross-validation against upstream v4.11.2 official examples, see [`docs/design/upstream-examples-cross-validation.md`](design/upstream-examples-cross-validation.md)
 - For example run commands, see the [Example List](#17-example-list) at the end
 - Project README: [`README.md`](../README.md)
@@ -42,7 +43,8 @@ Responsibilities of each crate in the workspace:
 | `playact2-xml` | Read and write BT.CPP v4 compatible XML |
 | `playact2-config` | Read and write JSON / YAML / TOML / RON tree definitions |
 | `playact2-script` | Script expressions, script nodes, script pre/post-conditions, `TestNode` |
-| `playact2-monitor` | Built-in monitoring protocol (WebSocket + JSON, `protocol_version = 1`) |
+| `playact2-monitor` | Built-in monitoring protocol (WebSocket + JSON, `protocol_version = 1`), including multi-tree selection |
+| `playact2-tokio` | Optional tokio bridge node (`tokio_task` / `tokio_action`): explicit runtime `Handle`, generation-guarded progress, cancellation |
 | `playact2-logger` | JSON Lines event logs, statistics observer, audit/replay, and optional SQLite logger |
 
 Add them to your business crate's `Cargo.toml` as needed (local development example):
@@ -839,6 +841,8 @@ assert_eq!(tree.tick_until_complete()?, NodeState::Success);
 - The `queue` of `LoopInt` / `LoopDouble` / `LoopString` / `LoopBool` can be a static semicolon-separated queue,
   a blackboard `Vec<T>`, or a `SharedQueue<T>`; `value` writes the current element to a blackboard key.
 - Supports the `if_empty` port (default `SUCCESS`), which accepts a `{key}` pointer.
+- Custom element types: `LoopNode<T>` works for any `T: PortValue` with the same ports/behavior; register it under a custom name
+  (for example `factory.register_ports_as::<LoopNode<Pose>>("LoopPose")?`) and use it from `NodeDef`/XML.
 
 ### 7.5 Blackboard/Scalar Parameter Pointers
 
@@ -860,14 +864,19 @@ let def = TreeDefinition::new(
 ### 8.1 Blackboard Actions and Update Detection
 
 ```rust
-let tree = seq()
-    .child(set_blackboard("status", "running"))
-    .child(was_entry_updated("status").child(node(Notify)))
-    .child(unset_blackboard("status"));
+let mut tree = TreeBuilder::new()
+    .build(
+        seq()
+            .child(set_blackboard("status", "running"))
+            .child(was_entry_updated("status"))
+            .child(unset_blackboard("status")),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
 ```
 
-- `SetBlackboard` / `UnsetBlackboard` write or remove string entries; their guarded writes emit observer events automatically.
-- `WasEntryUpdated`'s return behavior depends on whether the entry was updated since the most recent tick (it can have a child as a post-update action).
+- `SetBlackboard` / `UnsetBlackboard` write/copy or remove entries (a literal write creates a `String` entry unless the target already exists with a type); their guarded writes emit observer events automatically.
+- `WasEntryUpdated` is a leaf action (no children): it returns `Success` when the entry was updated since its previous tick, otherwise `Failure`.
+- See the [Built-in Node Reference](builtin-nodes.md#setblackboard--unsetblackboard--wasentryupdated) for full port and semantics details.
 - Every successful blackboard mutation — including `blackboard_mut()` guard methods, ports, `SetBlackboard`/`UnsetBlackboard`, script writes, monitor online edits, and `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` / `clear_blackboard` / `restore_blackboard` — emits `BlackboardChanged`.
 
 ### 8.2 Shared Queue Nodes
@@ -949,6 +958,10 @@ Supported points:
   - `with_anonymous_trees()`: automatically names trees `BehaviorTree_0`… when `<BehaviorTree ID>` is omitted;
   - `with_main_tree(id)`: specifies the main tree when the XML does not declare `main_tree_to_execute`;
   - `with_runtime_subtrees()`: keeps undefined `<SubTree>` as `SubTreeRef`, resolved at instantiation time by `Factory::register_tree_definition`.
+- Runtime tree export (`write_tree_xml(&tree, &factory, ..)`): besides `Factory::instantiate_tree` trees, `TreeBuilder`-built trees
+  are exportable after `TreeBuilder::named(id)`. `NodeBuilder` records a registration name (default: Rust short type name; override
+  with `with_definition_name`) and ports (`with_port`); built-in combinator helpers record their ports automatically. Closure
+  nodes (`action_fn`/`condition_fn`/`decorator_fn`) have no registration metadata unless you provide it explicitly.
 
 ## 10. Config Formats (JSON / YAML / TOML / RON)
 
@@ -1422,7 +1435,26 @@ Wire format example:
     "condition": { "kind": "node_state", "node": 2, "state": "success" } } }
 ```
 
-All successful blackboard writes — including `blackboard_mut()` guards, ports, built-ins, script writes, monitor online edits, and `Tree` blackboard methods — emit `BlackboardChanged`, so the monitor mirror follows every write after the observer is attached. `set_blackboard_snapshot` is still useful for entries written before attaching (or when not observing from build time).
+All successful blackboard writes — including `blackboard_mut()` guards, ports, built-ins, script writes, monitor online edits, and `Tree` blackboard methods — emit `BlackboardChanged`, so the monitor mirror follows every write after the observer is attached. `set_blackboard_snapshot` is still useful for entries written before attaching (or when not observing from build time). `MonitorObserver` also publishes the initial/refreshed tree snapshot automatically via `Observer::on_tree_snapshot`, so `monitor.set_tree_snapshot(...)` is optional for trees observed from build time.
+
+Multi-tree observation: `MultiMonitor` keeps an independent `Monitor` per named tree (isolated node ids, blackboards, control state, recordings, and event streams). Attach `multi.observer(name)` to each tree and serve all of them from one endpoint with `MonitorServer::bind_multi`:
+
+```rust
+use playact2_monitor::{MonitorServer, MonitorServerConfig, MultiMonitor};
+
+let multi = MultiMonitor::new();
+let alpha = multi.add_tree("alpha");
+let beta = multi.add_tree("beta");
+let mut tree_a = TreeBuilder::new()
+    .with_observer(Box::new(alpha.observer()))
+    .build(root_a)?;
+let server = MonitorServer::bind_multi(MonitorServerConfig::loopback(1667), multi).await?;
+```
+
+- The multi-tree server advertises the `multi_tree` capability and sends an initial `tree_list` after `welcome`.
+- Clients send `list_trees` → `tree_list { trees }` and `select_tree { tree }` → `tree_selected { tree }` + `control_state`;
+  the selection applies to the connection until switched, and all other commands/events/control operate on the selected tree.
+- Before a tree is selected, other commands return error `tree_not_selected`; unknown names return `unknown_tree` without changing the selection. Single-tree servers reject these messages with `unsupported_message`.
 
 Optional configuration:
 
@@ -1843,6 +1875,7 @@ The example's `TokioDownload` bridge follows these safety rules:
 - **Cancellation**: each activation owns a cancellation channel plus a `JoinHandle`; `AsyncActionNode::cancel` (called by `halt` during preemption) signals cancellation and calls `join.abort()` without awaiting; the task waits with `tokio::select!` on cancellation; `Drop` cancels any remaining activation.
 - **Stale results**: increment a generation on every activation, create a fresh channel per activation, reject messages whose generation does not match in `poll`, and drop the old receiver in `cancel`. An aborted/old activation can therefore never overwrite the blackboard of a newer activation.
 - **Test clock**: drive both runtimes deterministically with a paused current-thread runtime (`Builder::new_current_thread().enable_time().start_paused(true)` or `#[tokio::test(start_paused = true)]`), advance with `tokio::time::advance(...).await`, and yield once before advancing so newly spawned tasks register their first timer; do not mix tokio paused time with playact2's `ManualClock` unless tests advance both explicitly.
+- **Reusable helper**: the optional `playact2-tokio` crate packages this pattern as `tokio_task(handle, task, on_message)` (progress messages via `TokioTaskReporter::report`) and `tokio_action(handle, task)` (no progress), both returning `AsyncNodeAdapter<TokioTaskNode<T>>`; `TokioTaskNode` implements the cancellation/generation/abort rules above.
 
 ## 17. Example List
 

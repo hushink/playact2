@@ -19,3 +19,7 @@ serde = { workspace = true, optional = true }
 [dev-dependencies]
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "test-util"] }
+
+[[bench]]
+name = "tick"
+harness = false

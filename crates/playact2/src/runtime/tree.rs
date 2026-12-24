@@ -99,14 +99,16 @@ impl Tree {
         self.tree_id.as_deref()
     }
 
-    /// Reconstructs a `TreeDefinition` from the runtime tree; requires nodes built via `Factory`
-    /// (registration names and raw port values are recorded at instantiation).
+    /// Reconstructs a `TreeDefinition` from the runtime tree; registration metadata comes from
+    /// `Factory::instantiate_tree` or `NodeBuilder`/combinator helpers (name plus recorded ports).
     ///
     /// With `add_metadata`, adds `_uid` to every node and `_fullpath` to `SubTree` boundaries.
     pub fn to_tree_definition(&self, add_metadata: bool) -> Result<TreeDefinition, LoaderError> {
         let root = self.slot_to_def(self.root, add_metadata)?;
         let id = self.tree_id.clone().ok_or_else(|| {
-            LoaderError::new("tree has no stored tree ID; build it with Factory::instantiate_tree")
+            LoaderError::new(
+                "tree has no stored tree ID; call TreeBuilder::named(...) (registration metadata is recorded by NodeBuilder helpers) or build via Factory::instantiate_tree",
+            )
         })?;
         Ok(TreeDefinition::new(id, root))
     }

@@ -26,9 +26,41 @@ const DEFAULT_MAX_MESSAGE_SIZE: usize = 1024 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 use crate::monitor::Monitor;
+use crate::multi::MultiMonitor;
 use crate::protocol::{
-    CAPABILITIES, ClientEnvelope, ClientMessage, PROTOCOL_VERSION, ServerEnvelope, ServerMessage,
+    CAPABILITIES, ClientEnvelope, ClientMessage, MULTI_TREE_CAPABILITY, PROTOCOL_VERSION,
+    ServerEnvelope, ServerMessage,
 };
+
+#[derive(Clone)]
+enum ServerBackend {
+    Single(Monitor),
+    Multi(MultiMonitor),
+}
+
+impl ServerBackend {
+    fn initial_monitor(&self) -> Option<Monitor> {
+        match self {
+            ServerBackend::Single(monitor) => Some(monitor.clone()),
+            ServerBackend::Multi(_) => None,
+        }
+    }
+
+    fn capabilities(&self) -> Vec<String> {
+        let mut capabilities: Vec<String> = CAPABILITIES.iter().map(|s| s.to_string()).collect();
+        if matches!(self, ServerBackend::Multi(_)) {
+            capabilities.push(MULTI_TREE_CAPABILITY.to_string());
+        }
+        capabilities
+    }
+
+    fn tree_names(&self) -> Option<Vec<String>> {
+        match self {
+            ServerBackend::Multi(multi) => Some(multi.tree_names()),
+            ServerBackend::Single(_) => None,
+        }
+    }
+}
 
 /// Monitor server error.
 #[derive(Debug)]
@@ -346,7 +378,7 @@ fn build_tls_acceptor(credentials: TlsCredentials) -> Result<TlsAcceptor, Monito
 /// WebSocket monitor server.
 pub struct MonitorServer {
     listener: TcpListener,
-    monitor: Monitor,
+    backend: ServerBackend,
     token: Option<String>,
     tls: Option<TlsAcceptor>,
     heartbeat_interval: Option<Duration>,
@@ -357,23 +389,49 @@ pub struct MonitorServer {
 }
 
 impl MonitorServer {
-    /// Binds the listen address.
+    /// Binds the listen address for a single-tree monitor server.
     pub async fn bind(config: MonitorServerConfig, monitor: Monitor) -> Result<Self, MonitorError> {
-        let tls = match config.tls {
+        Self::bind_backend(config, ServerBackend::Single(monitor)).await
+    }
+
+    /// Binds the listen address for a multi-tree monitor server: clients list trees with
+    /// `list_trees` and select one with `select_tree`.
+    pub async fn bind_multi(
+        config: MonitorServerConfig,
+        multi: MultiMonitor,
+    ) -> Result<Self, MonitorError> {
+        Self::bind_backend(config, ServerBackend::Multi(multi)).await
+    }
+
+    async fn bind_backend(
+        config: MonitorServerConfig,
+        backend: ServerBackend,
+    ) -> Result<Self, MonitorError> {
+        let MonitorServerConfig {
+            bind_addr,
+            token,
+            tls: tls_credentials,
+            heartbeat_interval,
+            handshake_timeout,
+            allowed_origins,
+            max_connections,
+            max_message_size,
+        } = config;
+        let tls = match tls_credentials {
             Some(credentials) => Some(build_tls_acceptor(credentials)?),
             None => None,
         };
-        let listener = TcpListener::bind(config.bind_addr).await?;
+        let listener = TcpListener::bind(bind_addr).await?;
         Ok(Self {
             listener,
-            monitor,
-            token: config.token,
+            backend,
+            token,
             tls,
-            heartbeat_interval: config.heartbeat_interval,
-            handshake_timeout: config.handshake_timeout,
-            allowed_origins: Arc::new(config.allowed_origins),
-            max_connections: config.max_connections,
-            max_message_size: config.max_message_size,
+            heartbeat_interval,
+            handshake_timeout,
+            allowed_origins: Arc::new(allowed_origins),
+            max_connections,
+            max_message_size,
         })
     }
 
@@ -395,7 +453,7 @@ impl MonitorServer {
     {
         let MonitorServer {
             listener,
-            monitor,
+            backend,
             token,
             tls,
             heartbeat_interval,
@@ -420,7 +478,7 @@ impl MonitorServer {
                         drop(stream);
                         continue;
                     }
-                    let monitor = monitor.clone();
+                    let backend = backend.clone();
                     let tls = tls.clone();
                     let settings = ConnectionSettings {
                         token: token.clone(),
@@ -430,7 +488,7 @@ impl MonitorServer {
                         handshake_timeout,
                     };
                     connections.spawn(async move {
-                        let _ = handle_connection(stream, tls, monitor, settings).await;
+                        let _ = handle_connection(stream, tls, backend, settings).await;
                     });
                 }
             }
@@ -454,7 +512,7 @@ type Reader = SplitStream<WebSocketStream<Stream>>;
 async fn handle_connection(
     stream: TcpStream,
     tls: Option<TlsAcceptor>,
-    monitor: Monitor,
+    backend: ServerBackend,
     settings: ConnectionSettings,
 ) -> Result<(), MonitorError> {
     let ConnectionSettings {
@@ -555,34 +613,66 @@ async fn handle_connection(
         return Ok(());
     }
 
-    // Subscribe to events and control notifications before sending welcome to avoid losing events that occur immediately after the handshake.
-    let mut events = monitor.subscribe();
-    let mut control_events = monitor.subscribe_control();
+    // Single-tree servers subscribe before sending welcome to avoid losing events that occur
+    // immediately after the handshake; multi-tree servers use idle placeholder receivers until
+    // the client selects a tree.
+    let (dummy_events_tx, dummy_events_rx) =
+        tokio::sync::broadcast::channel::<playact2::ObserverEvent>(1);
+    let (dummy_records_tx, dummy_records_rx) =
+        tokio::sync::broadcast::channel::<crate::replay::RecordedMonitorEvent>(1);
+    let (dummy_control_tx, dummy_control_rx) =
+        tokio::sync::broadcast::channel::<crate::protocol::ControlNotification>(1);
+    let _dummy_senders = (dummy_events_tx, dummy_records_tx, dummy_control_tx);
+    let initial_monitor = backend.initial_monitor();
+    let mut events = match &initial_monitor {
+        Some(monitor) => monitor.subscribe(),
+        None => dummy_events_rx,
+    };
+    let mut record_events = match &initial_monitor {
+        Some(monitor) => monitor.subscribe_records(),
+        None => dummy_records_rx,
+    };
+    let mut control_events = match &initial_monitor {
+        Some(monitor) => monitor.subscribe_control(),
+        None => dummy_control_rx,
+    };
+    let mut active = initial_monitor;
     send_message(
         &mut writer,
         ServerEnvelope {
             protocol_version: PROTOCOL_VERSION,
             message: ServerMessage::Welcome {
                 server_version: env!("CARGO_PKG_VERSION").to_string(),
-                capabilities: CAPABILITIES.iter().map(|s| s.to_string()).collect(),
+                capabilities: backend.capabilities(),
             },
         },
     )
     .await?;
-    let initial = monitor.control_state();
-    send_message(
-        &mut writer,
-        ServerEnvelope {
-            protocol_version: PROTOCOL_VERSION,
-            message: ServerMessage::ControlState {
-                paused: initial.paused,
-                pending_steps: initial.pending_steps,
-                recording: initial.recording,
-                breakpoints: initial.breakpoints,
+    if let Some(monitor) = &active {
+        let initial = monitor.control_state();
+        send_message(
+            &mut writer,
+            ServerEnvelope {
+                protocol_version: PROTOCOL_VERSION,
+                message: ServerMessage::ControlState {
+                    paused: initial.paused,
+                    pending_steps: initial.pending_steps,
+                    recording: initial.recording,
+                    breakpoints: initial.breakpoints,
+                },
             },
-        },
-    )
-    .await?;
+        )
+        .await?;
+    } else if let Some(trees) = backend.tree_names() {
+        send_message(
+            &mut writer,
+            ServerEnvelope {
+                protocol_version: PROTOCOL_VERSION,
+                message: ServerMessage::TreeList { trees },
+            },
+        )
+        .await?;
+    }
 
     let mut heartbeat_timer = heartbeat_interval.map(tokio::time::interval);
     if let Some(timer) = &mut heartbeat_timer {
@@ -591,7 +681,6 @@ async fn handle_connection(
     let has_heartbeat = heartbeat_timer.is_some();
     let connection_started = Instant::now();
     let mut timestamped = false;
-    let mut record_events = monitor.subscribe_records();
 
     loop {
         tokio::select! {
@@ -620,39 +709,156 @@ async fn handle_connection(
                         let text = text.to_string();
                         match serde_json::from_str::<ClientEnvelope>(&text) {
                             Ok(envelope) => {
-                                if let ClientMessage::SetEventTimestamps { enabled } = &envelope.message {
-                                    if envelope.protocol_version != PROTOCOL_VERSION {
-                                        if send_error(
+                                let ClientEnvelope {
+                                    protocol_version,
+                                    message,
+                                } = envelope;
+                                if protocol_version != PROTOCOL_VERSION {
+                                    if send_error(
+                                        &mut writer,
+                                        "unsupported_protocol_version",
+                                        format!("server supports protocol version {PROTOCOL_VERSION}"),
+                                    )
+                                    .await
+                                    .is_err()
+                                    {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                                match message {
+                                    ClientMessage::ListTrees => {
+                                        if let Some(trees) = backend.tree_names() {
+                                            let response = ServerEnvelope {
+                                                protocol_version: PROTOCOL_VERSION,
+                                                message: ServerMessage::TreeList { trees },
+                                            };
+                                            if send_message(&mut writer, response).await.is_err() {
+                                                break;
+                                            }
+                                        } else if send_error(
                                             &mut writer,
-                                            "unsupported_protocol_version",
-                                            format!("server supports protocol version {PROTOCOL_VERSION}"),
+                                            "unsupported_message",
+                                            "list_trees requires a multi-tree monitor server".into(),
                                         )
                                         .await
                                         .is_err()
                                         {
                                             break;
                                         }
-                                        continue;
                                     }
-                                    let enabled = *enabled;
-                                    set_timestamped_mode(
-                                        enabled,
-                                        &mut timestamped,
-                                        &mut events,
-                                        &mut record_events,
-                                        &monitor,
-                                    );
-                                    let ack = ServerEnvelope {
-                                        protocol_version: PROTOCOL_VERSION,
-                                        message: ServerMessage::EventTimestamps { enabled },
-                                    };
-                                    if send_message(&mut writer, ack).await.is_err() {
-                                        break;
+                                    ClientMessage::SelectTree { tree } => match &backend {
+                                        ServerBackend::Multi(multi) => match multi.monitor(&tree) {
+                                            Some(monitor) => {
+                                                events = monitor.subscribe();
+                                                record_events = monitor.subscribe_records();
+                                                control_events = monitor.subscribe_control();
+                                                active = Some(monitor.clone());
+                                                if send_message(
+                                                    &mut writer,
+                                                    ServerEnvelope {
+                                                        protocol_version: PROTOCOL_VERSION,
+                                                        message: ServerMessage::TreeSelected { tree },
+                                                    },
+                                                )
+                                                .await
+                                                .is_err()
+                                                {
+                                                    break;
+                                                }
+                                                let initial = monitor.control_state();
+                                                if send_message(
+                                                    &mut writer,
+                                                    ServerEnvelope {
+                                                        protocol_version: PROTOCOL_VERSION,
+                                                        message: ServerMessage::ControlState {
+                                                            paused: initial.paused,
+                                                            pending_steps: initial.pending_steps,
+                                                            recording: initial.recording,
+                                                            breakpoints: initial.breakpoints,
+                                                        },
+                                                    },
+                                                )
+                                                .await
+                                                .is_err()
+                                                {
+                                                    break;
+                                                }
+                                            }
+                                            None => {
+                                                if send_error(
+                                                    &mut writer,
+                                                    "unknown_tree",
+                                                    format!("no tree named '{tree}'"),
+                                                )
+                                                .await
+                                                .is_err()
+                                                {
+                                                    break;
+                                                }
+                                            }
+                                        },
+                                        ServerBackend::Single(_) => {
+                                            if send_error(
+                                                &mut writer,
+                                                "unsupported_message",
+                                                "select_tree requires a multi-tree monitor server".into(),
+                                            )
+                                            .await
+                                            .is_err()
+                                            {
+                                                break;
+                                            }
+                                        }
+                                    },
+                                    ClientMessage::SetEventTimestamps { enabled } => {
+                                        if let Some(monitor) = active.as_ref() {
+                                            set_timestamped_mode(
+                                                enabled,
+                                                &mut timestamped,
+                                                &mut events,
+                                                &mut record_events,
+                                                monitor,
+                                            );
+                                        } else {
+                                            timestamped = enabled;
+                                        }
+                                        let ack = ServerEnvelope {
+                                            protocol_version: PROTOCOL_VERSION,
+                                            message: ServerMessage::EventTimestamps { enabled },
+                                        };
+                                        if send_message(&mut writer, ack).await.is_err() {
+                                            break;
+                                        }
                                     }
-                                    continue;
-                                }
-                                if handle_client_message(&mut writer, &monitor, envelope).await.is_err() {
-                                    break;
+                                    message => {
+                                        let Some(monitor) = active.as_ref() else {
+                                            if send_error(
+                                                &mut writer,
+                                                "tree_not_selected",
+                                                "select a tree with select_tree first".into(),
+                                            )
+                                            .await
+                                            .is_err()
+                                            {
+                                                break;
+                                            }
+                                            continue;
+                                        };
+                                        if handle_client_message(
+                                            &mut writer,
+                                            monitor,
+                                            ClientEnvelope {
+                                                protocol_version,
+                                                message,
+                                            },
+                                        )
+                                        .await
+                                        .is_err()
+                                        {
+                                            break;
+                                        }
+                                    }
                                 }
                             }
                             Err(_) => {
@@ -670,12 +876,14 @@ async fn handle_connection(
             event = events.recv(), if !timestamped => {
                 match event {
                     Ok(event) => {
-                        let envelope = ServerEnvelope {
-                            protocol_version: PROTOCOL_VERSION,
-                            message: ServerMessage::Event { event: monitor.monitor_event(event) },
-                        };
-                        if send_message(&mut writer, envelope).await.is_err() {
-                            break;
+                        if let Some(monitor) = active.as_ref() {
+                            let envelope = ServerEnvelope {
+                                protocol_version: PROTOCOL_VERSION,
+                                message: ServerMessage::Event { event: monitor.monitor_event(event) },
+                            };
+                            if send_message(&mut writer, envelope).await.is_err() {
+                                break;
+                            }
                         }
                     }
                     Err(RecvError::Lagged(_)) => {
@@ -905,6 +1113,14 @@ async fn handle_client_message(
             .await
         }
         ClientMessage::SetEventTimestamps { .. } => Ok(()),
+        ClientMessage::ListTrees | ClientMessage::SelectTree { .. } => {
+            send_error(
+                writer,
+                "unsupported_message",
+                "multi-tree messages require a multi-tree monitor server".into(),
+            )
+            .await
+        }
     }
 }
 

@@ -12,6 +12,7 @@ use crate::api::{
 };
 use crate::builtin::{children_constraint, configure_string_input, reset_children};
 
+/// Executes children in order; fails on the first failure and succeeds when all succeed.
 #[derive(Debug, Default)]
 pub struct Sequence {
     current_child_idx: usize,
@@ -102,6 +103,7 @@ impl Node for Sequence {
     }
 }
 
+/// Executes children in order; succeeds on the first success and fails when all fail.
 #[derive(Debug, Default)]
 pub struct Fallback {
     current_child_idx: usize,
@@ -192,6 +194,7 @@ impl Node for Fallback {
     }
 }
 
+/// Re-evaluates every child from the start on each tick; like `Sequence` but reactive.
 #[derive(Debug, Default)]
 pub struct ReactiveSequence;
 
@@ -255,6 +258,7 @@ impl Node for ReactiveSequence {
     }
 }
 
+/// Re-evaluates every child from the start on each tick; like `Fallback` but reactive.
 #[derive(Debug, Default)]
 pub struct ReactiveFallback;
 
@@ -318,6 +322,7 @@ impl Node for ReactiveFallback {
     }
 }
 
+/// Ticks all children each tick until the success or failure threshold is reached.
 #[derive(Debug)]
 pub struct Parallel {
     pub(crate) success_threshold: Input<i32>,
@@ -443,6 +448,7 @@ impl Node for Parallel {
     }
 }
 
+/// Executes the condition child, then the `then` or optional `else` branch.
 #[derive(Debug, Default)]
 pub struct IfThenElse {
     child_idx: usize,
@@ -520,6 +526,7 @@ impl Node for IfThenElse {
     }
 }
 
+/// Re-evaluates the condition each tick and executes the `do` or optional `else` branch.
 #[derive(Debug, Default)]
 pub struct WhileDoElse;
 
@@ -1082,6 +1089,7 @@ impl<const N: usize> SwitchBase<N> {
 
 macro_rules! switch_node {
     ($name:ident, $cases:expr) => {
+        /// Selects one case branch by comparing `variable` with `case_1`..`case_N`; otherwise the last child.
         #[derive(Debug, Default)]
         pub struct $name(SwitchBase<$cases>);
 

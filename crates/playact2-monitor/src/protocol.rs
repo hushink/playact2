@@ -30,6 +30,9 @@ pub const CAPABILITIES: &[&str] = &[
     "heartbeat",
 ];
 
+/// Extra capability advertised by multi-tree monitor servers.
+pub const MULTI_TREE_CAPABILITY: &str = "multi_tree";
+
 /// Client → server envelope (every message carries the protocol version).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClientEnvelope {
@@ -103,6 +106,12 @@ pub enum ClientMessage {
     /// Toggles whether the real-time event stream carries timing metadata (when enabled, pushes `timestamped_event` instead).
     SetEventTimestamps {
         enabled: bool,
+    },
+    /// Lists the tree names available on a multi-tree monitor server.
+    ListTrees,
+    /// Selects the active tree on a multi-tree monitor server.
+    SelectTree {
+        tree: String,
     },
 }
 
@@ -240,6 +249,10 @@ pub enum ServerMessage {
     TimestampedEvent { record: RecordedMonitorEvent },
     /// Acknowledgment of `SetEventTimestamps`.
     EventTimestamps { enabled: bool },
+    /// Tree names available on a multi-tree monitor server.
+    TreeList { trees: Vec<String> },
+    /// Confirmation that the active tree was selected on a multi-tree monitor server.
+    TreeSelected { tree: String },
     /// Server heartbeat (sent periodically when `with_heartbeat_interval` is enabled).
     Heartbeat { elapsed_ms: u64 },
     /// Error (code is a stable machine-readable identifier).
@@ -508,9 +521,11 @@ impl From<ObserverEvent> for MonitorEvent {
 pub fn protocol_schema() -> Value {
     let client = schemars::schema_for!(ClientEnvelope).to_value();
     let server = schemars::schema_for!(ServerEnvelope).to_value();
+    let mut capabilities: Vec<&str> = CAPABILITIES.to_vec();
+    capabilities.push(MULTI_TREE_CAPABILITY);
     serde_json::json!({
         "protocol_version": PROTOCOL_VERSION,
-        "capabilities": CAPABILITIES,
+        "capabilities": capabilities,
         "client": client,
         "server": server,
     })

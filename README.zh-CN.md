@@ -77,7 +77,7 @@ fn main() -> Result<(), Error> {
 - **类型安全的行为树建模**：`Key<T>` 类型化黑板键、`Input<T>` / `Output<T>` / `InOut<T>` 强类型端口、`#[derive(BTNode)]` 自动生成节点清单与默认值，`Status` 与引擎态 `NodeState` 分离，核心运行时默认无第三方依赖（`playact2-macros` 的构建期 proc-macro 依赖除外；可选 `serde` 特性为状态/元数据枚举提供序列化）。
 - **完整的运行时与节点库**：内置组合、装饰、循环、队列、黑板、异步与子树节点；支持注入 `Clock`（含 `ManualClock`）、`Executor`（含 `ManualExecutor`）与 `Observer`；`blackboard_mut()` 返回 `BlackboardMut` 守卫，每次成功修改恰好发出一次 `BlackboardChanged` 观察者事件（不存在静默写入路径）；运行期 Guard/Hook、逐节点状态订阅、输入端口订阅（`Input::subscribe`）、`Blackboard::get_stamped` 写入时间戳、`Tree::nodes_by_path`/`nodes_by_kind`/`nodes_where` 路径与谓词查询、`BlackboardSnapshot::get_as`、tick monitor、快照与备份恢复、可中断 sleep/wakeup；强类型端口可从字符串黑板条目按 `PortValue` 转换（内置数值/布尔自动转换）；闭包节点与回调适配器（`action_fn`/`condition_fn`/`decorator_fn`、`FnNode`、`guard_fn`/`hook_fn`/`before_tick_fn` 等、`observer_fn`/`ObserverFn`、`async_action_fn`/`AsyncNodeAdapter::from_fns`）支持 `FnMut` 捕获每实例状态；`future_action`/`AsyncNodeAdapter::from_future` 直接适配 `Future`（Waker 唤醒 `WakeUpSignal`）；控制节点辅助 `RunningChild`/`ChildStatusCounts`/`halt_children`/`reset_children`。
 - **BT.CPP v4 互操作与多格式定义**：`playact2-xml` 读写 BT.CPP v4 兼容 XML（命名空间、`<include>`、显式节点语法 `<Action ID="...">`、子树端口重映射与脚本裸键重写、端口/脚本/黑板 API 的 `@key` 根/全局黑板前缀、模型/元数据、可选名称校验、带行号的 `verify_xml` 校验与 XSD/Schematron 生成、`write_tree_xml` 运行期树写出）；`playact2-config` 支持 JSON、YAML、TOML、RON、带类型信封的黑板/树 JSON 导出导入（`BlackboardJsonCodec`）以及上游线格式辅助函数（`export_blackboard_json_compat` 等）；`playact2-script` 提供脚本表达式、条件与动作节点。
-- **决策与执行分离**：`AsyncNodeAdapter` 把异步/长时动作包装为普通节点，配合 `ThreadExecutor`、取消令牌与延迟任务实现协作式取消和抢占。
+- **决策与执行分离**：`AsyncNodeAdapter` 把异步/长时动作包装为普通节点，配合 `ThreadExecutor`、取消令牌与延迟任务实现协作式取消和抢占；可选的 `playact2-tokio` crate 封装安全的 tokio 桥接节点（显式 runtime `Handle`、generation 防旧结果进度通道、halt/drop 取消与 abort）。
 - **自有监控协议**：WebSocket + JSON（`protocol_version = 1`，不兼容 Groot2），单一协议覆盖树/黑板观测、暂停/单步/断点/在线编辑/halt、事件录制与回放、审计录制与回放，并支持心跳、统一握手超时、跨站 Origin 校验、连接/消息/队列上限以及可选 TLS / mTLS。
 - **可选日志、统计与回放**：`playact2-logger` 提供 JSON Lines 日志与离线回放、`StatisticsObserver`、`StdCoutLogger`、`MinitraceLogger`、`FileLogger2`（`.btlog`）以及 feature `sqlite` 下的 `SqliteLogger`；文件日志支持轮转与跨进程锁；`playact2-tracing` 提供基于 `tracing` 的 `TracingObserver`（tick span、节点状态、黑板与错误事件）。
 
@@ -91,6 +91,7 @@ fn main() -> Result<(), Error> {
 | `playact2-config` | JSON / YAML / TOML / RON 树定义加载与写出 | [crates/playact2-config/README.zh-CN.md](crates/playact2-config/README.zh-CN.md) |
 | `playact2-script` | 脚本表达式引擎、脚本节点与前后置条件编译 | [crates/playact2-script/README.zh-CN.md](crates/playact2-script/README.zh-CN.md) |
 | `playact2-monitor` | WebSocket + JSON 监控协议（观测、交互控制、审计回放） | [crates/playact2-monitor/README.zh-CN.md](crates/playact2-monitor/README.zh-CN.md) |
+| `playact2-tokio` | 可选 tokio 桥接节点（显式 `Handle`、generation 防旧结果进度、取消） | [crates/playact2-tokio/README.zh-CN.md](crates/playact2-tokio/README.zh-CN.md) |
 | `playact2-logger` | 事件日志、审计、统计与离线回放 | [crates/playact2-logger/README.zh-CN.md](crates/playact2-logger/README.zh-CN.md) |
 | `playact2-tracing` | 基于 `tracing` 的 Observer（tick span 与结构化事件） | [crates/playact2-tracing/README.zh-CN.md](crates/playact2-tracing/README.zh-CN.md) |
 | `playact2-graphviz` | Graphviz（DOT）导出 Observer | [crates/playact2-graphviz/README.zh-CN.md](crates/playact2-graphviz/README.zh-CN.md) |
@@ -99,6 +100,7 @@ fn main() -> Result<(), Error> {
 ## 文档与示例
 
 - [使用指南](docs/usage.zh-CN.md)：安装与 crate 选择、自定义节点、运行时、组合/装饰/Loop/子树、XML/配置、脚本、监控、日志审计、游戏战斗案例、决策与执行分离案例及常见问题。
+- [内置节点参考](docs/builtin-nodes.zh-CN.md)：全部内置节点（组合、装饰、循环、动作/黑板、队列）的含义、端口、组合器与用法示例。
 - [上游 v4.11.2 官方示例交叉验证](docs/design/upstream-examples-cross-validation.zh-CN.md)：11 个上游示例的行为对照、XML opt-in 选项与差异说明。
 - 设计文档位于 [docs/design/](docs/design/)，各 crate README 列出相关设计文档；完整示例清单见使用指南与各 crate README。
 
