@@ -9,5 +9,5 @@ repository.workspace = true
 description = "Graphviz (DOT) export observer for playact2"
 
 [dependencies]
-playact2 = { version = "0.0.8", path = "../playact2" }
+playact2 = { version = "0.0.9", path = "../playact2" }
 petgraph.workspace = true

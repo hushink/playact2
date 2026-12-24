@@ -13,7 +13,7 @@ default = []
 sqlite = ["dep:rusqlite"]
 
 [dependencies]
-playact2 = { version = "0.0.8", path = "../playact2" }
+playact2 = { version = "0.0.9", path = "../playact2" }
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 rusqlite = { version = "0.44", optional = true, default-features = false, features = ["bundled"] }
