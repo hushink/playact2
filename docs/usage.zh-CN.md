@@ -7,6 +7,7 @@
 完整源码位于各 crate 的 `examples/` 目录。
 
 - 设计与协议细节见 [`docs/design/`](design/)
+- 全部内置节点的含义、端口与用法示例见[内置节点参考](builtin-nodes.zh-CN.md)
 - 与上游 v4.11.2 官方示例的交叉验证见 [`docs/design/upstream-examples-cross-validation.zh-CN.md`](design/upstream-examples-cross-validation.zh-CN.md)
 - 示例运行命令见文末[示例清单](#17-示例清单)
 - 项目 README: [`README.zh-CN.md`](../README.zh-CN.md)
@@ -860,14 +861,19 @@ let def = TreeDefinition::new(
 ### 8.1 黑板动作与更新检测
 
 ```rust
-let tree = seq()
-    .child(set_blackboard("status", "running"))
-    .child(was_entry_updated("status").child(node(Notify)))
-    .child(unset_blackboard("status"));
+let mut tree = TreeBuilder::new()
+    .build(
+        seq()
+            .child(set_blackboard("status", "running"))
+            .child(was_entry_updated("status"))
+            .child(unset_blackboard("status")),
+    )?;
+assert_eq!(tree.tick_once()?, NodeState::Success);
 ```
 
-- `SetBlackboard` / `UnsetBlackboard` 写入或删除字符串条目；其受控写入会自动发出观察者事件。
-- `WasEntryUpdated` 返回行为取决于条目是否在最近一次 tick 后更新（可带子节点作为更新后动作）。
+- `SetBlackboard` / `UnsetBlackboard` 写入/复制或删除条目（字面量写入在目标不存在时创建 `String` 条目，目标已存在时按目标类型解析）；其受控写入会自动发出观察者事件。
+- `WasEntryUpdated` 是叶子动作（无子节点）：条目相对上一次 tick 有更新时返回 `Success`，否则返回 `Failure`。
+- 完整端口与语义见[内置节点参考](builtin-nodes.zh-CN.md#setblackboard--unsetblackboard--wasentryupdated)。
 - 每次成功的黑板修改——包括 `blackboard_mut()` 守卫方法、端口、`SetBlackboard`/`UnsetBlackboard`、脚本写入、monitor 在线编辑，以及 `Tree::set_blackboard` / `remove_blackboard` / `unset_blackboard` / `copy_blackboard_entry` / `clear_blackboard` / `restore_blackboard`——都会发出 `BlackboardChanged`。
 
 ### 8.2 共享队列节点

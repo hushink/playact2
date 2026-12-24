@@ -99,6 +99,7 @@ fn main() -> Result<(), Error> {
 ## 文档与示例
 
 - [使用指南](docs/usage.zh-CN.md)：安装与 crate 选择、自定义节点、运行时、组合/装饰/Loop/子树、XML/配置、脚本、监控、日志审计、游戏战斗案例、决策与执行分离案例及常见问题。
+- [内置节点参考](docs/builtin-nodes.zh-CN.md)：全部内置节点（组合、装饰、循环、动作/黑板、队列）的含义、端口、组合器与用法示例。
 - [上游 v4.11.2 官方示例交叉验证](docs/design/upstream-examples-cross-validation.zh-CN.md)：11 个上游示例的行为对照、XML opt-in 选项与差异说明。
 - 设计文档位于 [docs/design/](docs/design/)，各 crate README 列出相关设计文档；完整示例清单见使用指南与各 crate README。
 

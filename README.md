@@ -99,6 +99,7 @@ See the [usage guide](docs/usage.md) for the full walkthrough.
 ## Documentation and examples
 
 - [Usage guide](docs/usage.md): crate selection, custom nodes, runtime, composites/decorators/loops/subtrees, XML/config, scripting, monitoring, logging/audit, the game battle commander case, the decision/execution separation case, and FAQ.
+- [Built-in Node Reference](docs/builtin-nodes.md): meaning/semantics, ports, combinators, and usage examples for every built-in node (control, decorator, loop, action/blackboard, queue).
 - [Cross-validation against upstream v4.11.2 official examples](docs/design/upstream-examples-cross-validation.md): behavior comparison for 11 upstream examples, XML opt-in options, and documented differences.
 - Design documents live in [docs/design/](docs/design/); each crate README lists the relevant design documents. The full example list is in the usage guide and each crate README.
 
