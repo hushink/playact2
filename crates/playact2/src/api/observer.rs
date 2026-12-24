@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::api::loader::PortValueDef;
 use crate::api::manifest::NodeKind;
 use crate::api::node::NodeId;
 use crate::api::status::{NodeState, Status};
@@ -112,6 +113,11 @@ pub trait Observer {
     /// Receives the current tree snapshot when the tree is built, when an observer is added at runtime,
     /// or when `Tree::broadcast_tree_snapshot` is called (ignored by default).
     fn on_tree_snapshot(&mut self, _snapshot: &TreeSnapshot) {}
+
+    /// Receives static structure metadata (tree ID, node registration names, raw port values, and hierarchy)
+    /// when the tree is built, when an observer is added at runtime, or when `Tree::broadcast_tree_snapshot`
+    /// is called (ignored by default).
+    fn on_tree_structure(&mut self, _metadata: &TreeMetadataSnapshot) {}
 
     /// Flushes buffers (no-op by default).
     fn flush(&mut self) {}
@@ -296,4 +302,24 @@ pub struct NodeSnapshot {
 pub struct TreeSnapshot {
     pub root: NodeId,
     pub nodes: Vec<NodeSnapshot>,
+}
+
+/// Static structure/definition metadata for one runtime node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeMetadataSnapshot {
+    pub id: NodeId,
+    pub name: String,
+    pub full_path: String,
+    pub kind: NodeKind,
+    pub registration_name: Option<String>,
+    pub ports: Vec<PortValueDef>,
+    pub children: Vec<NodeId>,
+}
+
+/// Static structure/definition metadata of the whole tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeMetadataSnapshot {
+    pub tree_id: Option<String>,
+    pub root: NodeId,
+    pub nodes: Vec<NodeMetadataSnapshot>,
 }

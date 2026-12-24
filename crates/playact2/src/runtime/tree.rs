@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use crate::api::{
     Blackboard, BlackboardError, BlackboardMut, BlackboardSnapshot, BuildError, Clock, Error,
     EventMeta, Executor, Guard, GuardId, Hook, HookId, Key, LoaderError, NodeDef, NodeDefKind,
-    NodeId, NodeKind, NodeSnapshot, NodeState, NodeStateChange, Observer, ObserverEvent,
-    ObserverId, PortValueDef, StatusSubscription, TickMonitorInfo, TreeDefinition, TreeSnapshot,
-    WakeUpSignal,
+    NodeId, NodeKind, NodeMetadataSnapshot, NodeSnapshot, NodeState, NodeStateChange, Observer,
+    ObserverEvent, ObserverId, PortValueDef, StatusSubscription, TickMonitorInfo, TreeDefinition,
+    TreeMetadataSnapshot, TreeSnapshot, WakeUpSignal,
 };
 use crate::runtime::engine::{Runtime, Slot, emit_with_meta, execute_tick, halt_node};
 
@@ -153,7 +153,9 @@ impl Tree {
     pub fn add_observer(&mut self, mut observer: Box<dyn Observer>) -> ObserverId {
         self.prune_inactive_observers();
         let snapshot = self.tree_snapshot();
+        let metadata = self.tree_metadata_snapshot();
         observer.on_tree_snapshot(&snapshot);
+        observer.on_tree_structure(&metadata);
         let id = ObserverId::new(self.next_observer_id);
         self.next_observer_id += 1;
         self.observers.push(observer);
@@ -557,13 +559,16 @@ impl Tree {
         }
     }
 
-    /// Re-broadcasts the current tree snapshot to all live observers (`Observer::on_tree_snapshot`);
+    /// Re-broadcasts the current tree snapshot and structure metadata to all live observers
+    /// (`Observer::on_tree_snapshot` and `Observer::on_tree_structure`);
     /// call after runtime structural edits so observers refresh their cached structure.
     pub fn broadcast_tree_snapshot(&mut self) {
         self.prune_inactive_observers();
         let snapshot = self.tree_snapshot();
+        let metadata = self.tree_metadata_snapshot();
         for observer in &mut self.observers {
             observer.on_tree_snapshot(&snapshot);
+            observer.on_tree_structure(&metadata);
         }
     }
 
@@ -627,6 +632,29 @@ impl Tree {
                     full_path: slot.full_path.clone(),
                     kind: slot.kind,
                     state: slot.state,
+                    children: slot.children.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Read-only snapshot of the static tree structure metadata: tree ID, node identity/hierarchy,
+    /// registration names, and raw port values (runtime state stays in [`Tree::tree_snapshot`]).
+    pub fn tree_metadata_snapshot(&self) -> TreeMetadataSnapshot {
+        TreeMetadataSnapshot {
+            tree_id: self.tree_id.clone(),
+            root: self.root,
+            nodes: self
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(index, slot)| NodeMetadataSnapshot {
+                    id: NodeId::new(index as u32),
+                    name: slot.name.clone(),
+                    full_path: slot.full_path.clone(),
+                    kind: slot.kind,
+                    registration_name: slot.registration_name.clone(),
+                    ports: slot.ports.clone(),
                     children: slot.children.clone(),
                 })
                 .collect(),

@@ -45,6 +45,7 @@ Responsibilities of each crate in the workspace:
 | `playact2-script` | Script expressions, script nodes, script pre/post-conditions, `TestNode` |
 | `playact2-monitor` | Built-in monitoring protocol (WebSocket + JSON, `protocol_version = 1`), including multi-tree selection |
 | `playact2-tokio` | Optional tokio bridge node (`tokio_task` / `tokio_action`): explicit runtime `Handle`, generation-guarded progress, cancellation |
+| `playact2-runtime-xml` | Live runtime tree XML observer (`RuntimeXmlObserver`) and loadable definition export |
 | `playact2-logger` | JSON Lines event logs, statistics observer, audit/replay, and optional SQLite logger |
 
 Add them to your business crate's `Cargo.toml` as needed (local development example):
@@ -379,6 +380,7 @@ impl Observer for AuditObserver {
 - `TreeBuilder::with_observer` can be called multiple times; `Tree::add_observer` / `remove_observer` support adding and removing observers at runtime.
 - `on_event` remains compatible with older implementations; `on_event_with_meta` forwards to `on_event` by default.
 - `ObserverEvent::BlackboardChanged(BlackboardChange { key, kind })` is emitted automatically by guarded blackboard writes (see 5.1): `kind` is `Written(ValueView)` or `Removed`; keys are canonicalized (`@key` → `key`); failed or no-op writes emit nothing; all write paths share this single emission point.
+- `Observer::on_tree_structure(&TreeMetadataSnapshot)` receives static structure metadata (tree ID, per-node `registration_name`, raw `ports`, `children`) at build, runtime `add_observer`, and `broadcast_tree_snapshot`; `Tree::tree_metadata_snapshot()` exposes the same data. Use it together with `TreeSnapshot` / events for live XML or tooling. The `playact2-runtime-xml` crate provides `RuntimeXmlObserver` (`render_xml()` for live BT-shaped XML with `_state`/`_id` attributes, `tree_definition()` / `render_definition_xml()` for loadable XML).
 
 ### 5.3 Runtime Guard / Hook
 

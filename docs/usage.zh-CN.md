@@ -45,6 +45,7 @@ Workspace 中各 crate 的职责：
 | `playact2-script` | 脚本表达式、脚本节点、脚本前后置条件、`TestNode` |
 | `playact2-monitor` | 自有监控协议（WebSocket + JSON，`protocol_version = 1`），含多树选择 |
 | `playact2-tokio` | 可选 tokio 桥接节点（`tokio_task` / `tokio_action`）：显式 runtime `Handle`、generation 防旧结果进度、取消 |
+| `playact2-runtime-xml` | 运行时树实时 XML 观察者（`RuntimeXmlObserver`）与可加载定义导出 |
 | `playact2-logger` | JSON Lines 事件日志、统计观察者、审计/回放与可选 SQLite 日志器 |
 
 在业务 crate 的 `Cargo.toml` 中按需引入（本地开发示例）：
@@ -379,6 +380,7 @@ impl Observer for AuditObserver {
 - `TreeBuilder::with_observer` 可多次调用；`Tree::add_observer` / `remove_observer` 支持运行期追加与移除。
 - `on_event` 仍兼容旧实现；`on_event_with_meta` 默认转发到 `on_event`。
 - `ObserverEvent::BlackboardChanged(BlackboardChange { key, kind })` 由受控黑板写入自动发出（见 5.1）：`kind` 为 `Written(ValueView)` 或 `Removed`；key 规范化（`@key` → `key`）；失败或空操作不发事件；所有写入路径共享这一发射点。
+- `Observer::on_tree_structure(&TreeMetadataSnapshot)` 在建树、运行期 `add_observer` 与 `broadcast_tree_snapshot` 时接收静态结构元数据（树 ID、每个节点的 `registration_name`、原始 `ports`、`children`）；`Tree::tree_metadata_snapshot()` 提供相同数据。可与 `TreeSnapshot`/事件结合用于实时 XML 或工具；`playact2-runtime-xml` crate 提供 `RuntimeXmlObserver`（`render_xml()` 输出带 `_state`/`_id` 属性的行为树风格实时 XML，`tree_definition()` / `render_definition_xml()` 输出可加载 XML）。
 
 ### 5.3 运行期 Guard / Hook
 

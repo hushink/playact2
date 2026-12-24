@@ -33,9 +33,10 @@ pub use node::{
     ActionNode, ConditionNode, ControlNode, DecoratorNode, LeafNode, Node, NodeContext, NodeId,
 };
 pub use observer::{
-    BlackboardChange, BlackboardChangeKind, EventMeta, NodeErrorEvent, NodeSnapshot,
-    NodeStateChange, Observer, ObserverEvent, ObserverFn, ObserverId, StatusSubscription,
-    TickMonitorInfo, TreeSnapshot, observer_fn, observer_fn_with_meta,
+    BlackboardChange, BlackboardChangeKind, EventMeta, NodeErrorEvent, NodeMetadataSnapshot,
+    NodeSnapshot, NodeStateChange, Observer, ObserverEvent, ObserverFn, ObserverId,
+    StatusSubscription, TickMonitorInfo, TreeMetadataSnapshot, TreeSnapshot, observer_fn,
+    observer_fn_with_meta,
 };
 pub use pattern::wildcard_match;
 pub use port::{InOut, Input, Output, PortDirection, PortValue, parse_port_text};

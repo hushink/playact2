@@ -659,6 +659,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "playact2-runtime-xml"
+version = "0.0.9"
+dependencies = [
+ "playact2",
+ "playact2-xml",
+ "roxmltree",
+]
+
+[[package]]
 name = "playact2-script"
 version = "0.0.9"
 dependencies = [
