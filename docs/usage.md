@@ -48,6 +48,7 @@ Responsibilities of each crate in the workspace:
 | `playact2-runtime-xml` | Live runtime tree XML observer (`RuntimeXmlObserver`) and loadable definition export |
 | `playact2-lint` | XML linter (`lint_xml` / `Linter` + CLI) with semantic, structural, and style diagnostics |
 | `playact2-logger` | JSON Lines event logs, statistics observer, audit/replay, and optional SQLite logger |
+| `playact2-visualizer-multi` | Multi-tree/multi-instance browser visualizer (`MultiTreeVisualizer`, single WebSocket server) |
 
 Add them to your business crate's `Cargo.toml` as needed (local development example):
 
@@ -60,6 +61,7 @@ playact2 = { path = "crates/playact2" }
 # playact2-script = { path = "crates/playact2-script" }
 # playact2-monitor = { path = "crates/playact2-monitor" }
 # playact2-logger = { path = "crates/playact2-logger" }
+# playact2-visualizer-multi = { path = "crates/playact2-visualizer-multi" }
 
 # Optional: enable SqliteLogger (rusqlite is not included by default, keeping it lightweight)
 # playact2-logger = { path = "crates/playact2-logger", features = ["sqlite"] }
@@ -1934,6 +1936,7 @@ All examples can be compiled and run independently (`cargo run -p <crate> --exam
 | [`load_config`](../crates/playact2-config/examples/load_config.rs) | `playact2-config` · `cargo run -p playact2-config --example load_config` | JSON multi-tree document, Factory instantiation, YAML writing |
 | [`script_nodes`](../crates/playact2-script/examples/script_nodes.rs) | `playact2-script` · `cargo run -p playact2-script --example script_nodes` | `Script`/`ScriptCondition`, enum tables, blackboard writes |
 | [`monitor_server`](../crates/playact2-monitor/examples/monitor_server.rs) | `playact2-monitor` · `cargo run -p playact2-monitor --example monitor_server` | Monitor observer, recording, WebSocket server, and graceful shutdown |
+| [`multi_agents`](../crates/playact2-visualizer-multi/examples/multi_agents.rs) | `playact2-visualizer-multi` · `cargo run -p playact2-visualizer-multi --example multi_agents` | Multi-tree/multi-instance browser visualizer: commander + two same-definition scout instances, instance switching and runtime removal |
 | [`jsonl_and_stats`](../crates/playact2-logger/examples/jsonl_and_stats.rs) | `playact2-logger` · `cargo run -p playact2-logger --example jsonl_and_stats` | JSON Lines logging, statistics observer, `LogReplay` |
 
 Compile-check all examples at once:

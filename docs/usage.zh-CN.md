@@ -48,6 +48,7 @@ Workspace 中各 crate 的职责：
 | `playact2-runtime-xml` | 运行时树实时 XML 观察者（`RuntimeXmlObserver`）与可加载定义导出 |
 | `playact2-lint` | XML linter（`lint_xml` / `Linter` + CLI），提供语义、结构与风格诊断 |
 | `playact2-logger` | JSON Lines 事件日志、统计观察者、审计/回放与可选 SQLite 日志器 |
+| `playact2-visualizer-multi` | 多树/多实例浏览器可视化（`MultiTreeVisualizer`，单 WebSocket 服务） |
 
 在业务 crate 的 `Cargo.toml` 中按需引入（本地开发示例）：
 
@@ -60,6 +61,7 @@ playact2 = { path = "crates/playact2" }
 # playact2-script = { path = "crates/playact2-script" }
 # playact2-monitor = { path = "crates/playact2-monitor" }
 # playact2-logger = { path = "crates/playact2-logger" }
+# playact2-visualizer-multi = { path = "crates/playact2-visualizer-multi" }
 
 # 可选：启用 SqliteLogger（默认不引入 rusqlite，保持轻量）
 # playact2-logger = { path = "crates/playact2-logger", features = ["sqlite"] }
@@ -1931,6 +1933,7 @@ runtime.block_on(async {
 | [`load_config`](../crates/playact2-config/examples/load_config.rs) | `playact2-config` · `cargo run -p playact2-config --example load_config` | JSON 多树文档、Factory 实例化、YAML 写出 |
 | [`script_nodes`](../crates/playact2-script/examples/script_nodes.rs) | `playact2-script` · `cargo run -p playact2-script --example script_nodes` | `Script`/`ScriptCondition`、枚举表、黑板写入 |
 | [`monitor_server`](../crates/playact2-monitor/examples/monitor_server.rs) | `playact2-monitor` · `cargo run -p playact2-monitor --example monitor_server` | 监控观察者、录制、WebSocket 服务与优雅关闭 |
+| [`multi_agents`](../crates/playact2-visualizer-multi/examples/multi_agents.rs) | `playact2-visualizer-multi` · `cargo run -p playact2-visualizer-multi --example multi_agents` | 多树/多实例浏览器可视化：commander 与两个同定义 scout 实例、实例切换与运行期实例移除 |
 | [`jsonl_and_stats`](../crates/playact2-logger/examples/jsonl_and_stats.rs) | `playact2-logger` · `cargo run -p playact2-logger --example jsonl_and_stats` | JSON Lines 日志、统计观察者、`LogReplay` |
 
 一次性编译检查全部示例：

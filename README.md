@@ -98,6 +98,7 @@ See the [usage guide](docs/usage.md) for the full walkthrough.
 | `playact2-tracing` | `tracing`-based Observer (tick span and structured events) | [crates/playact2-tracing/README.md](crates/playact2-tracing/README.md) |
 | `playact2-graphviz` | Graphviz (DOT) export Observer | [crates/playact2-graphviz/README.md](crates/playact2-graphviz/README.md) |
 | `playact2-visualizer` | Live tree visualizer Observer (terminal, interactive HTML file, browser WebSocket; feature-gated) | [crates/playact2-visualizer/README.md](crates/playact2-visualizer/README.md) |
+| `playact2-visualizer-multi` | Multi-tree/multi-instance browser visualizer Observer (single WebSocket server with instance selector) | [crates/playact2-visualizer-multi/README.md](crates/playact2-visualizer-multi/README.md) |
 
 ## Documentation and examples
 
@@ -122,6 +123,7 @@ Common examples (run from the repository root):
 | Nested subtrees (code) | `cargo run -p playact2 --example nested_subtree` | Pure-Rust three-level `SubTreeRef` nesting, model default ports, layer-by-layer remapping |
 | Graphviz export preview | `cargo run -p playact2-graphviz --example preview` | Writes and prints a DOT graph of the 27-node tactical showcase with unified ellipse nodes and live state fill colors |
 | Visualizer preview | `cargo run -p playact2-visualizer --features browser --example preview` | Interactive dark graph over WebSocket (and terminal/file backends) ticking the same 27-node showcase; swap `browser` for `terminal` or `file` |
+| Multi-tree visualizer preview | `cargo run -p playact2-visualizer-multi --example multi_agents` | Three live instances (27-node commander plus two same-definition scouts with phase offsets), interactive instance selector and mid-run instance removal |
 
 ## Intentional differences from upstream
 

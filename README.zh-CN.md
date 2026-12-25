@@ -98,6 +98,7 @@ fn main() -> Result<(), Error> {
 | `playact2-tracing` | 基于 `tracing` 的 Observer（tick span 与结构化事件） | [crates/playact2-tracing/README.zh-CN.md](crates/playact2-tracing/README.zh-CN.md) |
 | `playact2-graphviz` | Graphviz（DOT）导出 Observer | [crates/playact2-graphviz/README.zh-CN.md](crates/playact2-graphviz/README.zh-CN.md) |
 | `playact2-visualizer` | 实时树可视化 Observer（终端 / 交互式 HTML 文件 / 浏览器 WebSocket，feature 控制） | [crates/playact2-visualizer/README.zh-CN.md](crates/playact2-visualizer/README.zh-CN.md) |
+| `playact2-visualizer-multi` | 多树/多实例浏览器可视化 Observer（单 WebSocket 服务 + 实例选择器） | [crates/playact2-visualizer-multi/README.zh-CN.md](crates/playact2-visualizer-multi/README.zh-CN.md) |
 
 ## 文档与示例
 
@@ -122,6 +123,7 @@ fn main() -> Result<(), Error> {
 | 嵌套子树（代码） | `cargo run -p playact2 --example nested_subtree` | 纯 Rust `SubTreeRef` 三层嵌套、模型默认端口、逐层复合重映射 |
 | Graphviz 导出预览 | `cargo run -p playact2-graphviz --example preview` | 写出并打印 27 节点战术展示树的 DOT 图，统一椭圆节点与实时状态填充色 |
 | 可视化预览 | `cargo run -p playact2-visualizer --features browser --example preview` | 通过 WebSocket 推送交互式深色图谱（另支持 terminal/file），持续 tick 同一棵 27 节点展示树 |
+| 多树可视化预览 | `cargo run -p playact2-visualizer-multi --example multi_agents` | 三个实时实例（27 节点 commander + 两个同定义不同相位的 scout）、实例切换与运行期实例移除 |
 
 ## 与上游的主要差异（有意改进）
 

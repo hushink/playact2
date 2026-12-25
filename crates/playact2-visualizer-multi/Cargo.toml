@@ -1,0 +1,14 @@
+[package]
+name = "playact2-visualizer-multi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Multi-tree browser visualizer observer for playact2"
+
+[dependencies]
+playact2 = { version = "0.0.10", path = "../playact2" }
+serde_json.workspace = true
+tungstenite.workspace = true
