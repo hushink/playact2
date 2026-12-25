@@ -6,8 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::api::blackboard::BlackboardSnapshot;
+use crate::api::loader::PortValueDef;
 use crate::api::manifest::NodeKind;
 use crate::api::node::NodeId;
+use crate::api::port::PortDirection;
 use crate::api::status::{NodeState, Status};
 use crate::api::value::ValueView;
 
@@ -112,6 +115,35 @@ pub trait Observer {
     /// Receives the current tree snapshot when the tree is built, when an observer is added at runtime,
     /// or when `Tree::broadcast_tree_snapshot` is called (ignored by default).
     fn on_tree_snapshot(&mut self, _snapshot: &TreeSnapshot) {}
+
+    /// Receives static structure metadata (tree ID, node registration names, raw port values, and hierarchy)
+    /// when the tree is built, when an observer is added at runtime, or when `Tree::broadcast_tree_snapshot`
+    /// is called (ignored by default).
+    fn on_tree_structure(&mut self, _metadata: &TreeMetadataSnapshot) {}
+
+    /// Whether this observer wants resolved port values captured for each tick (false by default).
+    /// When no observer requests capture, port reads/writes do not allocate or record values.
+    fn wants_port_values(&self) -> bool {
+        false
+    }
+
+    /// Receives the resolved port values recorded during the latest tree tick (ignored by default).
+    fn on_port_values(&mut self, _update: &TreePortValuesSnapshot) {}
+
+    /// Receives the current blackboard snapshot when the tree is built, when an observer is added at
+    /// runtime, or when `Tree::broadcast_tree_snapshot` is called (ignored by default).
+    fn on_blackboard_snapshot(&mut self, _snapshot: &BlackboardSnapshot) {}
+
+    /// Called for script execution checkpoints (line/column) reported by the active node; observers
+    /// may block (e.g. breakpoints) or return an error to abort the script (ignored by default).
+    fn on_script_breakpoint(
+        &mut self,
+        _node: NodeId,
+        _line: usize,
+        _column: Option<usize>,
+    ) -> Result<(), crate::api::NodeError> {
+        Ok(())
+    }
 
     /// Flushes buffers (no-op by default).
     fn flush(&mut self) {}
@@ -296,4 +328,56 @@ pub struct NodeSnapshot {
 pub struct TreeSnapshot {
     pub root: NodeId,
     pub nodes: Vec<NodeSnapshot>,
+}
+
+/// Static structure/definition metadata for one runtime node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeMetadataSnapshot {
+    pub id: NodeId,
+    pub name: String,
+    pub full_path: String,
+    pub kind: NodeKind,
+    pub registration_name: Option<String>,
+    pub ports: Vec<PortValueDef>,
+    pub children: Vec<NodeId>,
+}
+
+/// Static structure/definition metadata of the whole tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeMetadataSnapshot {
+    pub tree_id: Option<String>,
+    pub root: NodeId,
+    pub nodes: Vec<NodeMetadataSnapshot>,
+}
+
+/// Origin of a resolved port value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PortValueSource {
+    Blackboard,
+    Default,
+    Written,
+}
+
+/// A strongly typed port value resolved during a node's `tick` (last read/write per port in that tick).
+#[derive(Debug, Clone)]
+pub struct ResolvedPortValue {
+    pub node: NodeId,
+    /// Logical port name (unaffected by pointer remapping).
+    pub port: String,
+    /// Blackboard key currently bound to the port.
+    pub key: String,
+    pub direction: PortDirection,
+    pub type_name: String,
+    pub value: ValueView,
+    pub source: PortValueSource,
+    pub tick_seq: u64,
+}
+
+/// Resolved port values recorded during one tree tick.
+#[derive(Debug, Clone)]
+pub struct TreePortValuesSnapshot {
+    pub tree_id: Option<String>,
+    pub tick_seq: u64,
+    /// One entry per port accessed during the tick, keyed by `(node, port)` in arena/name order.
+    pub values: Vec<ResolvedPortValue>,
 }

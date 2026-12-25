@@ -6,6 +6,7 @@ use crate::api::blackboard::BlackboardSubscription;
 use crate::api::error::{Error, PortError};
 use crate::api::key::Key;
 use crate::api::node::NodeContext;
+use crate::api::observer::PortValueSource;
 use crate::api::value::ValueView;
 
 /// Port direction.
@@ -129,6 +130,7 @@ impl_port_value_via_parse!(
 /// ```
 pub struct Input<T: Clone + Send + Sync + 'static> {
     key: Key<T>,
+    logical_name: String,
     required: bool,
     default: Option<T>,
     default_error: Option<String>,
@@ -140,13 +142,31 @@ type PortParser<T> = fn(&str) -> Result<T, String>;
 impl<T: Clone + Send + Sync + 'static> Input<T> {
     /// Creates a required input port (no default value).
     pub fn new(key: Key<T>) -> Self {
+        let logical_name = key.name().to_string();
         Self {
             key,
+            logical_name,
             required: true,
             default: None,
             default_error: None,
             parser: None,
         }
+    }
+
+    /// Sets the logical port name used when reporting resolved port values (defaults to the key name).
+    pub fn with_logical_name(mut self, name: impl Into<String>) -> Self {
+        self.logical_name = name.into();
+        self
+    }
+
+    /// Sets the logical port name used when reporting resolved port values.
+    pub fn set_logical_name(&mut self, name: impl Into<String>) {
+        self.logical_name = name.into();
+    }
+
+    /// Logical port name (unaffected by pointer remapping).
+    pub fn logical_name(&self) -> &str {
+        &self.logical_name
     }
 
     /// Sets the text parser used when the bound blackboard entry holds a `String` (upstream
@@ -161,9 +181,13 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
         self.parser = Some(parser);
     }
 
-    fn read_blackboard(&self, ctx: &dyn NodeContext) -> Result<Option<T>, Error> {
+    fn read_blackboard(
+        &self,
+        ctx: &dyn NodeContext,
+    ) -> Result<Option<(T, PortValueSource)>, Error> {
         match ctx.blackboard().get(&self.key) {
-            Ok(value) => Ok(value),
+            Ok(Some(value)) => Ok(Some((value, PortValueSource::Blackboard))),
+            Ok(None) => Ok(None),
             Err(err) => {
                 let Some(converted) = ctx
                     .blackboard()
@@ -172,13 +196,33 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
                 else {
                     return Err(err.into());
                 };
-                converted.map(Some).map_err(|message| {
-                    Error::from(PortError::ParseFailed {
-                        port: self.key.name().to_string(),
-                        message,
+                converted
+                    .map(|value| Some((value, PortValueSource::Blackboard)))
+                    .map_err(|message| {
+                        Error::from(PortError::ParseFailed {
+                            port: self.key.name().to_string(),
+                            message,
+                        })
                     })
-                })
             }
+        }
+    }
+
+    fn record_resolved(
+        &self,
+        ctx: &dyn NodeContext,
+        direction: PortDirection,
+        value: &T,
+        source: PortValueSource,
+    ) {
+        if ctx.port_capture_enabled() {
+            ctx.record_resolved_port(
+                &self.logical_name,
+                self.key.name(),
+                direction,
+                ValueView::new(value.clone()),
+                source,
+            );
         }
     }
 
@@ -265,39 +309,56 @@ impl<T: Clone + Send + Sync + 'static> Input<T> {
     /// A blackboard entry holding a `String` is converted through the parser (built-in numeric/`bool`
     /// types convert automatically; other types need `with_parser` / manifest `PortValue`).
     pub fn get(&self, ctx: &dyn NodeContext) -> Result<T, Error> {
-        if let Some(value) = self.read_blackboard(ctx)? {
-            return Ok(value);
-        }
-        if let Some(default) = &self.default {
-            return Ok(default.clone());
-        }
-        if let Some(err) = self.default_error() {
+        self.get_with_direction(ctx, PortDirection::Input)
+    }
+
+    pub(crate) fn get_with_direction(
+        &self,
+        ctx: &dyn NodeContext,
+        direction: PortDirection,
+    ) -> Result<T, Error> {
+        let (value, source) = if let Some(found) = self.read_blackboard(ctx)? {
+            found
+        } else if let Some(default) = &self.default {
+            (default.clone(), PortValueSource::Default)
+        } else if let Some(err) = self.default_error() {
             return Err(err);
-        }
-        Err(PortError::MissingValue {
-            port: self.key.name().to_string(),
-        }
-        .into())
+        } else {
+            return Err(PortError::MissingValue {
+                port: self.key.name().to_string(),
+            }
+            .into());
+        };
+        self.record_resolved(ctx, direction, &value, source);
+        Ok(value)
     }
 
     /// Reads an optional value: value/default -> `Some`; absent and optional -> `None`; absent and required -> `MissingRequired`.
     pub fn get_optional(&self, ctx: &dyn NodeContext) -> Result<Option<T>, Error> {
-        if let Some(value) = self.read_blackboard(ctx)? {
-            return Ok(Some(value));
-        }
-        if let Some(default) = &self.default {
-            return Ok(Some(default.clone()));
-        }
-        if let Some(err) = self.default_error() {
+        self.get_optional_with_direction(ctx, PortDirection::Input)
+    }
+
+    pub(crate) fn get_optional_with_direction(
+        &self,
+        ctx: &dyn NodeContext,
+        direction: PortDirection,
+    ) -> Result<Option<T>, Error> {
+        let (value, source) = if let Some(found) = self.read_blackboard(ctx)? {
+            found
+        } else if let Some(default) = &self.default {
+            (default.clone(), PortValueSource::Default)
+        } else if let Some(err) = self.default_error() {
             return Err(err);
-        }
-        if self.required {
+        } else if self.required {
             return Err(PortError::MissingRequired {
                 port: self.key.name().to_string(),
             }
             .into());
-        }
-        Ok(None)
+        } else {
+            return Ok(None);
+        };
+        self.record_resolved(ctx, direction, &value, source);
+        Ok(Some(value))
     }
 }
 
@@ -316,16 +377,35 @@ impl<T: Clone + Send + Sync + 'static> fmt::Debug for Input<T> {
 /// Strongly typed output port.
 pub struct Output<T: Clone + Send + Sync + 'static> {
     key: Key<T>,
+    logical_name: String,
     required: bool,
 }
 
 impl<T: Clone + Send + Sync + 'static> Output<T> {
     /// Creates a required output port.
     pub fn new(key: Key<T>) -> Self {
+        let logical_name = key.name().to_string();
         Self {
             key,
+            logical_name,
             required: true,
         }
+    }
+
+    /// Sets the logical port name used when reporting resolved port values (defaults to the key name).
+    pub fn with_logical_name(mut self, name: impl Into<String>) -> Self {
+        self.logical_name = name.into();
+        self
+    }
+
+    /// Sets the logical port name used when reporting resolved port values.
+    pub fn set_logical_name(&mut self, name: impl Into<String>) {
+        self.logical_name = name.into();
+    }
+
+    /// Logical port name (unaffected by pointer remapping).
+    pub fn logical_name(&self) -> &str {
+        &self.logical_name
     }
 
     /// Marks the port as optional.
@@ -347,9 +427,26 @@ impl<T: Clone + Send + Sync + 'static> Output<T> {
         self.key = key;
     }
 
+    fn write(&self, ctx: &mut dyn NodeContext, value: T) -> Result<(), Error> {
+        ctx.blackboard_mut().set(&self.key, value)?;
+        Ok(())
+    }
+
     /// Writes to the blackboard and emits a `BlackboardChanged(Written)` observer event.
     pub fn set(&self, ctx: &mut dyn NodeContext, value: T) -> Result<(), Error> {
-        ctx.blackboard_mut().set(&self.key, value)?;
+        let captured = ctx
+            .port_capture_enabled()
+            .then(|| ValueView::new(value.clone()));
+        self.write(ctx, value)?;
+        if let Some(view) = captured {
+            ctx.record_resolved_port(
+                &self.logical_name,
+                self.key.name(),
+                PortDirection::Output,
+                view,
+                PortValueSource::Written,
+            );
+        }
         Ok(())
     }
 }
@@ -416,6 +513,26 @@ impl<T: Clone + Send + Sync + 'static> InOut<T> {
         self.output.set_key(key);
     }
 
+    /// Sets the logical port name used when reporting resolved port values.
+    pub fn with_logical_name(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        self.input.set_logical_name(name.clone());
+        self.output.set_logical_name(name);
+        self
+    }
+
+    /// Sets the logical port name used when reporting resolved port values.
+    pub fn set_logical_name(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        self.input.set_logical_name(name.clone());
+        self.output.set_logical_name(name);
+    }
+
+    /// Logical port name (unaffected by pointer remapping).
+    pub fn logical_name(&self) -> &str {
+        self.input.logical_name()
+    }
+
     /// Sets the default value.
     pub fn set_default(&mut self, value: T) {
         self.input.set_default(value);
@@ -441,16 +558,30 @@ impl<T: Clone + Send + Sync + 'static> InOut<T> {
     }
 
     pub fn get(&self, ctx: &dyn NodeContext) -> Result<T, Error> {
-        self.input.get(ctx)
+        self.input.get_with_direction(ctx, PortDirection::InOut)
     }
 
     pub fn get_optional(&self, ctx: &dyn NodeContext) -> Result<Option<T>, Error> {
-        self.input.get_optional(ctx)
+        self.input
+            .get_optional_with_direction(ctx, PortDirection::InOut)
     }
 
     /// Writes to the blackboard and emits an observer event.
     pub fn set(&self, ctx: &mut dyn NodeContext, value: T) -> Result<(), Error> {
-        self.output.set(ctx, value)
+        let captured = ctx
+            .port_capture_enabled()
+            .then(|| ValueView::new(value.clone()));
+        self.output.write(ctx, value)?;
+        if let Some(view) = captured {
+            ctx.record_resolved_port(
+                self.input.logical_name(),
+                self.input.key().name(),
+                PortDirection::InOut,
+                view,
+                PortValueSource::Written,
+            );
+        }
+        Ok(())
     }
 
     /// Reads the current value, applies `update` to it, then writes the result back to the

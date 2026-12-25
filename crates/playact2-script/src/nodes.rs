@@ -8,7 +8,8 @@ use playact2::{
     port_value, required_port_value, resolve_port_pointer, validate_ports,
 };
 
-use crate::{BlackboardEnv, Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
+use crate::env::NodeScriptEnv;
+use crate::{Script, ScriptEnums, ScriptError, ScriptFunctions, ScriptValue};
 
 pub(crate) fn run_script(
     script: &Script,
@@ -16,13 +17,7 @@ pub(crate) fn run_script(
     enums: Option<&ScriptEnums>,
     functions: Option<&Arc<ScriptFunctions>>,
 ) -> Result<ScriptValue, NodeError> {
-    let mut env = match enums {
-        Some(enums) => BlackboardEnv::with_enums_from_guard(ctx.blackboard_mut(), enums),
-        None => BlackboardEnv::from_guard(ctx.blackboard_mut()),
-    };
-    if let Some(functions) = functions {
-        env = env.with_functions(Arc::clone(functions));
-    }
+    let mut env = NodeScriptEnv::new(ctx, enums, functions.cloned());
     script
         .eval(&mut env)
         .map_err(|error| NodeError::new(format!("script error: {error}")))

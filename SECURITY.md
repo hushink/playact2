@@ -16,8 +16,8 @@ branch and subsequent releases.
 
 ## Security model notes
 
-- The core library performs no network I/O; the monitor server requires a token on
-  non-loopback addresses and supports TLS/mTLS and Origin checks.
+- The core library performs no network I/O; the monitor server requires a static token or
+  custom authenticator on non-loopback addresses and supports TLS/mTLS and Origin checks.
 - XML/config/script loaders bound input size, nesting depth, and token/node counts; `<include>`
   is confined to the configured base directory.
 - Log and replay file reads are size-bounded and writes are atomic to avoid truncation.

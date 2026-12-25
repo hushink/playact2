@@ -321,8 +321,9 @@ impl Factory {
         F: FnOnce(TreeBuilder) -> TreeBuilder,
     {
         let root = self.build_definition(&def.root)?;
-        let mut tree = configure(TreeBuilder::new()).build(root)?;
-        tree.tree_id = Some(def.id.clone());
+        let tree = configure(TreeBuilder::new())
+            .named(def.id.clone())
+            .build(root)?;
         Ok(tree)
     }
 }

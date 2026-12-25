@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::OnceLock;
 
+use rhai::debugger::{BreakPoint, DebuggerCommand, DebuggerEvent};
 use rhai::{
     AST, Dynamic, Engine, EvalAltResult, ImmutableString, OptimizationLevel, Position, Scope,
 };
@@ -64,6 +65,7 @@ const KEYWORDS: &[&str] = &[
 pub struct Script {
     ast: AST,
     identifiers: Vec<String>,
+    line_count: usize,
 }
 
 impl fmt::Debug for Script {
@@ -91,18 +93,21 @@ impl Script {
         // symbol, so strip the prefix from identifier tokens before compiling.
         let rewritten = rewrite_at_identifiers(source);
         let source = rewritten.as_str();
+        let line_count = source.lines().count().max(1);
         let ast = engine()
             .compile(source)
             .map_err(|error| ScriptError::parse(error.to_string()))?;
         Ok(Self {
             ast,
             identifiers: scan_identifiers(source),
+            line_count,
         })
     }
 
     /// Executes the script in the variable/function environment and returns the script's value.
     pub fn eval(&self, env: &mut dyn ScriptEnv) -> Result<ScriptValue, ScriptError> {
         let _guard = EnvGuard::push(env);
+        let _lines = LineCountGuard::push(self.line_count);
 
         let mut scope = Scope::new();
         let mut initial = HashMap::new();
@@ -419,7 +424,61 @@ fn build_engine() -> Engine {
         }
     });
 
+    #[allow(deprecated)]
+    engine.register_debugger(
+        |_engine, mut dbg| {
+            let line_count = current_script_lines().min(u16::MAX as usize);
+            for line in 1..=line_count {
+                dbg.break_points_mut().push(BreakPoint::AtPosition {
+                    source: None,
+                    pos: Position::new(line as u16, 0),
+                    enabled: true,
+                });
+            }
+            dbg
+        },
+        |_context, event, _node, _source, pos| {
+            if matches!(event, DebuggerEvent::BreakPoint(_))
+                && let Some(line) = pos.line()
+            {
+                let column = pos.position().map(|position| position.saturating_sub(1));
+                if let Some(Err(error)) = with_env(|env| env.script_breakpoint(line, column)) {
+                    return Err(Box::new(EvalAltResult::ErrorRuntime(
+                        Dynamic::from(error.to_string()),
+                        pos,
+                    )));
+                }
+            }
+            Ok(DebuggerCommand::Continue)
+        },
+    );
+
     engine
+}
+
+thread_local! {
+    static SCRIPT_LINE_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+fn current_script_lines() -> usize {
+    SCRIPT_LINE_STACK.with(|stack| stack.borrow().last().copied().unwrap_or(0))
+}
+
+struct LineCountGuard;
+
+impl LineCountGuard {
+    fn push(lines: usize) -> Self {
+        SCRIPT_LINE_STACK.with(|stack| stack.borrow_mut().push(lines));
+        Self
+    }
+}
+
+impl Drop for LineCountGuard {
+    fn drop(&mut self) {
+        SCRIPT_LINE_STACK.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -45,6 +45,7 @@ Workspace 中各 crate 的职责：
 | `playact2-script` | 脚本表达式、脚本节点、脚本前后置条件、`TestNode` |
 | `playact2-monitor` | 自有监控协议（WebSocket + JSON，`protocol_version = 1`），含多树选择 |
 | `playact2-tokio` | 可选 tokio 桥接节点（`tokio_task` / `tokio_action`）：显式 runtime `Handle`、generation 防旧结果进度、取消 |
+| `playact2-runtime-xml` | 运行时树实时 XML 观察者（`RuntimeXmlObserver`）与可加载定义导出 |
 | `playact2-lint` | XML linter（`lint_xml` / `Linter` + CLI），提供语义、结构与风格诊断 |
 | `playact2-logger` | JSON Lines 事件日志、统计观察者、审计/回放与可选 SQLite 日志器 |
 
@@ -380,6 +381,9 @@ impl Observer for AuditObserver {
 - `TreeBuilder::with_observer` 可多次调用；`Tree::add_observer` / `remove_observer` 支持运行期追加与移除。
 - `on_event` 仍兼容旧实现；`on_event_with_meta` 默认转发到 `on_event`。
 - `ObserverEvent::BlackboardChanged(BlackboardChange { key, kind })` 由受控黑板写入自动发出（见 5.1）：`kind` 为 `Written(ValueView)` 或 `Removed`；key 规范化（`@key` → `key`）；失败或空操作不发事件；所有写入路径共享这一发射点。
+- `Observer::on_tree_structure(&TreeMetadataSnapshot)` 在建树、运行期 `add_observer` 与 `broadcast_tree_snapshot` 时接收静态结构元数据（树 ID、每个节点的 `registration_name`、原始 `ports`、`children`）；`Tree::tree_metadata_snapshot()` 提供相同数据。可与 `TreeSnapshot`/事件结合用于实时 XML 或工具；`playact2-runtime-xml` crate 提供 `RuntimeXmlObserver`（`render_xml()` 输出带 `_state`/`_id` 属性的行为树风格实时 XML，`tree_definition()` / `render_definition_xml()` 输出可加载 XML）。
+- `Observer::wants_port_values()` / `on_port_values(&TreePortValuesSnapshot)` 可按需开启端口解析值采集：每个 tick 通过 `Input`/`Output`/`InOut` 实际读写的强类型结果记录为 `ResolvedPortValue { node, port, key, direction, type_name, value, source, tick_seq }`。默认关闭（没有观察者返回 `true` 时不做克隆/分配）；`port` 是逻辑端口声明名（指针重映射后仍保留），`key` 是实际绑定的黑板 key，`source` 为 `Blackboard` / `Default` / `Written`；同一 `(node, port)` 记录本 tick 最后一次读写结果，错误 tick 路径也会回调。
+- `Observer::on_blackboard_snapshot(&BlackboardSnapshot)` 在建树、运行期 `add_observer` 与 `broadcast_tree_snapshot` 时接收当前黑板快照；`Observer::on_script_breakpoint(node, line, column)` 接收脚本检查点（默认空实现，返回 `Err` 会中止脚本；`MonitorObserver` 用它实现 `script_line` 断点暂停）。`NodeContext::script_breakpoint(line, column)` 为默认空实现，供脚本适配器上报行检查点。
 
 ### 5.3 运行期 Guard / Hook
 
@@ -1441,7 +1445,30 @@ tokio::spawn(server.run_with_shutdown(shutdown_future));
     "condition": { "kind": "node_state", "node": 2, "state": "success" } } }
 ```
 
-每次成功的黑板写入——包括 `blackboard_mut()` 守卫、端口、内置节点、脚本写入、monitor 在线编辑与 `Tree` 黑板方法——都会发出 `BlackboardChanged`，因此挂载观察者后 monitor 镜像会跟踪所有写入；`set_blackboard_snapshot` 仍适用于挂载前已存在的条目（或未从建树时开始观察的场景）。`MonitorObserver` 还会通过 `Observer::on_tree_snapshot` 自动发布初始/刷新后的树快照，因此从建树时开始观察的树无需手动调用 `monitor.set_tree_snapshot(...)`。
+每次成功的黑板写入——包括 `blackboard_mut()` 守卫、端口、内置节点、脚本写入、monitor 在线编辑与 `Tree` 黑板方法——都会发出 `BlackboardChanged`，因此挂载观察者后 monitor 镜像会跟踪所有写入。`MonitorObserver` 还会通过 `Observer::on_tree_snapshot` 自动发布初始/刷新后的树快照、通过 `Observer::on_tree_structure` 发布静态结构元数据、通过 `Observer::on_blackboard_snapshot` 发布初始/运行期黑板快照，因此从建树时开始观察的树无需手动调用 `set_tree_snapshot` / `set_blackboard_snapshot`（保留兼容）。
+
+**端口解析值（由客户端订阅）**：服务器额外声明 `tree_metadata` 与 `resolved_ports` 能力，外部 GUI 显式订阅后才会收到数据，宿主不向未订阅客户端推送：
+
+```json
+{ "protocol_version": 1, "message": { "type": "get_tree_metadata" } }
+{ "protocol_version": 1, "message": { "type": "subscribe_port_values", "enabled": true } }
+```
+
+- `get_tree_metadata` → `tree_metadata { tree_id?, root, nodes: [{id, name, full_path, kind, registration_name?, ports: [{port, value}]}] }`（尚无元数据返回 `metadata_unavailable`；`MonitorObserver::on_tree_structure` 会自动发布）。
+- `subscribe_port_values { enabled: true }` → `port_values_subscription { enabled: true }` + `port_values_snapshot { values }`（当前完整镜像），之后每个 tick 推送 `port_values { values }` 增量；`enabled: false` 停止推送，连接断开自动释放订阅。
+- 每条值结构为 `{ node, port, key, direction: "input"|"output"|"in_out", value: { type_name, value? }, source: "blackboard"|"default"|"written", tick_seq }`；`port` 是逻辑端口名，`key` 是实际绑定的黑板 key；自定义类型通过已注册的 `MonitorValueCodec` 编码（未注册时只有 `type_name`、无 `value`）。
+- 只要挂载了 `MonitorObserver`，端口值采集就持续开启，即使当前没有客户端订阅：外部 GUI 随时可以连接并订阅，并在 `port_values_snapshot` 中立即拿到最新值。订阅只控制每 tick 的 `port_values` 推送，不会关闭或开启采集；其他观察者需通过 `Observer::wants_port_values()` 主动开启。
+- 端口值反映每个 tick 最后一次实际端口读写（未读取的端口不出现；镜像保留最近值与 `tick_seq` 供前端判断陈旧）。慢客户端会收到 `port_values_lagged` 后跟随一份新的 `port_values_snapshot`。多树服务器执行 `select_tree` 时，若订阅处于开启状态会自动切换到新树并推送其快照；从不订阅的旧客户端不会收到任何新消息，现有 protocol version 1 客户端行为保持不变。
+
+其余监控能力（全部按需启用、对 protocol version 1 增量兼容）：
+
+- **节点模型**：`monitor.set_node_models(factory.node_models())`，客户端 `get_node_models` → `node_models { models }`，包含端口声明方向/类型/默认值/描述；GUI 可用节点的 `registration_name` 关联模型展示未读取端口。
+- **端口值录制/回放**：`start_recording()` 同时录制端口解析值；`monitor.recorded_port_values()` / `get_port_values_recording` 返回 `RecordedPortValues { elapsed_us, tick_seq, values }`；`monitor.replay_port_values()` / `PortValuesReplayState` 按 `(node, port)` 累积最新值，不改变现有 `AuditRecording` / `ReplayState`。
+- **XML / 定义导出**：注册 `monitor.set_runtime_xml_provider(...)`（如包装 `RuntimeXmlObserver::render_xml()`）与 `monitor.set_tree_definition_provider(...)`（如 `render_definition_xml()`）；`get_runtime_xml` → `runtime_xml { xml }`、`get_tree_definition` → `tree_definition { xml }`；未配置返回 `runtime_xml_unavailable` / `tree_definition_unavailable`，provider 失败返回对应 `*_error`。
+- **端口值断点**：`BreakpointCondition::PortValue { node?, port, type_name?, value? }` 在 tick 结束时求值；命中置 `paused` 并广播 `port_value_breakpoint_hit`（暂停下一个 tick）。
+- **端口值过滤/节流**：`set_port_value_filter { nodes?, ports?, min_interval_ms? }` → `port_value_filter` 确认 + 过滤后快照；增量按连接过滤并按 `(node, port)` 在间隔边界合并；`get_port_values` 按需拉取过滤后快照。
+- **脚本行断点**：`BreakpointCondition::ScriptLine { node?, line, column? }` 通过 `NodeContext::script_breakpoint` / `Observer::on_script_breakpoint`（Rhai debugger 行断点）暂停在脚本求值中，广播 `script_breakpoint_hit`；`resume`/`step` 继续（期间排队命令在下一个 tick 边界应用）。
+- **在线树替换**：`monitor.set_tree_rebuilder(|xml| { /* 解析 XML 并构建 Tree */ })`；客户端发送 `replace_tree_definition { request_id?, xml, preserve_blackboard }`，在宿主 tick 边界（`before_tick` / `apply_pending_commands`）原子替换并返回 `command_result { key: "tree" }`，成功时刷新快照/元数据/黑板/端口值镜像。
 
 多树观测：`MultiMonitor` 为每个命名树维护独立的 `Monitor`（节点 ID、黑板、控制状态、录制与事件流相互隔离）。为每棵树挂载 `multi.observer(name)`，并通过 `MonitorServer::bind_multi` 在单个端点服务所有树：
 
@@ -1466,6 +1493,7 @@ let server = MonitorServer::bind_multi(MonitorServerConfig::loopback(1667), mult
 
 - **录制/回放**：`monitor.start_recording()` / `stop_recording()` / `recorded_events()`；
   `Monitor::set_recording_limit(Some(n))` 限制事件数；`playact2_monitor::Replay` 支持离线回放与 JSON 持久化。
+  同一录制会话中的端口解析值更新可通过 `monitor.recorded_port_values()` / `replay_port_values()` 与协议 `get_port_values_recording` 获取。
 - **审计录制**：`monitor.audit_recording()` 返回 `AuditRecording`（初始树/黑板快照 + 每条带
   `elapsed_us`/`tick_duration_us` 的事件 + 暂停/恢复/单步/断点/黑板编辑/halt 等控制命令审计）；
   `AuditReplay` 可从初始快照完整回放；协议提供 `get_audit_recording` 与 `set_event_timestamps`
@@ -1474,7 +1502,8 @@ let server = MonitorServer::bind_multi(MonitorServerConfig::loopback(1667), mult
   `with_handshake_timeout(duration)` 限制整个 TLS / WebSocket / `Hello` 握手时间（默认 10 秒，
   非零下限 1ms）；发送路径带 10 秒写超时。
 - **自定义类型编解码**：实现 `MonitorValueCodec`，或 `monitor.register_json_value_codec::<T>()`；`MonitorValueCodec::set_in_blackboard` 接收 `&mut BlackboardMut<'_>` 并通过守卫写入（由守卫发出事件；返回值仅用于未挂载观察者时的本地镜像回退）。
-- **服务器安全**：默认 loopback；非 loopback 必须提供 token；默认拒绝带 `Origin` 头的跨站
+- **服务器安全**：默认 loopback；非 loopback 必须提供静态 token 或自定义鉴权（`MonitorServerConfig::new_with_authenticator(addr, auth)` / `with_authenticator(auth)`）。`MonitorAuthenticator` 在 `hello` 后收到 `MonitorAuthRequest { remote_addr, path, query, headers, token }`（提供大小写不敏感的 `header(name)` 与 `query_param(name)` 辅助方法），返回 `Ok(())` 放行或 `Err(message)` → `unauthorized` 并关闭连接；配置自定义鉴权后由其替换静态 token 校验（仍可读取 `hello` token）。
+  **自定义端口**：`MonitorServerConfig::loopback(port)` / `new(addr, token)` 使用指定端口，任意配置都可通过 `config.port()` / `config.with_port(port)` 读取或修改端口（`0` 表示由操作系统分配，启动后通过 `server.local_addr()` 获取实际端口）。默认拒绝带 `Origin` 头的跨站
   WebSocket 请求，需要浏览器接入时用 `with_allowed_origins([...])` 显式放行；默认最大 64 个并发连接
   （`with_max_connections`）、单条入站消息最大 1 MiB（`with_max_message_size`）；断点与待处理命令队列
   均有上限；可选 TLS（`wss://`）：`with_tls_pem(...)` / `with_tls_files(cert, key)`，以及 mTLS：

@@ -1,0 +1,16 @@
+[package]
+name = "playact2-runtime-xml"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Live XML observer for playact2 runtime trees: maps structure and state to XML nodes and exportable TreeDefinitions"
+
+[dependencies]
+playact2 = { version = "0.0.9", path = "../playact2" }
+playact2-xml = { version = "0.0.9", path = "../playact2-xml" }
+
+[dev-dependencies]
+roxmltree.workspace = true

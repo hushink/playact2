@@ -1,6 +1,7 @@
 //! Behavior tree instances and the public runtime entry points.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,11 +11,14 @@ use std::time::{Duration, Instant};
 use crate::api::{
     Blackboard, BlackboardError, BlackboardMut, BlackboardSnapshot, BuildError, Clock, Error,
     EventMeta, Executor, Guard, GuardId, Hook, HookId, Key, LoaderError, NodeDef, NodeDefKind,
-    NodeId, NodeKind, NodeSnapshot, NodeState, NodeStateChange, Observer, ObserverEvent,
-    ObserverId, PortValueDef, StatusSubscription, TickMonitorInfo, TreeDefinition, TreeSnapshot,
+    NodeId, NodeKind, NodeMetadataSnapshot, NodeSnapshot, NodeState, NodeStateChange, Observer,
+    ObserverEvent, ObserverId, PortValueDef, ResolvedPortValue, StatusSubscription,
+    TickMonitorInfo, TreeDefinition, TreeMetadataSnapshot, TreePortValuesSnapshot, TreeSnapshot,
     WakeUpSignal,
 };
-use crate::runtime::engine::{Runtime, Slot, emit_with_meta, execute_tick, halt_node};
+use crate::runtime::engine::{
+    PortValueCollector, Runtime, Slot, emit_with_meta, execute_tick, halt_node,
+};
 
 /// A built behavior tree runtime.
 pub struct Tree {
@@ -153,7 +157,11 @@ impl Tree {
     pub fn add_observer(&mut self, mut observer: Box<dyn Observer>) -> ObserverId {
         self.prune_inactive_observers();
         let snapshot = self.tree_snapshot();
+        let metadata = self.tree_metadata_snapshot();
+        let blackboard = self.blackboard_snapshot();
         observer.on_tree_snapshot(&snapshot);
+        observer.on_tree_structure(&metadata);
+        observer.on_blackboard_snapshot(&blackboard);
         let id = ObserverId::new(self.next_observer_id);
         self.next_observer_id += 1;
         self.observers.push(observer);
@@ -513,7 +521,12 @@ impl Tree {
             &start_meta,
         );
         let started_at = self.started_at;
-        match execute_tick(
+        let capture_ports = self
+            .observers
+            .iter()
+            .any(|observer| observer.wants_port_values());
+        let port_values = capture_ports.then(|| PortValueCollector::new(BTreeMap::new()));
+        let tick_result = execute_tick(
             &mut self.slots,
             &mut self.blackboard,
             &mut self.observers,
@@ -522,10 +535,31 @@ impl Tree {
                 executor: self.executor.as_ref(),
                 started_at,
                 wake_up: &self.wake_up,
+                port_values: port_values.as_ref(),
             },
             seq,
             self.root,
-        ) {
+        );
+        let port_update = port_values.as_ref().and_then(|collector| {
+            let values: Vec<ResolvedPortValue> = std::mem::take(&mut *collector.borrow_mut())
+                .into_values()
+                .collect();
+            if values.is_empty() {
+                None
+            } else {
+                Some(TreePortValuesSnapshot {
+                    tree_id: self.tree_id.clone(),
+                    tick_seq: seq,
+                    values,
+                })
+            }
+        });
+        if let Some(update) = &port_update {
+            for observer in &mut self.observers {
+                observer.on_port_values(update);
+            }
+        }
+        match tick_result {
             Ok(_outcome) => {
                 let root_state = self.slots[self.root.raw() as usize].state;
                 let tick_finished = self.clock.now();
@@ -557,13 +591,18 @@ impl Tree {
         }
     }
 
-    /// Re-broadcasts the current tree snapshot to all live observers (`Observer::on_tree_snapshot`);
+    /// Re-broadcasts the current tree snapshot and structure metadata to all live observers
+    /// (`Observer::on_tree_snapshot` and `Observer::on_tree_structure`);
     /// call after runtime structural edits so observers refresh their cached structure.
     pub fn broadcast_tree_snapshot(&mut self) {
         self.prune_inactive_observers();
         let snapshot = self.tree_snapshot();
+        let metadata = self.tree_metadata_snapshot();
+        let blackboard = self.blackboard_snapshot();
         for observer in &mut self.observers {
             observer.on_tree_snapshot(&snapshot);
+            observer.on_tree_structure(&metadata);
+            observer.on_blackboard_snapshot(&blackboard);
         }
     }
 
@@ -606,6 +645,7 @@ impl Tree {
                 executor: self.executor.as_ref(),
                 started_at,
                 wake_up: &self.wake_up,
+                port_values: None,
             },
             self.tick_seq,
             node,
@@ -627,6 +667,29 @@ impl Tree {
                     full_path: slot.full_path.clone(),
                     kind: slot.kind,
                     state: slot.state,
+                    children: slot.children.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Read-only snapshot of the static tree structure metadata: tree ID, node identity/hierarchy,
+    /// registration names, and raw port values (runtime state stays in [`Tree::tree_snapshot`]).
+    pub fn tree_metadata_snapshot(&self) -> TreeMetadataSnapshot {
+        TreeMetadataSnapshot {
+            tree_id: self.tree_id.clone(),
+            root: self.root,
+            nodes: self
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(index, slot)| NodeMetadataSnapshot {
+                    id: NodeId::new(index as u32),
+                    name: slot.name.clone(),
+                    full_path: slot.full_path.clone(),
+                    kind: slot.kind,
+                    registration_name: slot.registration_name.clone(),
+                    ports: slot.ports.clone(),
                     children: slot.children.clone(),
                 })
                 .collect(),

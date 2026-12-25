@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use playact2::{
     BlackboardChange, BlackboardChangeKind, BlackboardMut, BlackboardSnapshot, Clock, EventMeta,
-    Hook, Key, NodeContext, NodeError, NodeId, NodeState, NodeStateChange, Observer, ObserverEvent,
-    Status, SystemClock, Tree, TreeSnapshot, ValueView,
+    Hook, Key, NodeContext, NodeError, NodeId, NodeModel, NodeState, NodeStateChange, Observer,
+    ObserverEvent, ResolvedPortValue, Status, SystemClock, Tree, TreeMetadataSnapshot,
+    TreePortValuesSnapshot, TreeSnapshot, ValueView,
 };
 use tokio::sync::broadcast;
 
@@ -17,10 +18,13 @@ use crate::codec::{JsonValueCodec, MonitorValueCodec};
 use crate::protocol::{
     BlackboardBreakpointHitInfo, BreakpointCondition, BreakpointHitInfo, BreakpointInfo,
     CommandResultInfo, ControlNotification, ControlStateInfo, MonitorBlackboardEntry,
-    MonitorBlackboardSnapshot, MonitorEvent, MonitorNodeState, MonitorTreeSnapshot, MonitorValue,
+    MonitorBlackboardSnapshot, MonitorEvent, MonitorNodeModel, MonitorNodeState,
+    MonitorResolvedPort, MonitorTreeSnapshot, MonitorValue, PortValueBreakpointHitInfo,
+    ScriptBreakpointHitInfo,
 };
 use crate::replay::{
-    AuditRecording, AuditReplay, ControlAuditAction, ControlAuditRecord, RecordedMonitorEvent,
+    AuditRecording, AuditReplay, ControlAuditAction, ControlAuditRecord, PortValuesReplayState,
+    RecordedMonitorEvent, RecordedPortValues,
 };
 
 const EVENT_BUFFER_CAPACITY: usize = 1024;
@@ -29,21 +33,28 @@ const MAX_BREAKPOINTS: usize = 1024;
 const MAX_PENDING_COMMANDS: usize = 1024;
 const MAX_COMMAND_KEY_BYTES: usize = 1024;
 const MAX_COMMAND_VALUE_BYTES: usize = 64 * 1024;
+const MAX_TREE_REPLACEMENT_XML_BYTES: usize = 1024 * 1024;
 const DEFAULT_RECORDING_LIMIT: usize = 100_000;
 const DEFAULT_RECORDING_COMMAND_LIMIT: usize = 100_000;
 const DEFAULT_RECORDING_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 
 type CodecMap = BTreeMap<String, Arc<dyn MonitorValueCodec>>;
+type XmlProviderFn = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+pub type TreeRebuilder = Arc<dyn Fn(String) -> Result<Tree, String> + Send + Sync>;
 
 #[derive(Default)]
 struct MonitorState {
     tree: Option<MonitorTreeSnapshot>,
     blackboard: BTreeMap<String, ValueView>,
+    metadata: Option<TreeMetadataSnapshot>,
+    node_models: Vec<MonitorNodeModel>,
+    port_values: BTreeMap<(u32, String), ResolvedPortValue>,
 }
 
 struct RecordingState {
     active: bool,
     records: Vec<RecordedMonitorEvent>,
+    port_records: Vec<RecordedPortValues>,
     commands: Vec<ControlAuditRecord>,
     initial_tree: Option<MonitorTreeSnapshot>,
     initial_blackboard: Option<MonitorBlackboardSnapshot>,
@@ -51,6 +62,7 @@ struct RecordingState {
     command_limit: Option<usize>,
     byte_limit: Option<usize>,
     bytes_used: usize,
+    port_bytes_used: usize,
 }
 
 impl Default for RecordingState {
@@ -58,6 +70,7 @@ impl Default for RecordingState {
         Self {
             active: false,
             records: Vec::new(),
+            port_records: Vec::new(),
             commands: Vec::new(),
             initial_tree: None,
             initial_blackboard: None,
@@ -65,11 +78,49 @@ impl Default for RecordingState {
             command_limit: Some(DEFAULT_RECORDING_COMMAND_LIMIT),
             byte_limit: Some(DEFAULT_RECORDING_BYTE_LIMIT),
             bytes_used: 0,
+            port_bytes_used: 0,
         }
     }
 }
 
 impl RecordingState {
+    fn push_port_values(
+        &mut self,
+        elapsed_us: u64,
+        tick_seq: u64,
+        values: Vec<MonitorResolvedPort>,
+    ) {
+        if !self.active || values.is_empty() {
+            return;
+        }
+        if self
+            .limit
+            .is_some_and(|limit| self.port_records.len() >= limit)
+        {
+            return;
+        }
+        let record = RecordedPortValues {
+            elapsed_us,
+            tick_seq,
+            values,
+        };
+        let record_len = if self.byte_limit.is_some() {
+            serde_json::to_string(&record)
+                .map(|encoded| encoded.len())
+                .unwrap_or(usize::MAX)
+        } else {
+            0
+        };
+        if self
+            .byte_limit
+            .is_some_and(|limit| self.port_bytes_used.saturating_add(record_len) > limit)
+        {
+            return;
+        }
+        self.port_bytes_used = self.port_bytes_used.saturating_add(record_len);
+        self.port_records.push(record);
+    }
+
     fn push_command(&mut self, elapsed_us: u64, action: ControlAuditAction) {
         if !self.active {
             return;
@@ -117,6 +168,11 @@ enum PendingCommand {
         request_id: Option<String>,
         node: Option<u32>,
     },
+    ReplaceTree {
+        request_id: Option<String>,
+        xml: String,
+        preserve_blackboard: bool,
+    },
 }
 
 impl PendingCommand {
@@ -138,6 +194,15 @@ impl PendingCommand {
             PendingCommand::Halt { request_id, node } => ControlAuditAction::Halt {
                 request_id: request_id.clone(),
                 node: *node,
+            },
+            PendingCommand::ReplaceTree {
+                request_id,
+                xml,
+                preserve_blackboard,
+            } => ControlAuditAction::ReplaceTree {
+                request_id: request_id.clone(),
+                xml: xml.clone(),
+                preserve_blackboard: *preserve_blackboard,
             },
         }
     }
@@ -168,6 +233,22 @@ fn condition_within_limits(condition: &BreakpointCondition) -> bool {
         BreakpointCondition::BlackboardChanged { key: Some(key) } => {
             key.len() <= MAX_COMMAND_KEY_BYTES
         }
+        BreakpointCondition::PortValue {
+            port,
+            type_name,
+            value,
+            ..
+        } => {
+            port.len() <= MAX_COMMAND_KEY_BYTES
+                && type_name
+                    .as_ref()
+                    .is_none_or(|name| name.len() <= MAX_COMMAND_KEY_BYTES)
+                && value.as_ref().is_none_or(|value| {
+                    serde_json::to_string(value)
+                        .map(|encoded| encoded.len() <= MAX_COMMAND_VALUE_BYTES)
+                        .unwrap_or(false)
+                })
+        }
         _ => true,
     }
 }
@@ -188,10 +269,14 @@ struct MonitorInner {
     control: Mutex<ControlState>,
     condvar: Condvar,
     control_events: broadcast::Sender<ControlNotification>,
+    port_values: broadcast::Sender<TreePortValuesSnapshot>,
     recording: Mutex<RecordingState>,
     installed_node_hooks: Mutex<BTreeSet<u32>>,
     event_counter: AtomicU64,
     codecs: Mutex<CodecMap>,
+    runtime_xml_provider: Mutex<Option<XmlProviderFn>>,
+    tree_definition_provider: Mutex<Option<XmlProviderFn>>,
+    tree_rebuilder: Mutex<Option<TreeRebuilder>>,
     clock: Arc<dyn Clock>,
     created_at: Instant,
     origin: Mutex<Option<Instant>>,
@@ -226,6 +311,124 @@ impl MonitorInner {
     fn set_tree_snapshot(&self, snapshot: TreeSnapshot) {
         self.state.lock().unwrap().tree = Some(snapshot.into());
         self.installed_node_hooks.lock().unwrap().clear();
+    }
+
+    fn set_tree_metadata(&self, metadata: TreeMetadataSnapshot) {
+        self.state.lock().unwrap().metadata = Some(metadata);
+    }
+
+    fn set_blackboard_snapshot(&self, snapshot: BlackboardSnapshot) {
+        let mut state = self.state.lock().unwrap();
+        state.blackboard.clear();
+        for (key, view) in snapshot.entries {
+            state.blackboard.insert(key, view);
+        }
+    }
+
+    fn clear_port_values(&self) {
+        self.state.lock().unwrap().port_values.clear();
+    }
+
+    fn handle_port_values(&self, update: &TreePortValuesSnapshot) {
+        if update.values.is_empty() {
+            return;
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            for value in &update.values {
+                state
+                    .port_values
+                    .insert((value.node.raw(), value.port.clone()), value.clone());
+            }
+        }
+        let recording_active = self.recording.lock().unwrap().active;
+        let has_port_breakpoints = self
+            .control
+            .lock()
+            .unwrap()
+            .breakpoints
+            .iter()
+            .any(|bp| matches!(bp.condition, BreakpointCondition::PortValue { .. }));
+        let encoded = if recording_active || has_port_breakpoints {
+            self.monitor_port_values(&update.values)
+        } else {
+            Vec::new()
+        };
+        if recording_active {
+            let elapsed_us = self.elapsed_us_now();
+            let mut recording = self.recording.lock().unwrap();
+            if recording.active {
+                recording.push_port_values(elapsed_us, update.tick_seq, encoded.clone());
+            }
+        }
+        let hits: Vec<PortValueBreakpointHitInfo> = if has_port_breakpoints {
+            let mut control = self.control.lock().unwrap();
+            let mut hits = Vec::new();
+            for breakpoint in &control.breakpoints {
+                let BreakpointCondition::PortValue {
+                    node,
+                    port,
+                    type_name,
+                    value,
+                } = &breakpoint.condition
+                else {
+                    continue;
+                };
+                let matched = encoded.iter().find(|resolved| {
+                    node.is_none_or(|node| node == resolved.node)
+                        && resolved.port == *port
+                        && type_name
+                            .as_ref()
+                            .is_none_or(|name| name == &resolved.value.type_name)
+                        && value
+                            .as_ref()
+                            .is_none_or(|expected| resolved.value.value.as_ref() == Some(expected))
+                });
+                if let Some(resolved) = matched {
+                    hits.push(PortValueBreakpointHitInfo {
+                        id: breakpoint.id.clone(),
+                        node: resolved.node,
+                        port: resolved.port.clone(),
+                        tick_seq: resolved.tick_seq,
+                        message: format!(
+                            "port '{}' on node {} resolved in tick {}",
+                            resolved.port, resolved.node, resolved.tick_seq
+                        ),
+                    });
+                }
+            }
+            if !hits.is_empty() {
+                control.paused = true;
+            }
+            hits
+        } else {
+            Vec::new()
+        };
+        let _ = self.port_values.send(update.clone());
+        if !hits.is_empty() {
+            for hit in hits {
+                let _ = self
+                    .control_events
+                    .send(ControlNotification::PortValueBreakpointHit(hit));
+            }
+            let recording = self.recording.lock().unwrap().active;
+            let control = self.control.lock().unwrap();
+            let _ = self
+                .control_events
+                .send(ControlNotification::State(ControlStateInfo {
+                    paused: control.paused,
+                    pending_steps: control.pending_steps,
+                    recording,
+                    breakpoints: control.breakpoints.clone(),
+                }));
+        }
+    }
+
+    fn monitor_port_values(&self, values: &[ResolvedPortValue]) -> Vec<MonitorResolvedPort> {
+        values
+            .iter()
+            .map(|value| MonitorResolvedPort::from_resolved(value, |view| self.monitor_value(view)))
+            .collect()
     }
 
     fn handle_event(&self, event: ObserverEvent) {
@@ -460,6 +663,75 @@ impl MonitorInner {
         let state = self.control_state();
         let _ = self.control_events.send(ControlNotification::State(state));
     }
+
+    fn handle_script_breakpoint(&self, node: u32, line: usize, column: Option<usize>) {
+        let hits: Vec<ScriptBreakpointHitInfo> = {
+            let mut control = self.control.lock().unwrap();
+            if control.shutdown {
+                return;
+            }
+            let hits: Vec<ScriptBreakpointHitInfo> = control
+                .breakpoints
+                .iter()
+                .filter_map(|breakpoint| match &breakpoint.condition {
+                    BreakpointCondition::ScriptLine {
+                        node: target_node,
+                        line: target_line,
+                        column: target_column,
+                    } if target_node.is_none_or(|target| target == node)
+                        && *target_line as usize == line
+                        && target_column
+                            .is_none_or(|target| Some(target as usize) == column) =>
+                    {
+                        Some(ScriptBreakpointHitInfo {
+                            id: breakpoint.id.clone(),
+                            node,
+                            line: line as u32,
+                            column: column.map(|column| column as u32),
+                            message: format!("script node {node} line {line}"),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect();
+            if hits.is_empty() {
+                return;
+            }
+            control.paused = true;
+            hits
+        };
+        for hit in hits {
+            let _ = self
+                .control_events
+                .send(ControlNotification::ScriptBreakpointHit(hit));
+        }
+        self.broadcast_control_state();
+        self.wait_for_script_permit();
+    }
+
+    fn wait_for_script_permit(&self) {
+        let mut stepped = false;
+        {
+            let mut control = self.control.lock().unwrap();
+            loop {
+                if control.shutdown {
+                    return;
+                }
+                if control.pending_steps > 0 {
+                    control.pending_steps -= 1;
+                    stepped = true;
+                    break;
+                }
+                if !control.paused {
+                    break;
+                }
+                control = self.condvar.wait(control).unwrap();
+            }
+        }
+        if stepped {
+            self.broadcast_control_state();
+        }
+    }
 }
 
 /// Monitor integration point (cloneable); provides an `Observer` for `TreeBuilder::with_observer`.
@@ -496,6 +768,7 @@ impl Monitor {
         let (events, _) = broadcast::channel(event_capacity.max(1));
         let (event_records, _) = broadcast::channel(event_capacity.max(1));
         let (control_events, _) = broadcast::channel(control_capacity.max(1));
+        let (port_values, _) = broadcast::channel(event_capacity.max(1));
         let created_at = clock.now();
         Self {
             inner: Arc::new(MonitorInner {
@@ -505,10 +778,14 @@ impl Monitor {
                 control: Mutex::new(ControlState::default()),
                 condvar: Condvar::new(),
                 control_events,
+                port_values,
                 recording: Mutex::new(RecordingState::default()),
                 installed_node_hooks: Mutex::new(BTreeSet::new()),
                 event_counter: AtomicU64::new(0),
                 codecs: Mutex::new(BTreeMap::new()),
+                runtime_xml_provider: Mutex::new(None),
+                tree_definition_provider: Mutex::new(None),
+                tree_rebuilder: Mutex::new(None),
                 clock,
                 created_at,
                 origin: Mutex::new(None),
@@ -569,6 +846,13 @@ impl Monitor {
         self.inner.control_events.subscribe()
     }
 
+    /// Subscribes to resolved port value updates. Port capture stays enabled while a
+    /// [`MonitorObserver`] is attached (even with no subscribers), so a client that connects
+    /// later can immediately read the latest values via [`Monitor::resolved_ports_snapshot`].
+    pub fn subscribe_port_values(&self) -> broadcast::Receiver<TreePortValuesSnapshot> {
+        self.inner.port_values.subscribe()
+    }
+
     /// Publishes the initial tree structure snapshot (call after building the tree and before starting the server).
     /// The attached `MonitorObserver` also publishes snapshots automatically via `Observer::on_tree_snapshot`.
     pub fn set_tree_snapshot(&self, snapshot: TreeSnapshot) {
@@ -577,11 +861,125 @@ impl Monitor {
 
     /// Publishes the initial blackboard snapshot.
     pub fn set_blackboard_snapshot(&self, snapshot: BlackboardSnapshot) {
-        let mut state = self.inner.state.lock().unwrap();
-        state.blackboard.clear();
-        for (key, view) in snapshot.entries {
-            state.blackboard.insert(key, view);
+        self.inner.set_blackboard_snapshot(snapshot);
+    }
+
+    /// Publishes static tree structure metadata (the attached `MonitorObserver` also publishes it
+    /// automatically via `Observer::on_tree_structure`).
+    pub fn set_tree_metadata(&self, metadata: TreeMetadataSnapshot) {
+        self.inner.set_tree_metadata(metadata);
+    }
+
+    /// Current static tree structure metadata (if published).
+    pub fn tree_metadata_snapshot(&self) -> Option<TreeMetadataSnapshot> {
+        self.inner.state.lock().unwrap().metadata.clone()
+    }
+
+    /// Publishes node models (manifests/port declarations), typically from `Factory::node_models()`.
+    pub fn set_node_models(&self, models: Vec<NodeModel>) {
+        let mut wire: Vec<MonitorNodeModel> = models.into_iter().map(Into::into).collect();
+        wire.sort_by(|a, b| a.id.cmp(&b.id));
+        self.inner.state.lock().unwrap().node_models = wire;
+    }
+
+    /// Current wire node models sorted by model ID.
+    pub fn node_models(&self) -> Vec<MonitorNodeModel> {
+        self.inner.state.lock().unwrap().node_models.clone()
+    }
+
+    /// Registers a provider for the live runtime XML (for example a clone of
+    /// `playact2_runtime_xml::RuntimeXmlObserver` whose `render_xml()` is wrapped in the closure).
+    pub fn set_runtime_xml_provider<F>(&self, provider: F)
+    where
+        F: Fn() -> Result<String, String> + Send + Sync + 'static,
+    {
+        *self.inner.runtime_xml_provider.lock().unwrap() = Some(Arc::new(provider));
+    }
+
+    /// Registers a provider for the loadable tree definition XML.
+    pub fn set_tree_definition_provider<F>(&self, provider: F)
+    where
+        F: Fn() -> Result<String, String> + Send + Sync + 'static,
+    {
+        *self.inner.tree_definition_provider.lock().unwrap() = Some(Arc::new(provider));
+    }
+
+    /// Renders the live runtime XML via the registered provider.
+    /// Returns `Ok(None)` when no provider is configured, or `Err(message)` when the provider fails.
+    pub fn runtime_xml(&self) -> Result<Option<String>, String> {
+        let provider = self.inner.runtime_xml_provider.lock().unwrap().clone();
+        match provider {
+            Some(provider) => provider().map(Some),
+            None => Ok(None),
         }
+    }
+
+    /// Renders the tree definition XML via the registered provider.
+    /// Returns `Ok(None)` when no provider is configured, or `Err(message)` when the provider fails.
+    pub fn tree_definition_xml(&self) -> Result<Option<String>, String> {
+        let provider = self
+            .inner
+            .tree_definition_provider
+            .lock()
+            .unwrap()
+            .clone();
+        match provider {
+            Some(provider) => provider().map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Registers the callback used to rebuild a `Tree` from definition XML during online tree replacement.
+    /// The monitor automatically attaches its observer to the returned tree.
+    pub fn set_tree_rebuilder<F>(&self, rebuilder: F)
+    where
+        F: Fn(String) -> Result<Tree, String> + Send + Sync + 'static,
+    {
+        *self.inner.tree_rebuilder.lock().unwrap() = Some(Arc::new(rebuilder));
+    }
+
+    /// Queues an atomic whole-tree replacement from definition XML; applied at the host tick boundary
+    /// (`before_tick` / `apply_pending_commands`). Returns `false` if the queue is full or XML exceeds limits.
+    pub fn queue_replace_tree(
+        &self,
+        request_id: Option<String>,
+        xml: impl Into<String>,
+        preserve_blackboard: bool,
+    ) -> bool {
+        let xml = xml.into();
+        if !payload_within_limits(Some("tree"), request_id.as_deref(), None)
+            || xml.len() > MAX_TREE_REPLACEMENT_XML_BYTES
+        {
+            return false;
+        }
+        let mut control = self.inner.control.lock().unwrap();
+        if control.pending_commands.len() >= MAX_PENDING_COMMANDS {
+            return false;
+        }
+        control
+            .pending_commands
+            .push_back(PendingCommand::ReplaceTree {
+                request_id,
+                xml,
+                preserve_blackboard,
+            });
+        drop(control);
+        self.inner.condvar.notify_all();
+        true
+    }
+
+    /// Encodes resolved port values into their wire representation using registered codecs.
+    pub fn monitor_port_values(&self, values: &[ResolvedPortValue]) -> Vec<MonitorResolvedPort> {
+        self.inner.monitor_port_values(values)
+    }
+
+    /// Current full resolved port value mirror encoded for the wire.
+    pub fn resolved_ports_snapshot(&self) -> Vec<MonitorResolvedPort> {
+        let values: Vec<ResolvedPortValue> = {
+            let state = self.inner.state.lock().unwrap();
+            state.port_values.values().cloned().collect()
+        };
+        self.inner.monitor_port_values(&values)
     }
 
     /// Current tree snapshot (maintained from the initial snapshot + `NodeStateChanged` events).
@@ -877,6 +1275,33 @@ impl Monitor {
                     }
                 }
                 (request_id, key, result)
+            } else if let PendingCommand::ReplaceTree {
+                request_id,
+                xml,
+                preserve_blackboard,
+            } = &command
+            {
+                let key = "tree".to_string();
+                let result = match self.inner.tree_rebuilder.lock().unwrap().clone() {
+                    None => Err("no tree rebuilder is configured".to_string()),
+                    Some(rebuilder) => match rebuilder(xml.clone()) {
+                        Ok(mut new_tree) => {
+                            if *preserve_blackboard {
+                                let backup = tree.blackboard_backup();
+                                new_tree.restore_blackboard(&backup);
+                            }
+                            new_tree.add_observer(Box::new(self.observer()));
+                            *tree = new_tree;
+                            self.inner.set_tree_snapshot(tree.tree_snapshot());
+                            self.inner.set_tree_metadata(tree.tree_metadata_snapshot());
+                            self.inner.set_blackboard_snapshot(tree.blackboard_snapshot());
+                            self.inner.clear_port_values();
+                            Ok(())
+                        }
+                        Err(message) => Err(message),
+                    },
+                };
+                (request_id.clone(), key, result)
             } else {
                 let (request_id, key, result) =
                     execute_pending_command_on_tree(tree, &command, &codecs);
@@ -957,8 +1382,10 @@ impl Monitor {
         });
         let mut recording = self.inner.recording.lock().unwrap();
         recording.records.clear();
+        recording.port_records.clear();
         recording.commands.clear();
         recording.bytes_used = 0;
+        recording.port_bytes_used = 0;
         recording.initial_tree = initial_tree;
         recording.initial_blackboard = initial_blackboard;
         recording.active = true;
@@ -989,6 +1416,16 @@ impl Monitor {
             .iter()
             .map(|record| record.event.clone())
             .collect()
+    }
+
+    /// Currently recorded resolved port value updates (wire format).
+    pub fn recorded_port_values(&self) -> Vec<RecordedPortValues> {
+        self.inner.recording.lock().unwrap().port_records.clone()
+    }
+
+    /// Replays recorded port value updates into an accumulated state view.
+    pub fn replay_port_values(&self) -> PortValuesReplayState {
+        PortValuesReplayState::from_records(&self.recorded_port_values())
     }
 
     /// Recorded event records with timestamps and tick durations.
@@ -1179,10 +1616,12 @@ impl MonitorInner {
                 }
                 // Halt must wait for the host boundary after the tick completes and cannot abort the current tick inside a node hook;
                 // other commands queued ahead of Halt should still be applied immediately.
-                if let Some(index) = control
-                    .pending_commands
-                    .iter()
-                    .position(|command| !matches!(command, PendingCommand::Halt { .. }))
+                if let Some(index) = control.pending_commands.iter().position(|command| {
+                    !matches!(
+                        command,
+                        PendingCommand::Halt { .. } | PendingCommand::ReplaceTree { .. }
+                    )
+                })
                 {
                     let command = control
                         .pending_commands
@@ -1233,6 +1672,33 @@ impl Observer for MonitorObserver {
     fn on_tree_snapshot(&mut self, snapshot: &TreeSnapshot) {
         self.inner.set_tree_snapshot(snapshot.clone());
     }
+
+    fn on_tree_structure(&mut self, metadata: &TreeMetadataSnapshot) {
+        self.inner.set_tree_metadata(metadata.clone());
+    }
+
+    fn on_blackboard_snapshot(&mut self, snapshot: &BlackboardSnapshot) {
+        self.inner.set_blackboard_snapshot(snapshot.clone());
+    }
+
+    fn wants_port_values(&self) -> bool {
+        true
+    }
+
+    fn on_port_values(&mut self, update: &TreePortValuesSnapshot) {
+        self.inner.handle_port_values(update);
+    }
+
+    fn on_script_breakpoint(
+        &mut self,
+        node: NodeId,
+        line: usize,
+        column: Option<usize>,
+    ) -> Result<(), NodeError> {
+        self.inner
+            .handle_script_breakpoint(node.raw(), line, column);
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1262,6 +1728,11 @@ fn execute_pending_command(
             request_id.clone(),
             "*".to_string(),
             Err("halt cannot be applied inside a node hook".to_string()),
+        ),
+        PendingCommand::ReplaceTree { request_id, .. } => (
+            request_id.clone(),
+            "tree".to_string(),
+            Err("tree replacement cannot be applied inside a node hook".to_string()),
         ),
     }
 }
@@ -1505,6 +1976,11 @@ fn execute_pending_command_on_tree(
             "*".to_string(),
             execute_halt_on_tree(tree, command).2.map(|()| Vec::new()),
         ),
+        PendingCommand::ReplaceTree { request_id, .. } => (
+            request_id.clone(),
+            "tree".to_string(),
+            Err("tree replacement must be applied at the host tick boundary".to_string()),
+        ),
     }
 }
 
@@ -1513,7 +1989,8 @@ fn command_request_id(command: &PendingCommand) -> Option<String> {
         PendingCommand::Set(command) => command.request_id.clone(),
         PendingCommand::Unset { request_id, .. }
         | PendingCommand::Clear { request_id }
-        | PendingCommand::Halt { request_id, .. } => request_id.clone(),
+        | PendingCommand::Halt { request_id, .. }
+        | PendingCommand::ReplaceTree { request_id, .. } => request_id.clone(),
     }
 }
 

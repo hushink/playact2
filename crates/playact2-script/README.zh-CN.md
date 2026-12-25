@@ -65,6 +65,7 @@ cargo run -p playact2-script --example script_nodes
 - **函数与枚举**：内置 `abs`、`min`、`max`、`int`、`double`、`string`；`ScriptFunctions` / `ScriptEnv::call_function` 支持共享自定义函数；`ScriptEnums` 提供枚举常量表。
 - **节点与工厂集成**：`ScriptNode`、`ScriptConditionNode`、`PreconditionNode`、`TestNode`/`TestNodeConfig`；`ScriptFactoryExt` 便捷注册与 TestNode JSON 替换规则。脚本写入通过受控的 `BlackboardMut` 守卫进行，每次赋值立即发出黑板观察者事件（独立使用的 `BlackboardEnv::new(&mut Blackboard)` 仍为 `take_changes()` 记录变更）。
 - **前后置条件**：`ScriptConditionCompiler` 将 XML 条件属性（`_failureIf`、`_successIf`、`_skipIf`、`_while`、`_onlyIf`、`_onStart`、`_onSuccess`、`_onFailure`、`_onHalted`、`_post`）编译为 Guard/Hook；在 `playact2-xml` 中通过 `XmlLoader::with_script_conditions()` 启用。
+- **调试检查点 / 脚本断点**：脚本执行通过 `ScriptEnv::script_breakpoint` 上报逐行检查点（默认空实现）；`ScriptNode`/`ScriptConditionNode` 将其转发到 `NodeContext::script_breakpoint` → `Observer::on_script_breakpoint`，支持 Monitor 的 `script_line` 断点在脚本求值中按行暂停/恢复（Rhai debugger 行断点；返回错误会中止求值）。
 - **边界**：已存在的黑板条目类型保持不变；Rhai 引擎限制为源码 256 KiB、字符串 64 KiB、表达式深度 64/32、调用层级 32、操作数 10,000、变量 256、函数 64、数组/映射条目 4,096。
 
 ## 相关文档与许可

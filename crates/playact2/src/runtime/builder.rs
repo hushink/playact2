@@ -209,8 +209,12 @@ impl TreeBuilder {
             tree_id: self.tree_id,
         };
         let snapshot = tree.tree_snapshot();
+        let metadata = tree.tree_metadata_snapshot();
+        let blackboard = tree.blackboard_snapshot();
         for observer in &mut tree.observers {
             observer.on_tree_snapshot(&snapshot);
+            observer.on_tree_structure(&metadata);
+            observer.on_blackboard_snapshot(&blackboard);
         }
         Ok(tree)
     }

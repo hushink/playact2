@@ -402,9 +402,15 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                     None => quote!(::playact2::Key::new(#port_name)),
                 };
                 let base = match meta.direction {
-                    Direction::Input => quote!(::playact2::Input::new(#key)),
-                    Direction::Output => quote!(::playact2::Output::new(#key)),
-                    Direction::InOut => quote!(::playact2::InOut::new(#key)),
+                    Direction::Input => {
+                        quote!(::playact2::Input::new(#key).with_logical_name(#port_name))
+                    }
+                    Direction::Output => {
+                        quote!(::playact2::Output::new(#key).with_logical_name(#port_name))
+                    }
+                    Direction::InOut => {
+                        quote!(::playact2::InOut::new(#key).with_logical_name(#port_name))
+                    }
                 };
                 let mut init_extra = quote!();
                 if !required {

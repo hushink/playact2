@@ -6,8 +6,10 @@ use crate::api::clock::Clock;
 use crate::api::error::{BuildError, NodeError};
 use crate::api::executor::Executor;
 use crate::api::manifest::NodeKind;
-use crate::api::observer::ObserverEvent;
+use crate::api::observer::{ObserverEvent, PortValueSource};
+use crate::api::port::PortDirection;
 use crate::api::status::{Status, TickOutcome};
+use crate::api::value::ValueView;
 use crate::api::wakeup::WakeUpSignal;
 
 /// Index of a node in the engine arena.
@@ -132,5 +134,31 @@ pub trait NodeContext {
     /// Current tick sequence number (matches `tick_seq` in observer events; custom/test contexts return 0 by default).
     fn tick_seq(&self) -> u64 {
         0
+    }
+
+    /// Whether resolved port values should be captured during this tick (false by default; the engine
+    /// enables capture only while an observer requests port values).
+    fn port_capture_enabled(&self) -> bool {
+        false
+    }
+
+    /// Records a resolved port value for observers (ignored by default).
+    fn record_resolved_port(
+        &self,
+        _port: &str,
+        _key: &str,
+        _direction: PortDirection,
+        _value: ValueView,
+        _source: PortValueSource,
+    ) {
+    }
+
+    /// Reports a script execution checkpoint (line/column) to observers; custom contexts ignore it by default.
+    fn script_breakpoint(
+        &mut self,
+        _line: usize,
+        _column: Option<usize>,
+    ) -> Result<(), NodeError> {
+        Ok(())
     }
 }

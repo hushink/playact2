@@ -38,8 +38,10 @@ pub struct PopFromQueue<T: Clone + Send + Sync + 'static> {
 impl<T: Clone + Send + Sync + 'static> PopFromQueue<T> {
     pub fn new(queue_key: impl Into<String>, output_key: impl Into<String>) -> Self {
         Self {
-            queue: Input::new(Key::new(queue_key.into())).optional(),
-            popped_item: Output::new(Key::new(output_key.into())),
+            queue: Input::new(Key::new(queue_key.into()))
+                .optional()
+                .with_logical_name("queue"),
+            popped_item: Output::new(Key::new(output_key.into())).with_logical_name("popped_item"),
         }
     }
 }
@@ -94,8 +96,10 @@ impl<T: Clone + Send + Sync + 'static> FromPortValues for PopFromQueue<T> {
         let queue_key = required_pointer_key(ports, "queue")?;
         let output_key = required_pointer_key(ports, "popped_item")?;
         Ok(Self {
-            queue: Input::new(Key::new(queue_key)).optional(),
-            popped_item: Output::new(Key::new(output_key)),
+            queue: Input::new(Key::new(queue_key))
+                .optional()
+                .with_logical_name("queue"),
+            popped_item: Output::new(Key::new(output_key)).with_logical_name("popped_item"),
         })
     }
 }
@@ -109,8 +113,10 @@ pub struct QueueSize<T: Clone + Send + Sync + 'static> {
 impl<T: Clone + Send + Sync + 'static> QueueSize<T> {
     pub fn new(queue_key: impl Into<String>, size_key: impl Into<String>) -> Self {
         Self {
-            queue: Input::new(Key::new(queue_key.into())).optional(),
-            size: Output::new(Key::new(size_key.into())),
+            queue: Input::new(Key::new(queue_key.into()))
+                .optional()
+                .with_logical_name("queue"),
+            size: Output::new(Key::new(size_key.into())).with_logical_name("size"),
         }
     }
 }
@@ -161,8 +167,10 @@ impl<T: Clone + Send + Sync + 'static> FromPortValues for QueueSize<T> {
         let queue_key = required_pointer_key(ports, "queue")?;
         let size_key = required_pointer_key(ports, "size")?;
         Ok(Self {
-            queue: Input::new(Key::new(queue_key)).optional(),
-            size: Output::new(Key::new(size_key)),
+            queue: Input::new(Key::new(queue_key))
+                .optional()
+                .with_logical_name("queue"),
+            size: Output::new(Key::new(size_key)).with_logical_name("size"),
         })
     }
 }
@@ -178,8 +186,10 @@ pub struct ConsumeQueue<T: Clone + Send + Sync + 'static> {
 impl<T: Clone + Send + Sync + 'static> ConsumeQueue<T> {
     pub fn new(queue_key: impl Into<String>, output_key: impl Into<String>) -> Self {
         Self {
-            queue: Input::new(Key::new(queue_key.into())).optional(),
-            popped_item: Output::new(Key::new(output_key.into())),
+            queue: Input::new(Key::new(queue_key.into()))
+                .optional()
+                .with_logical_name("queue"),
+            popped_item: Output::new(Key::new(output_key.into())).with_logical_name("popped_item"),
             running_child: false,
         }
     }
@@ -265,8 +275,10 @@ impl<T: Clone + Send + Sync + 'static> FromPortValues for ConsumeQueue<T> {
         let queue_key = required_pointer_key(ports, "queue")?;
         let output_key = required_pointer_key(ports, "popped_item")?;
         Ok(Self {
-            queue: Input::new(Key::new(queue_key)).optional(),
-            popped_item: Output::new(Key::new(output_key)),
+            queue: Input::new(Key::new(queue_key))
+                .optional()
+                .with_logical_name("queue"),
+            popped_item: Output::new(Key::new(output_key)).with_logical_name("popped_item"),
             running_child: false,
         })
     }
