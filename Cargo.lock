@@ -595,7 +595,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "playact2"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2-macros",
  "serde",
@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-config"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "ron",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-graphviz"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "petgraph",
  "playact2",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-lint"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "roxmltree",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-logger"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "rusqlite",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-macros"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -654,14 +654,14 @@ dependencies = [
 
 [[package]]
 name = "playact2-metrics"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
 ]
 
 [[package]]
 name = "playact2-monitor"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "futures-util",
  "playact2",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-runtime-xml"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "playact2-xml",
@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-script"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "rhai",
@@ -695,14 +695,14 @@ dependencies = [
 
 [[package]]
 name = "playact2-testkit"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
 ]
 
 [[package]]
 name = "playact2-tokio"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "tokio",
@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-tracing"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "tracing",
@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-visualizer"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "serde_json",
@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "playact2-visualizer-multi"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "serde_json",
@@ -736,11 +736,11 @@ dependencies = [
 
 [[package]]
 name = "playact2-watch"
-version = "0.0.10"
+version = "0.0.11"
 
 [[package]]
 name = "playact2-xml"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "playact2",
  "playact2-logger",
