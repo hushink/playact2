@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.10](https://github.com/hushink/playact2/compare/playact2-script-v0.0.9...playact2-script-v0.0.10) - 2026-12-25
+
+### Added
+
+- *(monitor)* add models, port recording, XML providers and debugging
+
 ## [0.0.6](https://github.com/hushink/playact2/compare/playact2-script-v0.0.5...playact2-script-v0.0.6) - 2026-12-19
 
 ### Added

@@ -9,6 +9,6 @@ repository.workspace = true
 description = "Script expression engine and Script nodes for playact2"
 
 [dependencies]
-playact2 = { version = "0.0.9", path = "../playact2" }
+playact2 = { version = "0.0.10", path = "../playact2" }
 rhai = { workspace = true }
 serde_json = { workspace = true }
