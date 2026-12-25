@@ -9,6 +9,6 @@ repository.workspace = true
 description = "Multi-tree browser visualizer observer for playact2"
 
 [dependencies]
-playact2 = { version = "0.0.10", path = "../playact2" }
+playact2 = { version = "0.0.11", path = "../playact2" }
 serde_json.workspace = true
 tungstenite.workspace = true

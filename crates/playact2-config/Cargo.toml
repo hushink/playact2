@@ -13,7 +13,7 @@ default = []
 schema = []
 
 [dependencies]
-playact2 = { version = "0.0.10", path = "../playact2" }
+playact2 = { version = "0.0.11", path = "../playact2" }
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 serde_yaml_ng.workspace = true

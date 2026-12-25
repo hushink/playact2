@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.11](https://github.com/hushink/playact2/compare/playact2-config-v0.0.10...playact2-config-v0.0.11) - 2026-12-25
+
+### Added
+
+- add testkit, metrics, config schema and watch crates
+
 ## [0.0.6](https://github.com/hushink/playact2/compare/playact2-config-v0.0.5...playact2-config-v0.0.6) - 2026-12-19
 
 ### Added

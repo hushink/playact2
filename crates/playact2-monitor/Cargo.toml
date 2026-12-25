@@ -9,7 +9,7 @@ repository.workspace = true
 description = "WebSocket + JSON monitoring protocol for playact2: observation, interactive control, and audit replay"
 
 [dependencies]
-playact2 = { version = "0.0.10", path = "../playact2" }
+playact2 = { version = "0.0.11", path = "../playact2" }
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 schemars.workspace = true
