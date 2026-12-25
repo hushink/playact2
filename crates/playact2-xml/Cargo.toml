@@ -14,5 +14,6 @@ roxmltree.workspace = true
 
 [dev-dependencies]
 roxmltree.workspace = true
-playact2-logger = { version = "0.0.10", path = "../playact2-logger" }
-playact2-script = { version = "0.0.10", path = "../playact2-script" }
+# Path-only dev-dependencies are stripped on publish; versioned ones would force publish ordering.
+playact2-logger = { path = "../playact2-logger" }
+playact2-script = { path = "../playact2-script" }
