@@ -653,6 +653,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "playact2-metrics"
+version = "0.0.10"
+dependencies = [
+ "playact2",
+]
+
+[[package]]
 name = "playact2-monitor"
 version = "0.0.10"
 dependencies = [
@@ -687,6 +694,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "playact2-testkit"
+version = "0.0.10"
+dependencies = [
+ "playact2",
+]
+
+[[package]]
 name = "playact2-tokio"
 version = "0.0.10"
 dependencies = [
@@ -710,6 +724,19 @@ dependencies = [
  "serde_json",
  "tungstenite",
 ]
+
+[[package]]
+name = "playact2-visualizer-multi"
+version = "0.0.10"
+dependencies = [
+ "playact2",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
+name = "playact2-watch"
+version = "0.0.10"
 
 [[package]]
 name = "playact2-xml"

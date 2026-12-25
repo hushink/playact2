@@ -79,7 +79,8 @@ See the [usage guide](docs/usage.md) for the full walkthrough.
 - **BehaviorTree.CPP v4 interop and multi-format definitions**: `playact2-xml` reads and writes BT.CPP v4 compatible XML (namespaces, `<include>`, explicit node syntax `<Action ID="...">`, subtree port remapping and script bare-key rewriting, legacy `@key` root/global blackboard prefixes in ports, scripts and blackboard APIs, models/metadata, opt-in name validation, `verify_xml` with line numbers plus XSD/Schematron generation, `write_tree_xml` runtime export); `playact2-config` supports JSON, YAML, TOML, and RON plus typed-envelope blackboard/tree JSON export/import (`BlackboardJsonCodec`) and upstream wire-format helpers (`export_blackboard_json_compat` etc.); `playact2-script` provides script expressions, conditions, and action nodes.
 - **Decision/execution separation**: `AsyncNodeAdapter` wraps async or long-running actions as regular nodes, working with `ThreadExecutor`, cancellation tokens, and delayed tasks for cooperative cancellation and preemption; the optional `playact2-tokio` crate packages a safe tokio bridge node (explicit runtime `Handle`, generation-guarded progress channel, cancellation and abort on halt/drop).
 - **Own monitoring protocol**: WebSocket + JSON (`protocol_version = 1`, not Groot2-compatible) with a single protocol for tree/blackboard observation, node models, client-subscribed resolved port values with filtering/throttling and recording/replay, XML/tree-definition providers, pause/step/node/port/script breakpoints, live editing, online tree replacement and halt, event recording and replay, and audit recording/replay, plus heartbeat, unified handshake timeout, cross-origin `Origin` validation, custom authenticators or static token, connection/message/queue limits, and optional TLS / mTLS.
-- **Optional logging, statistics, and replay**: `playact2-logger` offers JSON Lines logging and offline replay, `StatisticsObserver`, `StdCoutLogger`, `MinitraceLogger`, `FileLogger2` (`.btlog`), and `SqliteLogger` behind the `sqlite` feature; file logging supports rotation and cross-process locking; `playact2-tracing` provides a `tracing`-based `TracingObserver` (tick span, node states, blackboard, and error events).
+- **Optional logging, statistics, and replay**: `playact2-logger` offers JSON Lines logging and offline replay, `StatisticsObserver`, `StdCoutLogger`, `MinitraceLogger`, `FileLogger2` (`.btlog`), and `SqliteLogger` behind the `sqlite` feature; file logging supports rotation and cross-process locking; `playact2-tracing` provides a `tracing`-based `TracingObserver` (tick span, node states, blackboard, and error events); `playact2-metrics` exports Prometheus-style counters and a tick-duration histogram.
+- **Testing and tooling helpers**: `playact2-testkit` provides deterministic `TestTree` harnesses with manual clock/executor, scripted status nodes, event history, and state/blackboard assertions; `playact2-watch` provides a standard-library polling watcher for XML/config hot reload (optionally feeding monitor online tree replacement); `playact2-config`'s `schema` feature exports Draft 2020-12 JSON Schemas for tree configs and typed blackboard JSON.
 
 ## Workspace layout
 
@@ -98,6 +99,10 @@ See the [usage guide](docs/usage.md) for the full walkthrough.
 | `playact2-tracing` | `tracing`-based Observer (tick span and structured events) | [crates/playact2-tracing/README.md](crates/playact2-tracing/README.md) |
 | `playact2-graphviz` | Graphviz (DOT) export Observer | [crates/playact2-graphviz/README.md](crates/playact2-graphviz/README.md) |
 | `playact2-visualizer` | Live tree visualizer Observer (terminal, interactive HTML file, browser WebSocket; feature-gated) | [crates/playact2-visualizer/README.md](crates/playact2-visualizer/README.md) |
+| `playact2-visualizer-multi` | Multi-tree/multi-instance browser visualizer Observer (single WebSocket server with instance selector) | [crates/playact2-visualizer-multi/README.md](crates/playact2-visualizer-multi/README.md) |
+| `playact2-testkit` | Deterministic test harness (`TestTree`, manual clock/executor, scripted nodes, assertions) | [crates/playact2-testkit/README.md](crates/playact2-testkit/README.md) |
+| `playact2-metrics` | Prometheus-style metrics observer (tick counts, durations, state transitions, errors) | [crates/playact2-metrics/README.md](crates/playact2-metrics/README.md) |
+| `playact2-watch` | Polling file watcher and hot-reload helper for XML/config definitions | [crates/playact2-watch/README.md](crates/playact2-watch/README.md) |
 
 ## Documentation and examples
 
@@ -122,6 +127,7 @@ Common examples (run from the repository root):
 | Nested subtrees (code) | `cargo run -p playact2 --example nested_subtree` | Pure-Rust three-level `SubTreeRef` nesting, model default ports, layer-by-layer remapping |
 | Graphviz export preview | `cargo run -p playact2-graphviz --example preview` | Writes and prints a DOT graph of the 27-node tactical showcase with unified ellipse nodes and live state fill colors |
 | Visualizer preview | `cargo run -p playact2-visualizer --features browser --example preview` | Interactive dark graph over WebSocket (and terminal/file backends) ticking the same 27-node showcase; swap `browser` for `terminal` or `file` |
+| Multi-tree visualizer preview | `cargo run -p playact2-visualizer-multi --example multi_agents` | Three live instances (27-node commander plus two same-definition scouts with phase offsets), interactive instance selector and mid-run instance removal |
 
 ## Intentional differences from upstream
 

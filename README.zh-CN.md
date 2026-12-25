@@ -79,7 +79,8 @@ fn main() -> Result<(), Error> {
 - **BT.CPP v4 互操作与多格式定义**：`playact2-xml` 读写 BT.CPP v4 兼容 XML（命名空间、`<include>`、显式节点语法 `<Action ID="...">`、子树端口重映射与脚本裸键重写、端口/脚本/黑板 API 的 `@key` 根/全局黑板前缀、模型/元数据、可选名称校验、带行号的 `verify_xml` 校验与 XSD/Schematron 生成、`write_tree_xml` 运行期树写出）；`playact2-config` 支持 JSON、YAML、TOML、RON、带类型信封的黑板/树 JSON 导出导入（`BlackboardJsonCodec`）以及上游线格式辅助函数（`export_blackboard_json_compat` 等）；`playact2-script` 提供脚本表达式、条件与动作节点。
 - **决策与执行分离**：`AsyncNodeAdapter` 把异步/长时动作包装为普通节点，配合 `ThreadExecutor`、取消令牌与延迟任务实现协作式取消和抢占；可选的 `playact2-tokio` crate 封装安全的 tokio 桥接节点（显式 runtime `Handle`、generation 防旧结果进度通道、halt/drop 取消与 abort）。
 - **自有监控协议**：WebSocket + JSON（`protocol_version = 1`，不兼容 Groot2），单一协议覆盖树/黑板观测、节点模型、客户端订阅的端口解析值（含过滤/节流与录制/回放）、XML/树定义导出、暂停/单步/节点/端口/脚本断点、在线编辑、在线整树替换与 halt、事件录制与回放、审计录制与回放，并支持心跳、统一握手超时、跨站 Origin 校验、自定义鉴权或静态 token、连接/消息/队列上限以及可选 TLS / mTLS。
-- **可选日志、统计与回放**：`playact2-logger` 提供 JSON Lines 日志与离线回放、`StatisticsObserver`、`StdCoutLogger`、`MinitraceLogger`、`FileLogger2`（`.btlog`）以及 feature `sqlite` 下的 `SqliteLogger`；文件日志支持轮转与跨进程锁；`playact2-tracing` 提供基于 `tracing` 的 `TracingObserver`（tick span、节点状态、黑板与错误事件）。
+- **可选日志、统计与回放**：`playact2-logger` 提供 JSON Lines 日志与离线回放、`StatisticsObserver`、`StdCoutLogger`、`MinitraceLogger`、`FileLogger2`（`.btlog`）以及 feature `sqlite` 下的 `SqliteLogger`；文件日志支持轮转与跨进程锁；`playact2-tracing` 提供基于 `tracing` 的 `TracingObserver`（tick span、节点状态、黑板与错误事件）；`playact2-metrics` 导出 Prometheus 风格计数与 tick 耗时直方图。
+- **测试与工具辅助**：`playact2-testkit` 提供确定性 `TestTree`（手动时钟/执行器、脚本化状态节点、事件历史、状态与黑板断言）；`playact2-watch` 提供仅依赖标准库的 XML/配置轮询监听与热重载辅助（可接入 monitor 在线整树替换）；`playact2-config` 的 `schema` feature 可导出树配置与类型化黑板 JSON 的 Draft 2020-12 JSON Schema。
 
 ## Workspace 结构
 
@@ -98,6 +99,10 @@ fn main() -> Result<(), Error> {
 | `playact2-tracing` | 基于 `tracing` 的 Observer（tick span 与结构化事件） | [crates/playact2-tracing/README.zh-CN.md](crates/playact2-tracing/README.zh-CN.md) |
 | `playact2-graphviz` | Graphviz（DOT）导出 Observer | [crates/playact2-graphviz/README.zh-CN.md](crates/playact2-graphviz/README.zh-CN.md) |
 | `playact2-visualizer` | 实时树可视化 Observer（终端 / 交互式 HTML 文件 / 浏览器 WebSocket，feature 控制） | [crates/playact2-visualizer/README.zh-CN.md](crates/playact2-visualizer/README.zh-CN.md) |
+| `playact2-visualizer-multi` | 多树/多实例浏览器可视化 Observer（单 WebSocket 服务 + 实例选择器） | [crates/playact2-visualizer-multi/README.zh-CN.md](crates/playact2-visualizer-multi/README.zh-CN.md) |
+| `playact2-testkit` | 确定性测试工具（`TestTree`、手动时钟/执行器、脚本化节点与断言） | [crates/playact2-testkit/README.zh-CN.md](crates/playact2-testkit/README.zh-CN.md) |
+| `playact2-metrics` | Prometheus 风格指标观察者（tick 计数、耗时、状态切换与错误） | [crates/playact2-metrics/README.zh-CN.md](crates/playact2-metrics/README.zh-CN.md) |
+| `playact2-watch` | 面向 XML/配置定义的轮询文件监听与热重载辅助 | [crates/playact2-watch/README.zh-CN.md](crates/playact2-watch/README.zh-CN.md) |
 
 ## 文档与示例
 
@@ -122,6 +127,7 @@ fn main() -> Result<(), Error> {
 | 嵌套子树（代码） | `cargo run -p playact2 --example nested_subtree` | 纯 Rust `SubTreeRef` 三层嵌套、模型默认端口、逐层复合重映射 |
 | Graphviz 导出预览 | `cargo run -p playact2-graphviz --example preview` | 写出并打印 27 节点战术展示树的 DOT 图，统一椭圆节点与实时状态填充色 |
 | 可视化预览 | `cargo run -p playact2-visualizer --features browser --example preview` | 通过 WebSocket 推送交互式深色图谱（另支持 terminal/file），持续 tick 同一棵 27 节点展示树 |
+| 多树可视化预览 | `cargo run -p playact2-visualizer-multi --example multi_agents` | 三个实时实例（27 节点 commander + 两个同定义不同相位的 scout）、实例切换与运行期实例移除 |
 
 ## 与上游的主要差异（有意改进）
 

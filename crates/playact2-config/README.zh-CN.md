@@ -76,6 +76,7 @@ cargo run -p playact2-config --example load_config
 - `ConfigWriter` 支持跨格式写出文档；`ConfigValidator` 提供可插拔的文本校验入口。
 - `ConfigLoader::with_name_validation()` / `ConfigWriter::with_name_validation()` 启用上游名称校验。
 - 黑板/树 JSON 导出导入：`BlackboardJsonCodec`（内置标量与 `Vec<T>`，可通过 `with_type::<T>(name)` 注册自定义类型及向量）与便捷函数 `export_blackboard_json` / `import_blackboard_json` / `export_tree_json` / `import_tree_json`；条目使用 `{"__type": "...", "value": ...}` 类型信封以精确往返，导入先整体校验再写入；树导入通过 `BlackboardMut` 守卫写入，每个条目发出一次 `BlackboardChanged` 观察者事件（独立 `Blackboard` 导入则通知条目订阅者）。另提供上游 BehaviorTree.CPP 线格式辅助函数 `export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`（普通 JSON 标量/向量；已存在的强类型条目会把数字/数组归一化回原类型；由于单一共享黑板，树 JSON 只有一个以树 ID 为键的条目）。
+- 启用 `schema` feature 可导出 JSON Schema：`tree_config_schema()` / `blackboard_json_schema()` 返回 Draft 2020-12 JSON Schema 值；`write_tree_config_schema(path)` / `write_blackboard_json_schema(path)` 写出格式化 JSON 文件，供编辑器补全与 CI 校验使用。
 
 ## 相关文档与许可
 
