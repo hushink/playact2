@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.10](https://github.com/hushink/playact2/compare/playact2-macros-v0.0.9...playact2-macros-v0.0.10) - 2026-12-25
+
+### Added
+
+- add resolved port values, monitor subscriptions and custom auth
+
 ## [0.0.7](https://github.com/hushink/playact2/compare/playact2-macros-v0.0.6...playact2-macros-v0.0.7) - 2026-12-20
 
 ### Added
