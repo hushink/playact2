@@ -49,6 +49,9 @@ Responsibilities of each crate in the workspace:
 | `playact2-lint` | XML linter (`lint_xml` / `Linter` + CLI) with semantic, structural, and style diagnostics |
 | `playact2-logger` | JSON Lines event logs, statistics observer, audit/replay, and optional SQLite logger |
 | `playact2-visualizer-multi` | Multi-tree/multi-instance browser visualizer (`MultiTreeVisualizer`, single WebSocket server) |
+| `playact2-testkit` | Deterministic test harness (`TestTree`, manual clock/executor, scripted nodes, assertions) |
+| `playact2-metrics` | Prometheus-style metrics observer and exporter |
+| `playact2-watch` | Polling file watcher and hot-reload helper for XML/config definitions |
 
 Add them to your business crate's `Cargo.toml` as needed (local development example):
 

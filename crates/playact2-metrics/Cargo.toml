@@ -1,0 +1,12 @@
+[package]
+name = "playact2-metrics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Prometheus/OpenMetrics-style metrics observer for playact2 behavior trees"
+
+[dependencies]
+playact2 = { version = "0.0.10", path = "../playact2" }

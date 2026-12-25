@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 description = "JSON, YAML, TOML, and RON tree definition loaders/writers for playact2"
 
+[features]
+default = []
+schema = []
+
 [dependencies]
 playact2 = { version = "0.0.10", path = "../playact2" }
 serde = { workspace = true, features = ["std"] }

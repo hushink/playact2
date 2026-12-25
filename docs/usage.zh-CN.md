@@ -49,6 +49,9 @@ Workspace 中各 crate 的职责：
 | `playact2-lint` | XML linter（`lint_xml` / `Linter` + CLI），提供语义、结构与风格诊断 |
 | `playact2-logger` | JSON Lines 事件日志、统计观察者、审计/回放与可选 SQLite 日志器 |
 | `playact2-visualizer-multi` | 多树/多实例浏览器可视化（`MultiTreeVisualizer`，单 WebSocket 服务） |
+| `playact2-testkit` | 确定性测试工具（`TestTree`、手动时钟/执行器、脚本化节点与断言） |
+| `playact2-metrics` | Prometheus 风格指标观察者与导出 |
+| `playact2-watch` | 面向 XML/配置定义的轮询文件监听与热重载辅助 |
 
 在业务 crate 的 `Cargo.toml` 中按需引入（本地开发示例）：
 
