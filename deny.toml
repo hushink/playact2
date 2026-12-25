@@ -30,6 +30,8 @@ ignore = []
 # tighten to deny once the graph is clean.
 multiple-versions = "warn"
 wildcards = "deny"
+# Path-only dev-dependencies are stripped when publishing and avoid release-order edges.
+allow-wildcard-paths = true
 
 [sources]
 # Dependencies must come from crates.io only.
