@@ -138,7 +138,39 @@ fn main() -> Result<(), Error> {
 
 ## 4. 定义与注册节点
 
-### 4.1 宏派生节点（推荐）
+### 4.1 自定义节点的 `NodeKind` 选择
+
+每个自定义节点都需要在两处声明 `NodeKind`，且两者必须一致：
+
+- **运行期**：`Node::kind(&self)`（或 `FnNode::new(kind, ...)` / `action_fn` / `condition_fn` / `decorator_fn`）；
+- **清单/注册层**：`#[derive(BTNode)]` 的 `#[node(kind = "action|condition|control|decorator")]`，或手动/闭包注册时的 `NodeManifestInfo::new(name, kind, ports)`。
+
+`Node::kind()` 决定引擎默认 `validate_children` 校验、`TreeSnapshot`/`TreeMetadataSnapshot` 中的节点类别、`Tree::nodes_by_kind`、observer/monitor/runtime-xml 数据以及图/可视化渲染；manifest 的 `kind` 则用于 `Factory::node_models()` 与 XML `<TreeNodesModel>` 导出。保持两者一致可避免模型/UI 信息不一致和意外的子节点数量校验错误。
+
+| 类别 | 默认子节点数 | 适用场景 | 典型示例 |
+|---|---|---|---|
+| `NodeKind::Action` | 0 | 执行工作、修改黑板/状态或运行任务的叶子节点；进行中可返回 `Running`，能保持 `Running` 时必须实现 `halt`。 | `Sleep`、`SetBlackboard`、自定义 `MoveTo`、`OpenDoor` |
+| `NodeKind::Condition` | 0 | 检查谓词/黑板/状态的叶子节点；建议只读（无副作用），在一个 tick 内返回 `Success`/`Failure`。若需要在 tick 前短路，应优先使用 `Guard` 或脚本 `_failureIf`/`_skipIf`/`_while`。 | 自定义 `IsBatteryOK`、`CheckDoorOpen`、脚本条件（`ScriptCondition`） |
+| `NodeKind::Decorator` | 恰好 1 | 包裹一个子节点，控制是否/何时/执行多少次；必须把 `halt` 转发给子节点，并按需重置/halt 子节点。 | `Inverter`、`ForceSuccess`、`Repeat`、`RetryUntilSuccessful`、`Timeout`、`Delay`、`RunOnce`、`Loop*`、`SubTree` |
+| `NodeKind::Control` | 默认至少 1（更严格数量需覆盖 `validate_children`） | 协调多个子节点：选择 tick 哪些子节点、组合结果，并管理子节点的 halt/reset。 | `Sequence`、`Fallback`、`ReactiveSequence`、`Parallel`、`IfThenElse`、`Switch2..6`、`TryCatch`、`Finally` |
+
+选择步骤：
+
+1. **没有子节点，产生副作用/修改黑板/返回任务结果** → `Action`。
+2. **没有子节点，只回答布尔判断且无副作用** → `Condition`。
+3. **恰好一个子节点，对它做转换、延迟、重复或条件门控** → `Decorator`。
+4. **多个子节点，选择/协调执行顺序或并发** → `Control`。
+
+其他规则：
+
+- `#[derive(BTNode)]` 只生成 `NodeManifest`、`Default` 与 `FromPortValues`，**不会**实现 `Node`，因此仍需手写 `fn kind(&self) -> NodeKind`；其返回值必须与 `#[node(kind = "...")]` 一致（`"action"` ↔ `NodeKind::Action`、`"condition"` ↔ `Condition`、`"decorator"` ↔ `Decorator`、`"control"` ↔ `Control`）。
+- 简易注册辅助函数会替你选择类别：`register_simple_action` / `action_fn` → `Action`；`register_simple_condition` / `condition_fn` → `Condition`；`register_simple_decorator` / `decorator_fn` → `Decorator`。`FnNode::new(kind, ...)` 可接受任意类别；对 `Decorator`/`Control` 的闭包节点，tick 闭包必须自行调用 `ctx.tick_child(...)`，默认 `halt` 对 `Decorator` halt 一个子节点、对 `Control` halt 全部子节点。
+- `Action`/`Condition` 是叶子类别（0 子节点）；`Decorator` 必须恰好 1 个子节点；`Control` 默认至少 1 个子节点。更严格的 `Control` 子节点数需覆盖 `validate_children`（例如 `IfThenElse` 为 2 或 3、`Finally` 恰好 2、`SwitchN` 为 N+1）。
+- 分类标记 trait（`ControlNode`、`DecoratorNode`、`LeafNode`、`ActionNode`、`ConditionNode`）是可选约定，必须与 `Node::kind()` 和 manifest 的 `kind` 一致，不能替代 `Node::kind()`。
+- `WasEntryUpdated` 在本 crate 中注册为 `NodeKind::Action`（虽然返回 `Success`/`Failure`）；`ScriptConditionNode` 使用 `Condition`，`PreconditionNode` 使用 `Decorator`。
+- 除非确实需要建模异步谓词，`NodeKind::Condition` 不应返回 `Running`；若确实需要，请明确文档说明并按 action 的标准实现 `halt`。
+
+### 4.2 宏派生节点（推荐）
 
 ```rust
 #[derive(BTNode)]
@@ -163,7 +195,7 @@ struct ReadBattery {
   `PortManifest::convertible::<T>` 使用。
 - 通过 `Factory::register_ports::<T>()` 或 `Factory::register::<T>()` 注册，即可从 XML/配置按节点名实例化。
 
-### 4.2 手写 Node 实现（无宏）
+### 4.3 手写 Node 实现（无宏）
 
 ```rust
 struct AlwaysLog;
@@ -186,7 +218,7 @@ impl Node for AlwaysLog {
 
 控制/装饰节点可重写 `validate_children(&self, count) -> Result<(), BuildError>` 做结构校验。
 
-### 4.3 闭包/简易节点
+### 4.4 闭包/简易节点
 
 ```rust
 let mut factory = Factory::new();
@@ -272,7 +304,7 @@ let mut tree = TreeBuilder::new().build(
 
 完整示例：[`crates/playact2/examples/closure_nodes.rs`](../crates/playact2/examples/closure_nodes.rs)（`cargo run -p playact2 --example closure_nodes`）。
 
-### 4.4 从定义实例化
+### 4.5 从定义实例化
 
 ```rust
 let def = TreeDefinition::new(
@@ -421,6 +453,51 @@ tree.remove_hook(root, hook_id)?;
 - `GuardOutcome::{Continue, Skip, Failure, Success}`；`GuardScope::{Always, ActivationOnly}`。
 - `Hook` 回调：`before_tick`、`after_tick`、`after_tick_override`、`after_tick_with_duration`、`after_halt`。
 - 构建期还可用 `NodeBuilder::with_guard(...)` / `with_hook(...)`；`clear_guards` / `clear_hooks` 批量清理。
+
+#### 生命周期钩子用法（`onStart` / `onRunning` / `onSuccess` / `onFailure` / `onHalted`）
+
+`playact2` 有意不在 `Node` 或 `HookFn` 上增加独立的 `on_*` 方法；正交的 `Guard` / `Hook` 原语已经覆盖这些生命周期点（脚本层也提供对应属性）：
+
+| 上游概念 | 代码层写法 | 说明 |
+|---|---|---|
+| `onStart` | `guard_fn(GuardScope::ActivationOnly, \|_ctx\| { /* 副作用 */ Ok(GuardOutcome::Continue) })` | 仅在节点原本不是 `Running` 的新激活执行一次；位于更早的 guard 之后、`before_tick` / `tick` 之前；更早的 guard 短路时不会执行。脚本等价：`_onStart`。 |
+| `onRunning`（每 tick 返回 `Running`） | `.after_tick(\|_ctx, status\| if status == Status::Running { /* ... */ Ok(()) } else { Ok(()) })` | 每次 `node.tick()` 返回 `Running` 后执行。 |
+| `onRunning`（每 tick 检查，含 tick 前） | `guard_fn(GuardScope::Always, ...)` | 脚本等价：`_while`；运行中返回 `Skip` 会 halt 节点并触发 `after_halt` / `_onHalted`。 |
+| 进入 `Running` 状态 | `Tree::subscribe_status_change` 或 `ObserverEvent::NodeStateChanged` | 只在状态变化时触发（例如 `Idle -> Running`），不是每个 running tick 都触发。 |
+| `onSuccess` / `onFailure` | `.after_tick(\|_ctx, status\| match status { Status::Success => ..., Status::Failure => ..., _ => ... })` | 也覆盖 guard 短路产生的 `Success` / `Failure`；脚本等价：`_onSuccess` / `_onFailure` / `_post`。 |
+| `onHalted` | `.after_halt(\|_ctx\| ...)` | 运行中的节点成功 halt 后执行；脚本等价：`_onHalted`。 |
+| tick 后覆盖 / 耗时 | `after_tick_override` / `after_tick_with_duration` | 状态覆盖与 tick 耗时上报。 |
+
+```rust
+use playact2::*;
+
+let guard = guard_fn(GuardScope::ActivationOnly, |_ctx| {
+    // onStart：每次激活一次，且其他 guard 通过后执行
+    Ok(GuardOutcome::Continue)
+});
+let hook = hook_fn()
+    .after_tick(|_ctx, status| {
+        match status {
+            Status::Running => { /* onRunning：每 tick 返回 Running 后 */ }
+            Status::Success => { /* onSuccess */ }
+            Status::Failure => { /* onFailure */ }
+            Status::Skipped => {}
+        }
+        Ok(())
+    })
+    .after_halt(|_ctx| {
+        // onHalted
+        Ok(())
+    });
+
+let tree = TreeBuilder::new().build(
+    node(MyNode::new())
+        .with_guard(guard)
+        .with_hook(Box::new(hook)),
+)?;
+```
+
+执行顺序：`Guard` 先于 `Hook::before_tick`；`Hook::after_tick` 在 `node.tick()` 之后（或 guard 短路返回 `Success` / `Failure` 之后）执行；`after_halt` 在成功 halt 后执行；guard 返回 `Skip` 时不执行 `after_tick` hooks。上游 4.11 没有独立的 `_onRunning` XML 属性：每 tick 条件用 `_while`，运行回调使用 Rust hook。
 
 ### 5.4 逐节点订阅与 tick 监控
 

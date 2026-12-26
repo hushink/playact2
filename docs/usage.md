@@ -138,7 +138,39 @@ Key points:
 
 ## 4. Defining and Registering Nodes
 
-### 4.1 Derive-Macro Nodes (Recommended)
+### 4.1 Choosing `NodeKind` for Custom Nodes
+
+Every custom node declares `NodeKind` in two places that must agree:
+
+- **Runtime**: `Node::kind(&self)` (or `FnNode::new(kind, ...)` / `action_fn` / `condition_fn` / `decorator_fn`);
+- **Manifest / registration**: `#[node(kind = "action|condition|control|decorator")]` with `#[derive(BTNode)]`, or `NodeManifestInfo::new(name, kind, ports)` when registering manually / via closure helpers.
+
+`Node::kind()` drives the engine's default `validate_children` check, node-kind metadata in `TreeSnapshot` / `TreeMetadataSnapshot`, `Tree::nodes_by_kind`, observer/monitor/runtime-XML data, and graph/visualizer rendering. The manifest `kind` is what `Factory::node_models()` and XML `<TreeNodesModel>` export report. Keeping them consistent avoids model/UI mismatches and surprising child-count errors.
+
+| Kind | Default children | Intended role | Typical examples |
+|---|---|---|---|
+| `NodeKind::Action` | 0 | Leaf that performs work, changes blackboard/state, or runs a task. May return `Running` while in progress and must implement `halt` if it can stay `Running`. | `Sleep`, `SetBlackboard`, custom `MoveTo`, `OpenDoor` |
+| `NodeKind::Condition` | 0 | Leaf that checks a predicate / blackboard / state. Prefer read-only (no side effects) and `Success` / `Failure` within a tick. For reusable pre-tick checks that can short-circuit, prefer `Guard` or script `_failureIf` / `_skipIf` / `_while`. | custom `IsBatteryOK`, `CheckDoorOpen`, script conditions (`ScriptCondition`) |
+| `NodeKind::Decorator` | exactly 1 | Wraps one child and controls whether / when / how many times it ticks. Must forward `halt` to the child and reset/halt it as needed. | `Inverter`, `ForceSuccess`, `Repeat`, `RetryUntilSuccessful`, `Timeout`, `Delay`, `RunOnce`, `Loop*`, `SubTree` |
+| `NodeKind::Control` | at least 1 (override `validate_children` for stricter arity) | Coordinates multiple children: chooses which child ticks, combines results, and manages child halt/reset. | `Sequence`, `Fallback`, `ReactiveSequence`, `Parallel`, `IfThenElse`, `Switch2..6`, `TryCatch`, `Finally` |
+
+Decision guide:
+
+1. **No children, performs an effect / changes blackboard / returns a task result** → `Action`.
+2. **No children, answers a boolean/check question without side effects** → `Condition`.
+3. **Exactly one child and transforms, delays, repeats, or conditionally gates it** → `Decorator`.
+4. **Multiple children and selects/coordinates their order or concurrency** → `Control`.
+
+Additional rules:
+
+- `#[derive(BTNode)]` generates `NodeManifest`, `Default`, and `FromPortValues`; it does **not** implement `Node`, so you still write `fn kind(&self) -> NodeKind` yourself. Use the same value as `#[node(kind = "...")]` (`"action"` ↔ `NodeKind::Action`, `"condition"` ↔ `Condition`, `"decorator"` ↔ `Decorator`, `"control"` ↔ `Control`).
+- Simple registration helpers choose the kind for you: `register_simple_action` / `action_fn` → `Action`; `register_simple_condition` / `condition_fn` → `Condition`; `register_simple_decorator` / `decorator_fn` → `Decorator`. `FnNode::new(kind, ...)` accepts any kind; for `Decorator` / `Control` the tick closure must call `ctx.tick_child(...)` itself, and the default `halt` halts one child for `Decorator` and all children for `Control`.
+- `Action` and `Condition` are leaf kinds (0 children); `Decorator` requires exactly 1 child; `Control` defaults to at least 1 child. Override `validate_children` for stricter `Control` arity (for example `IfThenElse` 2 or 3, `Finally` exactly 2, `SwitchN` N+1).
+- The category marker traits (`ControlNode`, `DecoratorNode`, `LeafNode`, `ActionNode`, `ConditionNode`) are optional conventions; they must agree with `Node::kind()` and the manifest `kind`. They do not replace `Node::kind()`.
+- `WasEntryUpdated` is registered as `NodeKind::Action` in this crate even though it returns `Success` / `Failure`; `ScriptConditionNode` uses `Condition` and `PreconditionNode` uses `Decorator`.
+- Avoid returning `Running` from `NodeKind::Condition` unless deliberately modeling an asynchronous predicate; if you do, document it and implement `halt` like an action.
+
+### 4.2 Derive-Macro Nodes (Recommended)
 
 ```rust
 #[derive(BTNode)]
@@ -163,7 +195,7 @@ struct ReadBattery {
   `PortManifest::convertible::<T>`.
 - Register via `Factory::register_ports::<T>()` or `Factory::register::<T>()` to instantiate from XML/config by node name.
 
-### 4.2 Hand-Written Node Implementation (No Macro)
+### 4.3 Hand-Written Node Implementation (No Macro)
 
 ```rust
 struct AlwaysLog;
@@ -186,7 +218,7 @@ impl Node for AlwaysLog {
 
 Control/decorator nodes can override `validate_children(&self, count) -> Result<(), BuildError>` for structural validation.
 
-### 4.3 Closure/Simple Nodes
+### 4.4 Closure/Simple Nodes
 
 ```rust
 let mut factory = Factory::new();
@@ -272,7 +304,7 @@ let mut tree = TreeBuilder::new().build(
 
 Full example: [`crates/playact2/examples/closure_nodes.rs`](../crates/playact2/examples/closure_nodes.rs) (`cargo run -p playact2 --example closure_nodes`).
 
-### 4.4 Instantiating from Definitions
+### 4.5 Instantiating from Definitions
 
 ```rust
 let def = TreeDefinition::new(
@@ -421,6 +453,51 @@ tree.remove_hook(root, hook_id)?;
 - `GuardOutcome::{Continue, Skip, Failure, Success}`; `GuardScope::{Always, ActivationOnly}`.
 - `Hook` callbacks: `before_tick`, `after_tick`, `after_tick_override`, `after_tick_with_duration`, `after_halt`.
 - Build-time APIs `NodeBuilder::with_guard(...)` / `with_hook(...)` are also available; `clear_guards` / `clear_hooks` clear them in batches.
+
+#### Lifecycle Hook Recipes (`onStart` / `onRunning` / `onSuccess` / `onFailure` / `onHalted`)
+
+`playact2` intentionally does not add separate `on_*` methods to `Node` or `HookFn`; the orthogonal `Guard` / `Hook` primitives already cover these lifecycle points (and the script layer provides matching attributes):
+
+| Upstream concept | Code-level recipe | Notes |
+|---|---|---|
+| `onStart` | `guard_fn(GuardScope::ActivationOnly, \|_ctx\| { /* side effect */ Ok(GuardOutcome::Continue) })` | Runs once per activation when the node was not already `Running`, after earlier guards pass and before `before_tick` / `tick`; skipped if an earlier guard short-circuits. Script equivalent: `_onStart`. |
+| `onRunning` (every tick returning `Running`) | `.after_tick(\|_ctx, status\| if status == Status::Running { /* ... */ Ok(()) } else { Ok(()) })` | Runs after `node.tick()` returns `Running` on every running tick. |
+| `onRunning` (check every tick, including pre-tick) | `guard_fn(GuardScope::Always, ...)` | Script equivalent: `_while`; returning `Skip` while running halts the node and triggers `after_halt` / `_onHalted`. |
+| Entered `Running` state | `Tree::subscribe_status_change` or `ObserverEvent::NodeStateChanged` | Fires on state transitions (for example `Idle -> Running`), not on every running tick. |
+| `onSuccess` / `onFailure` | `.after_tick(\|_ctx, status\| match status { Status::Success => ..., Status::Failure => ..., _ => ... })` | Also runs for guard short-circuits that produce `Success` / `Failure`; script equivalents: `_onSuccess` / `_onFailure` / `_post`. |
+| `onHalted` | `.after_halt(\|_ctx\| ...)` | Runs after a running node is successfully halted; script equivalent: `_onHalted`. |
+| Post-tick override / duration | `after_tick_override` / `after_tick_with_duration` | Status overriding and tick-duration reporting. |
+
+```rust
+use playact2::*;
+
+let guard = guard_fn(GuardScope::ActivationOnly, |_ctx| {
+    // onStart: once per activation, after other guards pass
+    Ok(GuardOutcome::Continue)
+});
+let hook = hook_fn()
+    .after_tick(|_ctx, status| {
+        match status {
+            Status::Running => { /* onRunning: each tick returning Running */ }
+            Status::Success => { /* onSuccess */ }
+            Status::Failure => { /* onFailure */ }
+            Status::Skipped => {}
+        }
+        Ok(())
+    })
+    .after_halt(|_ctx| {
+        // onHalted
+        Ok(())
+    });
+
+let tree = TreeBuilder::new().build(
+    node(MyNode::new())
+        .with_guard(guard)
+        .with_hook(Box::new(hook)),
+)?;
+```
+
+`Guard` runs before `Hook::before_tick`; `Hook::after_tick` runs after `node.tick()` (or after a guard short-circuits with `Success` / `Failure`); `after_halt` runs on successful halt. A `Skip` guard short-circuit does not run `after_tick` hooks. Upstream 4.11 has no separate `_onRunning` XML attribute: use `_while` for per-tick conditions or a Rust hook for running callbacks.
 
 ### 5.4 Per-Node Subscription and Tick Monitoring
 

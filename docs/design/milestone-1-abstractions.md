@@ -67,7 +67,7 @@ English | [简体中文](milestone-1-abstractions.zh-CN.md)
 
 ### 2.5 Node Manifest: `NodeManifest`
 
-- `NodeKind { Action, Condition, Control, Decorator }`.
+- `NodeKind { Action, Condition, Control, Decorator }`. Category selection: `Action` and `Condition` are leaves (0 children; actions perform effects / may return `Running`, conditions check predicates and should normally be read-only with `Success`/`Failure`); `Decorator` wraps exactly one child; `Control` coordinates multiple children (defaults to at least 1 child). `#[node(kind = ...)]`, manifest `kind`, and `Node::kind()` must agree; see Section 4.1 of the [Usage Guide](../usage.md#41-choosing-nodekind-for-custom-nodes).
 - `PortManifest` (`Copy` static data): `name`, `direction`, `type_id`, `type_name: TypeNameFn` (`fn() -> &'static str`, kept constructible in const context; read the concrete type name via `.type_name()`), `required` (default true), `default_value: Option<&'static str>`, `description`, `parse: Option<fn(&str) -> Result<Box<dyn Any + Send + Sync>, String>>`, `format: Option<fn(&dyn Any) -> Result<String, String>>`.
   - `PortManifest::new::<T>(name, direction)` (const) has no text converter; `PortManifest::convertible::<T>(name, direction)` (const, requires `T: PortValue`) fills in the conversion functions.
   - Chainable setters: `.required(bool)` / `.default_value(&'static str)` / `.description(&'static str)`.

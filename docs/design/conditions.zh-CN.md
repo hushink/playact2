@@ -70,6 +70,19 @@ factory.set_condition_compiler(Arc::new(ScriptConditionCompiler));
 求值错误返回 `NodeError`（`script error: ...`），由引擎附加节点路径并发出 `NodeError` 事件。
 多个前置条件按规范顺序求值，首个短路结果生效；`_onSuccess`/`_onFailure` 先于 `_post`。
 
+### 代码层生命周期钩子映射
+
+核心有意保持 `Guard` / `Hook` 正交原语，不在 `Node` 或 `HookFn` 上为每个上游回调增加同名方法。等价写法如下：
+
+- `onStart` → `guard_fn(GuardScope::ActivationOnly, ...)` 返回 `GuardOutcome::Continue`（每次激活在更早的 guard 通过后执行一次，位于 `before_tick`/`tick` 之前）。脚本：`_onStart`。
+- `onRunning`（每 tick 返回 `Running` 后）→ `Hook::after_tick` 匹配 `status == Status::Running`。
+- `onRunning`（每 tick 持续检查）→ `guard_fn(GuardScope::Always, ...)`。脚本：`_while`。
+- 进入 `Running` 状态 → `Tree::subscribe_status_change` 或 `ObserverEvent::NodeStateChanged`。
+- `onSuccess` / `onFailure` → `Hook::after_tick` 匹配 `Status::Success` / `Status::Failure`（包含 guard 短路）。脚本：`_onSuccess` / `_onFailure` / `_post`。
+- `onHalted` → `Hook::after_halt`。脚本：`_onHalted`。
+
+完整示例与执行顺序见[使用指南 5.3 节](../usage.zh-CN.md#53-运行期-guard--hook)。
+
 ### `<Precondition>` 装饰器
 
 `playact2_script::PreconditionNode` 对齐上游 `ScriptPrecondition`（`script_precondition.h`）：

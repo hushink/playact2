@@ -62,6 +62,19 @@ Scripts use native Rhai syntax (see [scripting.md](scripting.md)) and are parsed
 
 Evaluation errors return `NodeError` (`script error: ...`); the engine attaches the node path and emits a `NodeError` event. Multiple preconditions are evaluated in canonical order and the first short-circuit result takes effect; `_onSuccess`/`_onFailure` run before `_post`.
 
+### Code-level Lifecycle Hook Mapping
+
+The core intentionally keeps `Guard` / `Hook` as orthogonal primitives rather than adding `Node` or `HookFn` lifecycle methods named after every upstream callback. The equivalent code-level recipes are:
+
+- `onStart` → `guard_fn(GuardScope::ActivationOnly, ...)` returning `GuardOutcome::Continue` (runs once per activation after earlier guards pass, before `before_tick`/`tick`). Script: `_onStart`.
+- `onRunning` (after a tick returns `Running`) → `Hook::after_tick` with `status == Status::Running`.
+- `onRunning` (continuous check every tick) → `guard_fn(GuardScope::Always, ...)`. Script: `_while`.
+- Entering the `Running` state → `Tree::subscribe_status_change` or `ObserverEvent::NodeStateChanged`.
+- `onSuccess` / `onFailure` → `Hook::after_tick` matching `Status::Success` / `Status::Failure` (includes guard short-circuits). Script: `_onSuccess` / `_onFailure` / `_post`.
+- `onHalted` → `Hook::after_halt`. Script: `_onHalted`.
+
+See [Section 5.3 of the Usage Guide](../usage.md#53-runtime-guard--hook) for a complete recipe and ordering notes.
+
 ### `<Precondition>` Decorator
 
 `playact2_script::PreconditionNode` aligns with upstream `ScriptPrecondition` (`script_precondition.h`):

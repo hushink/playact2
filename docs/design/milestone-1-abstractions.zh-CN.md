@@ -67,7 +67,7 @@
 
 ### 2.5 节点清单：`NodeManifest`
 
-- `NodeKind { Action, Condition, Control, Decorator }`。
+- `NodeKind { Action, Condition, Control, Decorator }`。类别选择：`Action` 与 `Condition` 是叶子节点（0 子节点；action 产生副作用/可返回 `Running`，condition 检查谓词且通常应只读并返回 `Success`/`Failure`）；`Decorator` 包裹恰好一个子节点；`Control` 协调多个子节点（默认至少 1 个子节点）。`#[node(kind = ...)]`、manifest `kind` 与 `Node::kind()` 必须一致；选择指南见[使用指南 4.1 节](../usage.zh-CN.md#41-自定义节点的-nodekind-选择)。
 - `PortManifest`（`Copy` 静态数据）：`name`、`direction`、`type_id`、`type_name: TypeNameFn`（`fn() -> &'static str`，为保持 const 可构造；通过 `.type_name()` 读取具体类型名）、`required`（默认 true）、`default_value: Option<&'static str>`、`description`、`parse: Option<fn(&str) -> Result<Box<dyn Any + Send + Sync>, String>>`、`format: Option<fn(&dyn Any) -> Result<String, String>>`。
   - `PortManifest::new::<T>(name, direction)`（const）无文本转换器；`PortManifest::convertible::<T>(name, direction)`（const，要求 `T: PortValue`）填入转换函数。
   - `.required(bool)` / `.default_value(&'static str)` / `.description(&'static str)` 链式设置。

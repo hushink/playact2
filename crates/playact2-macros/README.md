@@ -58,7 +58,7 @@ Container attribute `#[node(...)]`:
 | Option | Description |
 |---|---|
 | `name = "..."` | Node name registered in the factory, XML, and configuration |
-| `kind = "action\|condition\|control\|decorator"` | Node category |
+| `kind = "action\|condition\|control\|decorator"` | Node category written into the manifest; must match the value returned by `Node::kind()` (see Usage Guide §4.1 for how to choose) |
 | `description = "..."` | Description written into `TreeNodesModel` |
 
 Port field attribute `#[port(...)]`:
@@ -70,6 +70,8 @@ Port field attribute `#[port(...)]`:
 | `default = "..."` | Default value (input/inout ports only; rejected on output ports) |
 | `description = "..."` | Port description |
 | `convertible` | Allow string port conversion |
+
+> `#[derive(BTNode)]` generates the manifest `kind` but does not implement `Node`; your manual `impl Node::kind()` must return the matching `NodeKind`. See Section 4.1 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md#41-choosing-nodekind-for-custom-nodes) for the `Action` / `Condition` / `Decorator` / `Control` decision guide.
 
 ## Documentation and License
 
