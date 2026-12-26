@@ -134,8 +134,8 @@ let tree = reactive_fallback()
 
 | Node | Combinator | Ports (Input) |
 |---|---|---|
-| `Parallel` | `parallel(success_count, failure_count)` | `success_count: i32` (default `-1`), `failure_count: i32` (default `1`) |
-| `ParallelAll` | `parallel_all(max_failures)` | `max_failures: i32` (default `1`) |
+| `Parallel` | `parallel(success_count, failure_count)`; `with_success_count_key(key)`, `with_failure_count_key(key)` | `success_count: i32` (default `-1`), `failure_count: i32` (default `1`) |
+| `ParallelAll` | `parallel_all(max_failures)`; `with_max_failures_key(key)` | `max_failures: i32` (default `1`) |
 
 **Meaning**
 
@@ -218,13 +218,14 @@ let tree = while_do_else()
 
 | Node | Combinator | Ports (all optional `Input<String>`) | Children |
 |---|---|---|---|
-| `Switch2`..`Switch6` | `switch2()`..`switch6()` | `variable`, `case_1` .. `case_N` | `N + 1` (`case_1`..`case_N` branches + last default) |
+| `Switch2`..`Switch6` | `switch2()`..`switch6()`; `switch2_with(variable, cases)`..`switch6_with(variable, cases)`; `SwitchN::new(variable, cases)` / `.with_variable(...)` / `.with_cases(...)` | `variable`, `case_1` .. `case_N` | `N + 1` (`case_1`..`case_N` branches + last default) |
 
 **Meaning**
 
 - Ticks the child whose case matches `variable`; if `variable` is missing/unset or matches no case, ticks the last (default) child.
 - Comparison: exact string equality first; then enum names are resolved through the factory `EnumTable` (`ScriptEnums` implements it) and compared as integers; then integers are compared, then floats with `f32::EPSILON` tolerance (`"5" == "5.0"`). Values with trailing characters such as `"5abc"` or `"5 "` do not match numerically.
 - Each tick re-reads `variable` and re-selects the branch; if the running branch changes, the old branch is halted first. A running branch stays selected until it completes.
+- Code-level configuration: `SwitchN::new(variable, cases)`, `.with_variable(...)`, `.with_cases(...)`, and `switchN_with(variable, cases)` use the same literal / `{key}` pointer syntax as the XML ports; `switchN()` keeps the default blackboard keys `variable` / `case_1..N`.
 
 ```rust
 // Builder helpers read the default blackboard keys: variable, case_1..case_N (all String)
@@ -282,6 +283,7 @@ Enum comparisons and `Switch4`..`Switch6` examples: [`docs/design/extra-control-
 - `selection` is a 0-based child index, or one of `SUCCESS` / `FAILURE` / `RUNNING` / `SKIPPED` (returned directly without ticking a child).
 - If a different child is selected while another is `Running`, the previous child is halted first.
 - `repeat_last_selection = true` reuses the previously resolved selection instead of re-reading `selection`.
+- Code-level configuration: `ManualSelector::new(...)`, `.with_selection(...)`, `.with_selection_key(...)`, and `.with_repeat_last_selection_key(...)`.
 - Missing/invalid/out-of-range selection or unsupported blackboard type returns `NodeError`. 0 children are allowed when selecting a status.
 
 ```rust
@@ -348,6 +350,7 @@ let _ = tree.tick_once()?; // on Failure, the next tick resumes from Step2
 - If any try child returns `Failure`: children are reset, the catch child is ticked (returns `Running` while it runs), and the whole node always returns `Failure` regardless of the catch result.
 - All try children succeed (or mixed `Skipped` + `Success`) → `Success`; all try children skipped → `Skipped`.
 - `catch_on_halt = true`: when halted during the try phase, try children are halted, the catch child is ticked once (and halted if still `Running`), then state resets.
+- Code-level configuration: `TryCatch::new(catch_on_halt)` and `TryCatch::with_catch_on_halt_key(key)`.
 
 ```rust
 let mut tree = TreeBuilder::new()
@@ -373,7 +376,7 @@ assert_eq!(tree.tick_once()?, NodeState::Failure);
 
 | Node | Combinator | Port | Children |
 |---|---|---|---|
-| `Finally` | `finally()` | `halt_timeout_msec: u64` (default `0`) | exactly 2 (main block, cleanup block) |
+| `Finally` | `finally()`, `finally_with_timeout(halt_timeout_msec)`; `Finally::with_halt_timeout_msec(msec)` / `.with_halt_timeout_msec_key(key)` | `halt_timeout_msec: u64` (default `0`) | exactly 2 (main block, cleanup block) |
 
 **Meaning**
 
@@ -440,8 +443,8 @@ assert_eq!(tree.tick_once()?, NodeState::Failure);
 
 | Node | Combinator | Port (Input) | Children |
 |---|---|---|---|
-| `Repeat` | `repeat(num_cycles)` | `num_cycles: i32` (required; `-1` = infinite) | exactly 1 |
-| `RetryUntilSuccessful` | `retry_until_successful(num_attempts)` | `num_attempts: i32` (required; `-1` = infinite) | exactly 1 |
+| `Repeat` | `repeat(num_cycles)`; `with_num_cycles_key(key)` | `num_cycles: i32` (required; `-1` = infinite) | exactly 1 |
+| `RetryUntilSuccessful` (legacy alias `RetryUntilSuccesful`) | `retry_until_successful(num_attempts)`; legacy alias `retry_until_succesful`; `with_num_attempts_key(key)` | `num_attempts: i32` (required; `-1` = infinite) | exactly 1 |
 
 **Meaning**
 
@@ -469,7 +472,7 @@ let _ = tree.tick_once()?;
 
 | Node | Combinator | Port (Input) | Children |
 |---|---|---|---|
-| `RunOnce` | `run_once(then_skip)` | `then_skip: bool` (default `true`) | exactly 1 |
+| `RunOnce` | `run_once(then_skip)`; `with_then_skip_key(key)` | `then_skip: bool` (default `true`) | exactly 1 |
 
 **Meaning**
 
@@ -518,8 +521,8 @@ Details: [`docs/design/advanced-nodes.md`](design/advanced-nodes.md).
 
 | Node | Combinator | Port (Input) | Children |
 |---|---|---|---|
-| `Timeout` | `timeout(msec)` | `msec: u64` (required; `0` = never times out) | exactly 1 |
-| `Delay` | `delay(msec)` | `delay_msec: u64` (required; `0` = immediate) | exactly 1 |
+| `Timeout` | `timeout(msec)`; `with_msec_key(key)` | `msec: u64` (required; `0` = never times out) | exactly 1 |
+| `Delay` | `delay(msec)`; `with_delay_msec_key(key)` | `delay_msec: u64` (required; `0` = immediate) | exactly 1 |
 
 **Meaning**
 
@@ -621,11 +624,11 @@ Full subtree examples: [`docs/usage.md`](usage.md#11-subtree-usage-examples), ru
 
 | Node | Registered name | `value` output type | Combinator | Ports |
 |---|---|---|---|---|
-| `LoopInt` | `LoopInt` | `i32` | none (`NodeDef`/XML only; or `LoopInt::from_port_values`) | `queue` (InOut String, required), `value` (Output `{key}`, required), `if_empty` (Input String, default `SUCCESS`) |
-| `LoopBool` | `LoopBool` | `bool` | same as above | same |
-| `LoopDouble` | `LoopDouble` | `f64` | same as above | same |
-| `LoopString` | `LoopString` | `String` | same as above | same |
-| `LoopNode<T>` | `LoopNode` (custom name via `register_ports_as`) | any `T: PortValue` | none (`NodeDef`/XML only) | same |
+| `LoopInt` | `LoopInt` | `i32` | `loop_int(queue, value_key)`; `LoopInt::new(queue, value_key)?.with_if_empty(status)` / `.with_if_empty_key(key)` | `queue` (InOut String, required), `value` (Output `{key}`, required), `if_empty` (Input String, default `SUCCESS`) |
+| `LoopBool` | `LoopBool` | `bool` | `loop_bool(queue, value_key)`; same constructor/terminal methods | same |
+| `LoopDouble` | `LoopDouble` | `f64` | `loop_double(queue, value_key)`; same constructor/terminal methods | same |
+| `LoopString` | `LoopString` | `String` | `loop_string(queue, value_key)`; same constructor/terminal methods | same |
+| `LoopNode<T>` | `LoopNode` (custom name via `register_ports_as`) | any `T: PortValue` | `loop_node::<T>(queue, value_key)`; `LoopNode::<T>::new(queue, value_key)?` / `.with_if_empty(...)` / `.with_if_empty_key(...)` | same |
 
 **Meaning**
 

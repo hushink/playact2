@@ -58,6 +58,13 @@ impl ManualSelector {
         self
     }
 
+    /// Reads `repeat_last_selection` from a blackboard key instead of the literal constructor value.
+    pub fn with_repeat_last_selection_key(mut self, key: impl Into<String>) -> Self {
+        self.repeat_last_selection.set_key(Key::new(key.into()));
+        self.repeat_last_selection.clear_default();
+        self
+    }
+
     pub(crate) fn from_ports(
         ports: &[PortValueDef],
         manifest: NodeManifestInfo,

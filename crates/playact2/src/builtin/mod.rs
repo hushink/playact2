@@ -27,8 +27,8 @@ pub use queue::{ConsumeQueue, PopFromQueue, QueueSize};
 pub type SharedQueue<T> = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<T>>>;
 
 use crate::api::{
-    BuildError, Error, Input, Key, NodeManifestInfo, PortError, PortValueDef, parse_port_literal,
-    port_value, resolve_port_pointer,
+    BuildError, Error, Input, Key, Node, NodeManifestInfo, PortError, PortValue, PortValueDef,
+    parse_port_literal, port_value, resolve_port_pointer,
 };
 use crate::runtime::{NodeBuilder, node};
 
@@ -141,6 +141,11 @@ pub fn retry_until_successful(num_attempts: i32) -> NodeBuilder {
         .with_port("num_attempts", num_attempts.to_string())
 }
 
+/// Legacy upstream-spelling alias for [`retry_until_successful`].
+pub fn retry_until_succesful(num_attempts: i32) -> NodeBuilder {
+    retry_until_successful(num_attempts)
+}
+
 pub fn subtree(id: impl Into<String>) -> NodeBuilder {
     let id = id.into();
     node(SubTree::new(id.clone()))
@@ -241,6 +246,13 @@ pub fn finally() -> NodeBuilder {
     node(Finally::new()).named("Finally")
 }
 
+/// `Finally` with a configured `halt_timeout_msec` value.
+pub fn finally_with_timeout(halt_timeout_msec: u64) -> NodeBuilder {
+    node(Finally::new().with_halt_timeout_msec(halt_timeout_msec))
+        .named("Finally")
+        .with_port("halt_timeout_msec", halt_timeout_msec.to_string())
+}
+
 pub fn manual_selector(repeat_last_selection: bool, selection: impl Into<String>) -> NodeBuilder {
     let selection = selection.into();
     node(ManualSelector::new(repeat_last_selection).with_selection(selection.clone()))
@@ -279,4 +291,113 @@ pub fn switch5() -> NodeBuilder {
 
 pub fn switch6() -> NodeBuilder {
     node(Switch6::default()).named("Switch6")
+}
+
+macro_rules! switch_with_helpers {
+    ($(($fn_name:ident, $ty:ident, $cases:expr)),+ $(,)?) => {
+        $(
+            /// Creates a switch node with custom literal or `{key}` variable/case inputs.
+            pub fn $fn_name(
+                variable: impl Into<String>,
+                cases: [impl Into<String>; $cases],
+            ) -> NodeBuilder {
+                let variable = variable.into();
+                let cases: [String; $cases] = cases.map(|case| case.into());
+                let mut builder =
+                    node($ty::new(variable.clone(), cases.clone())).named(stringify!($ty));
+                builder = builder.with_port("variable", variable);
+                for (index, case) in cases.into_iter().enumerate() {
+                    builder = builder.with_port(format!("case_{}", index + 1), case);
+                }
+                builder
+            }
+        )+
+    };
+}
+
+switch_with_helpers!(
+    (switch2_with, Switch2, 2),
+    (switch3_with, Switch3, 3),
+    (switch4_with, Switch4, 4),
+    (switch5_with, Switch5, 5),
+    (switch6_with, Switch6, 6),
+);
+
+fn loop_value_pointer(value_key: &str) -> String {
+    if resolve_port_pointer(value_key, "value").is_some() {
+        value_key.to_string()
+    } else {
+        format!("{{{value_key}}}")
+    }
+}
+
+fn loop_builder<N: Node + 'static>(
+    instance: N,
+    name: &'static str,
+    queue: String,
+    value_key: String,
+) -> NodeBuilder {
+    node(instance)
+        .named(name)
+        .with_definition_name(name)
+        .with_port("queue", queue)
+        .with_port("value", loop_value_pointer(&value_key))
+}
+
+/// Creates a `LoopInt` node from a code-level queue string (`"1;2;3"` or `"{queue_key}"`) and output key name.
+pub fn loop_int(
+    queue: impl Into<String>,
+    value_key: impl Into<String>,
+) -> Result<NodeBuilder, Error> {
+    let queue = queue.into();
+    let value_key = value_key.into();
+    let instance = LoopInt::new(queue.clone(), value_key.clone())?;
+    Ok(loop_builder(instance, "LoopInt", queue, value_key))
+}
+
+/// Creates a `LoopBool` node from a code-level queue string (`"true;false"` or `"{queue_key}"`) and output key name.
+pub fn loop_bool(
+    queue: impl Into<String>,
+    value_key: impl Into<String>,
+) -> Result<NodeBuilder, Error> {
+    let queue = queue.into();
+    let value_key = value_key.into();
+    let instance = LoopBool::new(queue.clone(), value_key.clone())?;
+    Ok(loop_builder(instance, "LoopBool", queue, value_key))
+}
+
+/// Creates a `LoopDouble` node from a code-level queue string (`"1.5;2.5"` or `"{queue_key}"`) and output key name.
+pub fn loop_double(
+    queue: impl Into<String>,
+    value_key: impl Into<String>,
+) -> Result<NodeBuilder, Error> {
+    let queue = queue.into();
+    let value_key = value_key.into();
+    let instance = LoopDouble::new(queue.clone(), value_key.clone())?;
+    Ok(loop_builder(instance, "LoopDouble", queue, value_key))
+}
+
+/// Creates a `LoopString` node from a code-level queue string (`"a;b"` or `"{queue_key}"`) and output key name.
+pub fn loop_string(
+    queue: impl Into<String>,
+    value_key: impl Into<String>,
+) -> Result<NodeBuilder, Error> {
+    let queue = queue.into();
+    let value_key = value_key.into();
+    let instance = LoopString::new(queue.clone(), value_key.clone())?;
+    Ok(loop_builder(instance, "LoopString", queue, value_key))
+}
+
+/// Creates a generic `LoopNode<T>` builder; register it for XML/config with `Factory::register_ports_as::<LoopNode<T>>`.
+pub fn loop_node<T>(
+    queue: impl Into<String>,
+    value_key: impl Into<String>,
+) -> Result<NodeBuilder, Error>
+where
+    T: PortValue + Clone + Send + Sync + 'static,
+{
+    let queue = queue.into();
+    let value_key = value_key.into();
+    let instance = LoopNode::<T>::new(queue.clone(), value_key.clone())?;
+    Ok(loop_builder(instance, "LoopNode", queue, value_key))
 }

@@ -134,8 +134,8 @@ let tree = reactive_fallback()
 
 | 节点 | 组合器 | 端口（Input） |
 |---|---|---|
-| `Parallel` | `parallel(success_count, failure_count)` | `success_count: i32`（默认 `-1`）、`failure_count: i32`（默认 `1`） |
-| `ParallelAll` | `parallel_all(max_failures)` | `max_failures: i32`（默认 `1`） |
+| `Parallel` | `parallel(success_count, failure_count)`；`with_success_count_key(key)`、`with_failure_count_key(key)` | `success_count: i32`（默认 `-1`）、`failure_count: i32`（默认 `1`） |
+| `ParallelAll` | `parallel_all(max_failures)`；`with_max_failures_key(key)` | `max_failures: i32`（默认 `1`） |
 
 **含义**
 
@@ -218,13 +218,14 @@ let tree = while_do_else()
 
 | 节点 | 组合器 | 端口（均为可选 `Input<String>`） | 子节点数 |
 |---|---|---|---|
-| `Switch2`..`Switch6` | `switch2()`..`switch6()` | `variable`、`case_1` .. `case_N` | `N + 1`（`case_1`..`case_N` 分支 + 最后一个默认分支） |
+| `Switch2`..`Switch6` | `switch2()`..`switch6()`；`switch2_with(variable, cases)`..`switch6_with(variable, cases)`；`SwitchN::new(variable, cases)` / `.with_variable(...)` / `.with_cases(...)` | `variable`、`case_1` .. `case_N` | `N + 1`（`case_1`..`case_N` 分支 + 最后一个默认分支） |
 
 **含义**
 
 - tick `variable` 匹配到的分支；若 `variable` 缺失/未设置或未匹配任何 case，则 tick 最后一个（默认）子节点。
 - 比较规则：先做字符串完全相等；再通过工厂 `EnumTable`（`ScriptEnums` 实现了它）解析枚举名按整数比较；再按整数比较；再按浮点数以 `f32::EPSILON` 容差比较（`"5" == "5.0"`）。带尾随字符的值（如 `"5abc"`、`"5 "`）不会按数值匹配。
 - 每个 tick 重新读取 `variable` 并重新选择分支；运行中的分支变化时先 halt 旧分支。运行中的分支在其完成前保持选中。
+- 代码层配置：`SwitchN::new(variable, cases)`、`.with_variable(...)`、`.with_cases(...)` 与 `switchN_with(variable, cases)` 使用与 XML 端口一致的字面量 / `{key}` 指针语法；`switchN()` 保留默认黑板键 `variable` / `case_1..N`。
 
 ```rust
 // builder 默认读取黑板键：variable、case_1..case_N（均为 String）
@@ -274,7 +275,7 @@ let def = TreeDefinition::new(
 
 | 节点 | 组合器 | 端口（Input） |
 |---|---|---|
-| `ManualSelector` | `manual_selector(repeat_last_selection, selection)` | `repeat_last_selection: bool`（默认 `false`）、`selection: String`（manifest 可选，但运行期必需） |
+| `ManualSelector` | `manual_selector(repeat_last_selection, selection)`；`ManualSelector::new(...)` / `.with_selection(...)` / `.with_selection_key(...)` / `.with_repeat_last_selection_key(...)` | `repeat_last_selection: bool`（默认 `false`）、`selection: String`（manifest 可选，但运行期必需） |
 
 **含义**
 
@@ -340,7 +341,7 @@ let _ = tree.tick_once()?; // 若返回 Failure，下一次 tick 从 Step2 继�
 
 | 节点 | 组合器 | 端口 | 子节点数 |
 |---|---|---|---|
-| `TryCatch` | `try_catch(catch_on_halt)` | `catch_on_halt: bool`（默认 `false`） | 至少 2（最后一个是 catch 子节点） |
+| `TryCatch` | `try_catch(catch_on_halt)`；`TryCatch::new(catch_on_halt)` / `.with_catch_on_halt_key(key)` | `catch_on_halt: bool`（默认 `false`） | 至少 2（最后一个是 catch 子节点） |
 
 **含义**
 
@@ -373,7 +374,7 @@ assert_eq!(tree.tick_once()?, NodeState::Failure);
 
 | 节点 | 组合器 | 端口 | 子节点数 |
 |---|---|---|---|
-| `Finally` | `finally()` | `halt_timeout_msec: u64`（默认 `0`） | 恰好 2（主块、清理块） |
+| `Finally` | `finally()`、`finally_with_timeout(halt_timeout_msec)`；`Finally::with_halt_timeout_msec(msec)` / `.with_halt_timeout_msec_key(key)` | `halt_timeout_msec: u64`（默认 `0`） | 恰好 2（主块、清理块） |
 
 **含义**
 
@@ -440,8 +441,8 @@ assert_eq!(tree.tick_once()?, NodeState::Failure);
 
 | 节点 | 组合器 | 端口（Input） | 子节点数 |
 |---|---|---|---|
-| `Repeat` | `repeat(num_cycles)` | `num_cycles: i32`（必填；`-1` 表示无限） | 恰好 1 |
-| `RetryUntilSuccessful` | `retry_until_successful(num_attempts)` | `num_attempts: i32`（必填；`-1` 表示无限） | 恰好 1 |
+| `Repeat` | `repeat(num_cycles)`；`with_num_cycles_key(key)` | `num_cycles: i32`（必填；`-1` 表示无限） | 恰好 1 |
+| `RetryUntilSuccessful`（遗留别名 `RetryUntilSuccesful`） | `retry_until_successful(num_attempts)`；遗留别名 `retry_until_succesful`；`with_num_attempts_key(key)` | `num_attempts: i32`（必填；`-1` 表示无限） | 恰好 1 |
 
 **含义**
 
@@ -469,7 +470,7 @@ let _ = tree.tick_once()?;
 
 | 节点 | 组合器 | 端口（Input） | 子节点数 |
 |---|---|---|---|
-| `RunOnce` | `run_once(then_skip)` | `then_skip: bool`（默认 `true`） | 恰好 1 |
+| `RunOnce` | `run_once(then_skip)`；`with_then_skip_key(key)` | `then_skip: bool`（默认 `true`） | 恰好 1 |
 
 **含义**
 
@@ -518,8 +519,8 @@ assert_eq!(tree.tick_once()?, NodeState::Running);
 
 | 节点 | 组合器 | 端口（Input） | 子节点数 |
 |---|---|---|---|
-| `Timeout` | `timeout(msec)` | `msec: u64`（必填；`0` 表示永不超时） | 恰好 1 |
-| `Delay` | `delay(msec)` | `delay_msec: u64`（必填；`0` 表示立即） | 恰好 1 |
+| `Timeout` | `timeout(msec)`；`with_msec_key(key)` | `msec: u64`（必填；`0` 表示永不超时） | 恰好 1 |
+| `Delay` | `delay(msec)`；`with_delay_msec_key(key)` | `delay_msec: u64`（必填；`0` 表示立即） | 恰好 1 |
 
 **含义**
 
@@ -621,11 +622,11 @@ let tree = seq()
 
 | 节点 | 注册名 | `value` 输出类型 | 组合器 | 端口 |
 |---|---|---|---|---|
-| `LoopInt` | `LoopInt` | `i32` | 无（仅 `NodeDef`/XML，或 `LoopInt::from_port_values`） | `queue`（InOut String，必填）、`value`（Output `{key}`，必填）、`if_empty`（Input String，默认 `SUCCESS`） |
-| `LoopBool` | `LoopBool` | `bool` | 同上 | 同上 |
-| `LoopDouble` | `LoopDouble` | `f64` | 同上 | 同上 |
-| `LoopString` | `LoopString` | `String` | 同上 | 同上 |
-| `LoopNode<T>` | `LoopNode`（可用 `register_ports_as` 自定义名称） | 任意 `T: PortValue` | 无（仅 `NodeDef`/XML） | 同上 |
+| `LoopInt` | `LoopInt` | `i32` | `loop_int(queue, value_key)`；`LoopInt::new(queue, value_key)?.with_if_empty(status)` / `.with_if_empty_key(key)` | `queue`（InOut String，必填）、`value`（Output `{key}`，必填）、`if_empty`（Input String，默认 `SUCCESS`） |
+| `LoopBool` | `LoopBool` | `bool` | `loop_bool(queue, value_key)`；同样的构造器与 if_empty 方法 | 同上 |
+| `LoopDouble` | `LoopDouble` | `f64` | `loop_double(queue, value_key)`；同样的构造器与 if_empty 方法 | 同上 |
+| `LoopString` | `LoopString` | `String` | `loop_string(queue, value_key)`；同样的构造器与 if_empty 方法 | 同上 |
+| `LoopNode<T>` | `LoopNode`（可用 `register_ports_as` 自定义名称） | 任意 `T: PortValue` | `loop_node::<T>(queue, value_key)`；`LoopNode::<T>::new(queue, value_key)?` / `.with_if_empty(...)` / `.with_if_empty_key(...)` | 同上 |
 
 **含义**
 
