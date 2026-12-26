@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.12](https://github.com/hushink/playact2/compare/playact2-v0.0.11...playact2-v0.0.12) - 2026-12-26
+
+### Added
+
+- complete code-level APIs for built-in nodes
+
+### Other
+
+- Merge pull request #30 from hushink/feat/builtin-code-api
+- document lifecycle hooks and NodeKind selection
+
 ## [0.0.10](https://github.com/hushink/playact2/compare/playact2-v0.0.9...playact2-v0.0.10) - 2026-12-25
 
 ### Added

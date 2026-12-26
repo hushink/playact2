@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Optional tokio bridge node for playact2: safe task spawning, cancellation, and non-blocking polling"
 
 [dependencies]
-playact2 = { version = "0.0.11", path = "../playact2" }
+playact2 = { version = "0.0.12", path = "../playact2" }
 tokio = { workspace = true, features = ["rt", "sync"] }
 
 [dev-dependencies]

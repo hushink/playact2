@@ -9,4 +9,4 @@ repository.workspace = true
 description = "Deterministic test harness and scripted nodes for playact2 behavior trees"
 
 [dependencies]
-playact2 = { version = "0.0.11", path = "../playact2" }
+playact2 = { version = "0.0.12", path = "../playact2" }
