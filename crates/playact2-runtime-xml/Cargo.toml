@@ -9,8 +9,8 @@ repository.workspace = true
 description = "Live XML observer for playact2 runtime trees: maps structure and state to XML nodes and exportable TreeDefinitions"
 
 [dependencies]
-playact2 = { version = "0.0.11", path = "../playact2" }
-playact2-xml = { version = "0.0.11", path = "../playact2-xml" }
+playact2 = { version = "0.0.12", path = "../playact2" }
+playact2-xml = { version = "0.0.12", path = "../playact2-xml" }
 
 [dev-dependencies]
 roxmltree.workspace = true
