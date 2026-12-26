@@ -145,6 +145,13 @@ impl Repeat {
             repeat_count: 0,
         }
     }
+
+    /// Reads `num_cycles` from a blackboard key instead of the literal constructor value.
+    pub fn with_num_cycles_key(mut self, key: impl Into<String>) -> Self {
+        self.num_cycles.set_key(Key::new(key.into()));
+        self.num_cycles.clear_default();
+        self
+    }
 }
 
 impl Node for Repeat {
@@ -208,6 +215,13 @@ impl RetryUntilSuccessful {
             max_attempts: Input::new(Key::new("num_attempts")).with_default(num_attempts),
             try_count: 0,
         }
+    }
+
+    /// Reads `num_attempts` from a blackboard key instead of the literal constructor value.
+    pub fn with_num_attempts_key(mut self, key: impl Into<String>) -> Self {
+        self.max_attempts.set_key(Key::new(key.into()));
+        self.max_attempts.clear_default();
+        self
     }
 }
 
@@ -331,6 +345,13 @@ impl RunOnce {
             returned_status: None,
         }
     }
+
+    /// Reads `then_skip` from a blackboard key instead of the literal constructor value.
+    pub fn with_then_skip_key(mut self, key: impl Into<String>) -> Self {
+        self.then_skip.set_key(Key::new(key.into()));
+        self.then_skip.clear_default();
+        self
+    }
 }
 
 impl Node for RunOnce {
@@ -433,6 +454,13 @@ impl Timeout {
             started_at: None,
         }
     }
+
+    /// Reads `msec` from a blackboard key instead of the literal constructor value.
+    pub fn with_msec_key(mut self, key: impl Into<String>) -> Self {
+        self.msec.set_key(Key::new(key.into()));
+        self.msec.clear_default();
+        self
+    }
 }
 
 impl Node for Timeout {
@@ -520,6 +548,13 @@ impl Delay {
             msec: Input::new(Key::new("delay_msec")).with_default(msec),
             started_at: None,
         }
+    }
+
+    /// Reads `delay_msec` from a blackboard key instead of the literal constructor value.
+    pub fn with_delay_msec_key(mut self, key: impl Into<String>) -> Self {
+        self.msec.set_key(Key::new(key.into()));
+        self.msec.clear_default();
+        self
     }
 }
 
@@ -723,10 +758,36 @@ fn parse_if_empty_status(raw: &str) -> Result<Status, String> {
     }
 }
 
+fn code_loop_ports(queue: &str, value_key: &str) -> Vec<PortValueDef> {
+    let value = if resolve_port_pointer(value_key, "value").is_some() {
+        value_key.to_string()
+    } else {
+        format!("{{{value_key}}}")
+    };
+    vec![
+        PortValueDef {
+            port: "queue".to_string(),
+            value: queue.to_string(),
+        },
+        PortValueDef {
+            port: "value".to_string(),
+            value,
+        },
+    ]
+}
+
 impl<T> LoopBase<T>
 where
     T: PortValue + Clone + Send + Sync + 'static,
 {
+    fn from_code_parts(
+        queue: &str,
+        value_key: &str,
+        manifest: NodeManifestInfo,
+    ) -> Result<Self, Error> {
+        Self::from_ports(&code_loop_ports(queue, value_key), manifest)
+    }
+
     fn from_ports(ports: &[PortValueDef], manifest: NodeManifestInfo) -> Result<Self, Error> {
         validate_ports(manifest, ports)?;
         let raw_queue = port_value(ports, "queue").ok_or_else(|| {
@@ -915,6 +976,28 @@ macro_rules! loop_node {
         pub struct $name(LoopBase<$ty>);
 
         impl $name {
+            /// Creates a loop from a code-level queue string (`"1;2;3"` or `"{queue_key}"`) and output key name.
+            pub fn new(
+                queue: impl Into<String>,
+                value_key: impl Into<String>,
+            ) -> Result<Self, Error> {
+                let queue = queue.into();
+                let value_key = value_key.into();
+                LoopBase::<$ty>::from_code_parts(&queue, &value_key, Self::MANIFEST).map(Self)
+            }
+
+            /// Sets the status returned when the queue is empty.
+            pub fn with_if_empty(mut self, status: Status) -> Self {
+                self.0.if_empty = IfEmptySource::Literal(status);
+                self
+            }
+
+            /// Reads the empty-queue status from a blackboard `String` key.
+            pub fn with_if_empty_key(mut self, key: impl Into<String>) -> Self {
+                self.0.if_empty = IfEmptySource::Key(key.into());
+                self
+            }
+
             pub(crate) fn from_ports(
                 ports: &[PortValueDef],
                 manifest: NodeManifestInfo,
@@ -954,6 +1037,25 @@ impl<T> LoopNode<T>
 where
     T: PortValue + Clone + Send + Sync + 'static,
 {
+    /// Creates a loop from a code-level queue string (`"1;2;3"` or `"{queue_key}"`) and output key name.
+    pub fn new(queue: impl Into<String>, value_key: impl Into<String>) -> Result<Self, Error> {
+        let queue = queue.into();
+        let value_key = value_key.into();
+        LoopBase::<T>::from_code_parts(&queue, &value_key, Self::MANIFEST).map(Self)
+    }
+
+    /// Sets the status returned when the queue is empty.
+    pub fn with_if_empty(mut self, status: Status) -> Self {
+        self.0.if_empty = IfEmptySource::Literal(status);
+        self
+    }
+
+    /// Reads the empty-queue status from a blackboard `String` key.
+    pub fn with_if_empty_key(mut self, key: impl Into<String>) -> Self {
+        self.0.if_empty = IfEmptySource::Key(key.into());
+        self
+    }
+
     pub(crate) fn from_ports(
         ports: &[PortValueDef],
         manifest: NodeManifestInfo,

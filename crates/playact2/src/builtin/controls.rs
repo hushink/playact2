@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::api::{
     BuildError, EnumTable, Error, Input, Key, Node, NodeContext, NodeError, NodeKind,
-    NodeManifestInfo, PortValueDef, Status, TickOutcome, validate_ports,
+    NodeManifestInfo, PortValueDef, Status, TickOutcome, resolve_port_pointer, validate_ports,
 };
 use crate::builtin::{children_constraint, configure_string_input, reset_children};
 
@@ -350,6 +350,20 @@ impl Parallel {
         }
     }
 
+    /// Reads `success_count` from a blackboard key instead of the literal constructor value.
+    pub fn with_success_count_key(mut self, key: impl Into<String>) -> Self {
+        self.success_threshold.set_key(Key::new(key.into()));
+        self.success_threshold.clear_default();
+        self
+    }
+
+    /// Reads `failure_count` from a blackboard key instead of the literal constructor value.
+    pub fn with_failure_count_key(mut self, key: impl Into<String>) -> Self {
+        self.failure_threshold.set_key(Key::new(key.into()));
+        self.failure_threshold.clear_default();
+        self
+    }
+
     fn threshold(value: i32, children_count: usize) -> usize {
         if value < 0 {
             (children_count as i64 + i64::from(value) + 1).max(0) as usize
@@ -636,6 +650,13 @@ impl TryCatch {
             in_catch: false,
         }
     }
+
+    /// Reads `catch_on_halt` from a blackboard key instead of the literal constructor value.
+    pub fn with_catch_on_halt_key(mut self, key: impl Into<String>) -> Self {
+        self.catch_on_halt.set_key(Key::new(key.into()));
+        self.catch_on_halt.clear_default();
+        self
+    }
 }
 
 impl Node for TryCatch {
@@ -810,6 +831,13 @@ impl ParallelAll {
             completed: HashSet::new(),
             failure_count: 0,
         }
+    }
+
+    /// Reads `max_failures` from a blackboard key instead of the literal constructor value.
+    pub fn with_max_failures_key(mut self, key: impl Into<String>) -> Self {
+        self.max_failures.set_key(Key::new(key.into()));
+        self.max_failures.clear_default();
+        self
     }
 
     fn threshold(value: i32, children_count: usize) -> usize {
@@ -1029,7 +1057,28 @@ fn strings_equal(left: &str, right: &str, enums: Option<&dyn EnumTable>) -> bool
     false
 }
 
+fn configure_switch_code_input(input: &mut Input<String>, port_name: &str, raw: &str) {
+    if let Some(key) = resolve_port_pointer(raw, port_name) {
+        input.set_key(Key::new(key.to_string()));
+        input.clear_default();
+    } else {
+        input.set_key(Key::new(port_name.to_string()));
+        input.set_default(raw.to_string());
+    }
+}
+
 impl<const N: usize> SwitchBase<N> {
+    fn set_variable_raw(&mut self, raw: &str) {
+        configure_switch_code_input(&mut self.variable, "variable", raw);
+    }
+
+    fn set_cases_raw(&mut self, cases: [String; N]) {
+        for (index, raw) in cases.into_iter().enumerate() {
+            let port_name = format!("case_{}", index + 1);
+            configure_switch_code_input(&mut self.cases[index], &port_name, &raw);
+        }
+    }
+
     fn from_ports(ports: &[PortValueDef], manifest: NodeManifestInfo) -> Result<Self, Error> {
         validate_ports(manifest, ports)?;
         let mut node = Self::default();
@@ -1094,6 +1143,28 @@ macro_rules! switch_node {
         pub struct $name(SwitchBase<$cases>);
 
         impl $name {
+            /// Creates a switch with a literal/`{key}` variable and `N` literal/`{key}` case values.
+            pub fn new(variable: impl Into<String>, cases: [impl Into<String>; $cases]) -> Self {
+                let mut node = Self::default();
+                node.0.set_variable_raw(&variable.into());
+                let cases: [String; $cases] = cases.map(|case| case.into());
+                node.0.set_cases_raw(cases);
+                node
+            }
+
+            /// Sets the variable input from a literal value or `{key}` blackboard pointer.
+            pub fn with_variable(mut self, variable: impl Into<String>) -> Self {
+                self.0.set_variable_raw(&variable.into());
+                self
+            }
+
+            /// Sets all case inputs from literal values or `{key}` blackboard pointers.
+            pub fn with_cases(mut self, cases: [impl Into<String>; $cases]) -> Self {
+                let cases: [String; $cases] = cases.map(|case| case.into());
+                self.0.set_cases_raw(cases);
+                self
+            }
+
             pub(crate) fn from_ports(
                 ports: &[PortValueDef],
                 manifest: NodeManifestInfo,
@@ -1173,6 +1244,20 @@ impl Default for Finally {
 impl Finally {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets the halt cleanup timeout in milliseconds (values above 10 keep ticking cleanup every 10 ms).
+    pub fn with_halt_timeout_msec(mut self, timeout_msec: u64) -> Self {
+        self.halt_timeout_msec.set_key(Key::new("halt_timeout_msec"));
+        self.halt_timeout_msec.set_default(timeout_msec);
+        self
+    }
+
+    /// Reads `halt_timeout_msec` from a blackboard key instead of a literal value.
+    pub fn with_halt_timeout_msec_key(mut self, key: impl Into<String>) -> Self {
+        self.halt_timeout_msec.set_key(Key::new(key.into()));
+        self.halt_timeout_msec.clear_default();
+        self
     }
 
     fn reset_state(&mut self) {

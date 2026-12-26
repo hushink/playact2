@@ -6,12 +6,20 @@ use std::fmt;
 use crate::api::port::{PortDirection, PortValue};
 
 /// Node category (corresponds to the node category traits).
+///
+/// Must match both `Node::kind()` and the manifest `kind` supplied to `Factory` registration.
+/// `Action` and `Condition` are leaves (0 children), `Decorator` wraps exactly 1 child, and
+/// `Control` coordinates multiple children (at least 1 by default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NodeKind {
+    /// Leaf node that performs work or changes blackboard/state; may return `Running`.
     Action,
+    /// Leaf node that checks a predicate/state; normally read-only and returns `Success`/`Failure`.
     Condition,
+    /// Control node that coordinates multiple children.
     Control,
+    /// Decorator node that wraps exactly one child.
     Decorator,
 }
 

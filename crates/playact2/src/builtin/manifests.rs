@@ -288,6 +288,8 @@ impl Factory {
         self.register_ports::<ForceSuccess>()?;
         self.register_ports::<ForceFailure>()?;
         self.register_ports::<RetryUntilSuccessful>()?;
+        // Legacy upstream typo alias for backward-compatible XML/config loading.
+        self.register_ports_as::<RetryUntilSuccessful>("RetryUntilSuccesful")?;
         self.register_ports::<Repeat>()?;
         self.register_ports::<SubTree>()?;
         self.register_ports::<AlwaysSuccess>()?;

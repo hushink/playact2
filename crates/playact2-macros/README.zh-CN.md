@@ -58,7 +58,7 @@ cargo run -p playact2 --example quick_start
 | 选项 | 说明 |
 |---|---|
 | `name = "..."` | 在工厂、XML 与配置中注册的节点名 |
-| `kind = "action\|condition\|control\|decorator"` | 节点类别 |
+| `kind = "action\|condition\|control\|decorator"` | 写入清单的节点类别；必须与 `Node::kind()` 返回值一致（选择方式见使用指南 4.1 节） |
 | `description = "..."` | 写入 `TreeNodesModel` 的描述 |
 
 端口字段属性 `#[port(...)]`：
@@ -70,6 +70,8 @@ cargo run -p playact2 --example quick_start
 | `default = "..."` | 默认值（仅用于 input/inout 端口；output 端口编译期拒绝） |
 | `description = "..."` | 端口描述 |
 | `convertible` | 允许字符串端口转换 |
+
+> `#[derive(BTNode)]` 只生成清单中的 `kind`，不会实现 `Node`；手写 `impl Node::kind()` 必须返回对应的 `NodeKind`。`Action` / `Condition` / `Decorator` / `Control` 的选择指南见[使用指南 4.1 节](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md#41-自定义节点的-nodekind-选择)。
 
 ## 文档与许可
 
