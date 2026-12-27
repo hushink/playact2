@@ -1,19 +1,30 @@
 # playact2-config
 
-[English](README.md) | 简体中文
-
 为 `playact2` 提供 JSON、YAML、TOML 与 RON 格式的行为树定义加载器和写出器，以及黑板/运行期树的 JSON 导出导入。
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [配置格式设计文档](https://github.com/hushink/playact2/blob/main/docs/design/config-loaders.zh-CN.md)
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-config.svg)](https://crates.io/crates/playact2-config)
+[![docs.rs](https://docs.rs/playact2-config/badge.svg)](https://docs.rs/playact2-config)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-config/README.md) | 简体中文
+
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [配置格式设计文档](https://github.com/hushink/playact2/blob/main/docs/design/config-loaders.zh-CN.md)
 
 ## 安装与快速开始
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用：
+前置条件：Rust 1.95 或更新版本（edition 2024）。
 
-```toml
-[dependencies]
-playact2 = { path = "path/to/playact2/crates/playact2" }
-playact2-config = { path = "path/to/playact2/crates/playact2-config" }
+从 crates.io 引入：
+
+```bash
+cargo add playact2 playact2-config
+```
+
+需要 JSON Schema 导出时启用可选 `schema` 特性：
+
+```bash
+cargo add playact2-config --features schema
 ```
 
 加载 JSON 多树文档、注册子树、实例化并 tick，再写出为 YAML：

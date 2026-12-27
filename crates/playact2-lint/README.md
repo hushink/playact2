@@ -1,10 +1,31 @@
 # playact2-lint
 
-English | [简体中文](README.zh-CN.md)
-
 XML linter for `playact2` behavior trees. `playact2-xml` handles hard loading and `verify_xml` validation; `playact2-lint` adds semantic, structural, and style diagnostics with rule ids, severities, source positions, hints, and an optional CLI.
 
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io version](https://img.shields.io/crates/v/playact2-lint.svg)](https://crates.io/crates/playact2-lint)
+[![docs.rs](https://docs.rs/playact2-lint/badge.svg)](https://docs.rs/playact2-lint)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+English | [简体中文](https://github.com/hushink/playact2/blob/main/crates/playact2-lint/README.zh-CN.md)
+
 [Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [XML Crate](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.md)
+
+## Installation
+
+Prerequisites: Rust 1.95 or newer (edition 2024).
+
+Install the CLI:
+
+```bash
+cargo install playact2-lint
+```
+
+Or add the library:
+
+```bash
+cargo add playact2-lint
+```
 
 ## CLI
 
@@ -75,8 +96,8 @@ Notes:
 - `<include>` files are not resolved by the linter; tree/subtree cross-file checks are skipped when `<include>` is present.
 - `<SubTree>` port remapping, scripts, and pre/post-condition attributes are not evaluated; use `playact2-xml` loaders/`verify_xml` for full loading semantics.
 
-## Related Documentation and License
+## Related documentation and license
 
 See Section 9 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md) and the [XML design document](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.md).
 
-Licensed under Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).

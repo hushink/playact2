@@ -1,10 +1,28 @@
-[English](README.md) | 简体中文
-
 # playact2-visualizer
 
 `playact2` 的实时树可视化观察者，提供终端、交互式 HTML 文件与浏览器（基于 `tungstenite` 的 WebSocket）三种后端（由 cargo feature 控制）。
 
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-visualizer.svg)](https://crates.io/crates/playact2-visualizer)
+[![docs.rs](https://docs.rs/playact2-visualizer/badge.svg)](https://docs.rs/playact2-visualizer)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-visualizer/README.md) | 简体中文
+
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)
+
+## 安装
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。
+
+引入 crate 并启用一种后端 feature：
+
+```bash
+cargo add playact2
+cargo add playact2-visualizer --features browser
+```
+
+按需把 `browser` 换成 `terminal` 或 `file`。
 
 ## Feature 开关
 
@@ -50,4 +68,4 @@ cargo run -p playact2-visualizer --features browser --example preview
 
 观察者事件说明见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)，黑板契约见[设计文档](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.zh-CN.md)。
 
-Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

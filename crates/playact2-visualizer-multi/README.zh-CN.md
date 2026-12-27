@@ -1,10 +1,23 @@
 # playact2-visualizer-multi
 
-[English](README.md) | 简体中文
-
 面向 `playact2` 多棵树、多个树实例的纯浏览器实时可视化观察者。一个 loopback HTTP/WebSocket 服务提供统一页面和实例选择器，每个命名实例拥有自己的 observer 并绑定到对应树。
 
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-visualizer-multi.svg)](https://crates.io/crates/playact2-visualizer-multi)
+[![docs.rs](https://docs.rs/playact2-visualizer-multi/badge.svg)](https://docs.rs/playact2-visualizer-multi)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-visualizer-multi/README.md) | 简体中文
+
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [单树可视化](https://github.com/hushink/playact2/blob/main/crates/playact2-visualizer/README.zh-CN.md)
+
+## 安装
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。
+
+```bash
+cargo add playact2 playact2-visualizer-multi
+```
 
 ## 快速开始
 
@@ -41,7 +54,7 @@ cargo run -p playact2-visualizer-multi --example multi_agents
 cargo run -p playact2-visualizer-multi --example multi_agents -- 40
 ```
 
-[`examples/multi_agents.rs`](examples/multi_agents.rs) 在同一个页面上运行三个实例：27 节点的战术 `commander` 树，以及由同一份 20 节点巡逻定义构建、带不同相位偏移的 `scout-1` / `scout-2`。运行到一半时 `scout-2` 完成巡逻并被释放，展示运行期实例移除时其余树继续 tick。
+[`examples/multi_agents.rs`](https://github.com/hushink/playact2/blob/main/crates/playact2-visualizer-multi/examples/multi_agents.rs) 在同一个页面上运行三个实例：27 节点的战术 `commander` 树，以及由同一份 20 节点巡逻定义构建、带不同相位偏移的 `scout-1` / `scout-2`。运行到一半时 `scout-2` 完成巡逻并被释放，展示运行期实例移除时其余树继续 tick。
 
 ## 能力
 
@@ -69,4 +82,4 @@ cargo run -p playact2-visualizer-multi --example multi_agents -- 40
 
 用法见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)，单树可视化见 [`playact2-visualizer`](https://github.com/hushink/playact2/blob/main/crates/playact2-visualizer/README.zh-CN.md)。
 
-Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

@@ -1,20 +1,25 @@
 # playact2-monitor
 
-[English](README.md) | 简体中文
-
 `playact2` 自有监控协议实现：WebSocket + JSON，单一协议（`protocol_version = 1`，不兼容 Groot2）同时提供树/黑板观测、交互控制、事件录制与审计回放，并通过 `MultiMonitor` 与 `MonitorServer::bind_multi` 支持多树选择。
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [监控协议设计文档](https://github.com/hushink/playact2/blob/main/docs/design/monitoring-protocol.zh-CN.md)
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-monitor.svg)](https://crates.io/crates/playact2-monitor)
+[![docs.rs](https://docs.rs/playact2-monitor/badge.svg)](https://docs.rs/playact2-monitor)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-monitor/README.md) | 简体中文
+
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [监控协议设计文档](https://github.com/hushink/playact2/blob/main/docs/design/monitoring-protocol.zh-CN.md)
 
 ## 安装与快速开始
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用，并需要 Tokio 运行时：
+前置条件：Rust 1.95 或更新版本（edition 2024）。监控服务需要 Tokio 运行时。
 
-```toml
-[dependencies]
-playact2 = { path = "path/to/playact2/crates/playact2" }
-playact2-monitor = { path = "path/to/playact2/crates/playact2-monitor" }
-tokio = { version = "1", features = ["macros", "rt"] }
+从 crates.io 引入：
+
+```bash
+cargo add playact2 playact2-monitor
+cargo add tokio --features macros,rt
 ```
 
 接入 `Monitor` 观察者、运行交互式宿主循环、录制事件并启动可优雅关闭的 WebSocket 服务：

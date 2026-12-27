@@ -1,12 +1,25 @@
 # playact2-runtime-xml
 
-English | [简体中文](README.zh-CN.md)
-
 Live XML observer for `playact2` runtime trees: maps the static tree structure (registration names, raw ports, hierarchy) and runtime node states into XML nodes, and builds loadable `TreeDefinition` XML from the captured metadata.
+
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io version](https://img.shields.io/crates/v/playact2-runtime-xml.svg)](https://crates.io/crates/playact2-runtime-xml)
+[![docs.rs](https://docs.rs/playact2-runtime-xml/badge.svg)](https://docs.rs/playact2-runtime-xml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+English | [简体中文](https://github.com/hushink/playact2/blob/main/crates/playact2-runtime-xml/README.zh-CN.md)
 
 [Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [XML Crate](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.md)
 
-## Quick Start
+## Installation
+
+Prerequisites: Rust 1.95 or newer (edition 2024).
+
+```bash
+cargo add playact2 playact2-runtime-xml
+```
+
+## Quick start
 
 ```rust
 use std::time::Duration;
@@ -39,7 +52,7 @@ let definition_xml = handle.render_definition_xml()?; // loadable via playact2-x
 
 The observer receives `Observer::on_tree_structure(&TreeMetadataSnapshot)` when the tree is built, when it is added at runtime, and on `Tree::broadcast_tree_snapshot`; runtime states come from `on_tree_snapshot` and events (`NodeStateChanged`, `TickStarted/Finished`).
 
-## Capabilities Overview
+## Capabilities overview
 
 - **Live runtime XML (`render_xml`)**: uses real node registration tags (`Sequence`, `Sleep`, ...), falling back to the node kind tag (`Control`, `Decorator`, `Action`, `Condition`) when a node has no registration name. Node attributes include `name`, port values, `_id` (`NodeId`), and `_state` (`idle`/`running`/`success`/`failure`/`skipped`); `<root>` carries `tick_seq`, `root_state`, and `main_tree_to_execute` when a tree ID is present. Attribute values are XML-escaped.
 - **Loadable definition export (`tree_definition`, `render_definition_xml`)**: reconstructs a `TreeDefinition` from captured structure metadata and serializes standard `<root PLAYACT_format="1">` XML through `playact2-xml` (including `<SubTree>` extraction). Requires a non-empty tree ID and a registration name on every node; otherwise returns `RuntimeXmlError::{NotReady, MissingTreeId, MissingRegistrationName, InvalidStructure, Serialization}`.
@@ -52,8 +65,8 @@ Notes:
 - Definition XML does not include `<TreeNodesModel>` models; combine with `XmlWriter`/`Factory` if model sections are required.
 - Unnamed trees still render live XML (without `BehaviorTree ID` / `main_tree_to_execute`), but definition export requires `TreeBuilder::named` (or `Factory::instantiate_tree`).
 
-## Related Documentation and License
+## Related documentation and license
 
 See Section 5.2/9 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md) and the [XML design document](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.md).
 
-Licensed under Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).

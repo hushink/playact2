@@ -1,20 +1,25 @@
 # playact2-tokio
 
-[English](README.md) | 简体中文
-
 `playact2` 的可选 tokio 桥接节点。核心 crate 保持同步且不依赖 tokio；本 crate 封装宿主自有 tokio runtime 下的安全任务启动模式。
+
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-tokio.svg)](https://crates.io/crates/playact2-tokio)
+[![docs.rs](https://docs.rs/playact2-tokio/badge.svg)](https://docs.rs/playact2-tokio)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-tokio/README.md) | 简体中文
 
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)
 
 ## 安装与快速开始
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。通过路径依赖引用：
+前置条件：Rust 1.95 或更新版本（edition 2024）。
 
-```toml
-[dependencies]
-playact2 = { path = "path/to/playact2/crates/playact2" }
-playact2-tokio = { path = "path/to/playact2/crates/playact2-tokio" }
-tokio = { version = "1", features = ["rt", "sync"] }
+从 crates.io 引入（下例用到 `time` 特性）：
+
+```bash
+cargo add playact2 playact2-tokio
+cargo add tokio --features rt,sync,time
 ```
 
 宿主拥有 runtime 并显式注入 `Handle`；决策树 tick 保持同步、非阻塞：
@@ -76,4 +81,4 @@ runtime.block_on(async {
 
 安全规则与同步决策思路见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md) §16.4，以及[决策/执行示例](https://github.com/hushink/playact2/blob/main/crates/playact2/examples/tokio_decision_execution.rs)。
 
-Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

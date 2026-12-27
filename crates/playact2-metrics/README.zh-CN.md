@@ -1,10 +1,23 @@
 # playact2-metrics
 
-[English](README.md) | 简体中文
-
 面向 `playact2` 行为树的 Prometheus 风格指标观察者：tick 计数、耗时、节点状态切换、节点错误与黑板变更。
 
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-metrics.svg)](https://crates.io/crates/playact2-metrics)
+[![docs.rs](https://docs.rs/playact2-metrics/badge.svg)](https://docs.rs/playact2-metrics)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-metrics/README.md) | 简体中文
+
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md)
+
+## 安装
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。
+
+```bash
+cargo add playact2 playact2-metrics
+```
 
 ## 快速开始
 
@@ -45,4 +58,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)，trace 级别观测见 [`playact2-tracing`](https://github.com/hushink/playact2/blob/main/crates/playact2-tracing/README.zh-CN.md)。
 
-Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

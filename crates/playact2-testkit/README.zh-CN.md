@@ -1,10 +1,23 @@
 # playact2-testkit
 
-[English](README.md) | 简体中文
-
 面向 `playact2` 行为树的确定性测试工具与脚本化节点。
 
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-testkit.svg)](https://crates.io/crates/playact2-testkit)
+[![docs.rs](https://docs.rs/playact2-testkit/badge.svg)](https://docs.rs/playact2-testkit)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-testkit/README.md) | 简体中文
+
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md)
+
+## 安装
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。
+
+```bash
+cargo add --dev playact2 playact2-testkit
+```
 
 ## 快速开始
 
@@ -37,4 +50,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 见[核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md)与[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)。
 
-Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

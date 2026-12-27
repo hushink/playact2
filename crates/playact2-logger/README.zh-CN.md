@@ -1,21 +1,30 @@
 # playact2-logger
 
-[English](README.md) | 简体中文
-
 `playact2` 的可选日志、审计、统计与离线回放 crate，提供 JSON Lines 日志器、统计观察者，以及与 BehaviorTree.CPP v4 对齐的 `StdCoutLogger`、`MinitraceLogger`、`FileLogger2`（`.btlog`）和可选 SQLite 日志器。
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [日志器设计文档](https://github.com/hushink/playact2/blob/main/docs/design/logger.zh-CN.md)
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-logger.svg)](https://crates.io/crates/playact2-logger)
+[![docs.rs](https://docs.rs/playact2-logger/badge.svg)](https://docs.rs/playact2-logger)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-logger/README.md) | 简体中文
+
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [日志器设计文档](https://github.com/hushink/playact2/blob/main/docs/design/logger.zh-CN.md)
 
 ## 安装与快速开始
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用；SQLite 后端由可选 feature `sqlite` 启用：
+前置条件：Rust 1.95 或更新版本（edition 2024）。
 
-```toml
-[dependencies]
-playact2 = { path = "path/to/playact2/crates/playact2" }
-playact2-logger = { path = "path/to/playact2/crates/playact2-logger" }
-# 启用 SqliteLogger：
-# playact2-logger = { path = "path/to/playact2/crates/playact2-logger", features = ["sqlite"] }
+从 crates.io 引入：
+
+```bash
+cargo add playact2 playact2-logger
+```
+
+可选 `sqlite` 特性启用 `SqliteLogger`：
+
+```bash
+cargo add playact2-logger --features sqlite
 ```
 
 写入 JSON Lines 日志、读取统计并离线重建状态：

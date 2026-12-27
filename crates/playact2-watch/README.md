@@ -1,12 +1,27 @@
 # playact2-watch
 
-English | [简体中文](README.zh-CN.md)
-
 Polling file watcher and hot-reload helper for `playact2` XML/config tree definitions. Uses only the standard library, with initial content delivery, duplicate-change suppression, error deduplication, and a background thread handle that stops and joins on drop.
+
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io version](https://img.shields.io/crates/v/playact2-watch.svg)](https://crates.io/crates/playact2-watch)
+[![docs.rs](https://docs.rs/playact2-watch/badge.svg)](https://docs.rs/playact2-watch)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+English | [简体中文](https://github.com/hushink/playact2/blob/main/crates/playact2-watch/README.zh-CN.md)
 
 [Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Monitor Crate](https://github.com/hushink/playact2/blob/main/crates/playact2-monitor/README.md) · [XML Crate](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.md)
 
-## Quick Start
+## Installation
+
+Prerequisites: Rust 1.95 or newer (edition 2024).
+
+```bash
+cargo add playact2-watch
+```
+
+For the monitor hot-reload example, add [`playact2-monitor`](https://crates.io/crates/playact2-monitor) as well.
+
+## Quick start
 
 Poll manually:
 
@@ -53,8 +68,8 @@ The host tree must have a monitor tree rebuilder registered (`Monitor::set_tree_
 - `spawn(interval, callback)` runs the initial poll immediately, then polls every interval; zero intervals are treated as 1 ms.
 - Dropping or calling `stop()` on `WatchHandle` signals the thread and joins it.
 
-## Related Documentation and License
+## Related documentation and license
 
 See the [Monitor Crate](https://github.com/hushink/playact2/blob/main/crates/playact2-monitor/README.md), [XML Crate](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.md), and [Config Crate](https://github.com/hushink/playact2/blob/main/crates/playact2-config/README.md).
 
-Licensed under Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).

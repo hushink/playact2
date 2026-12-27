@@ -1,19 +1,24 @@
 # playact2-xml
 
-[English](README.md) | 简体中文
-
 BT.CPP v4 兼容的 XML 加载器与写出器，用于读取、校验和生成 `playact2` 行为树定义。
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [XML 设计文档](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.zh-CN.md) · [上游示例交叉验证](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.zh-CN.md)
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-xml.svg)](https://crates.io/crates/playact2-xml)
+[![docs.rs](https://docs.rs/playact2-xml/badge.svg)](https://docs.rs/playact2-xml)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.md) | 简体中文
+
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [XML 设计文档](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.zh-CN.md) · [上游示例交叉验证](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.zh-CN.md)
 
 ## 安装与快速开始
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用：
+前置条件：Rust 1.95 或更新版本（edition 2024）。
 
-```toml
-[dependencies]
-playact2 = { path = "path/to/playact2/crates/playact2" }
-playact2-xml = { path = "path/to/playact2/crates/playact2-xml" }
+从 crates.io 引入：
+
+```bash
+cargo add playact2 playact2-xml
 ```
 
 加载多树 XML、注册子树、实例化并 tick，然后带默认命名空间写出：

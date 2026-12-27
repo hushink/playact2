@@ -1,19 +1,24 @@
 # playact2-script
 
-[English](README.md) | 简体中文
-
 `playact2` 的脚本表达式引擎与节点 crate，提供基于 [Rhai](https://rhai.rs) 的脚本语言、黑板适配、脚本动作/条件节点、XML 前后置条件编译与可配置 `TestNode`。
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [脚本设计文档](https://github.com/hushink/playact2/blob/main/docs/design/scripting.zh-CN.md) · [前后置条件](https://github.com/hushink/playact2/blob/main/docs/design/conditions.zh-CN.md) · [TestNode](https://github.com/hushink/playact2/blob/main/docs/design/test-node.zh-CN.md)
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-script.svg)](https://crates.io/crates/playact2-script)
+[![docs.rs](https://docs.rs/playact2-script/badge.svg)](https://docs.rs/playact2-script)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-script/README.md) | 简体中文
+
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [脚本设计文档](https://github.com/hushink/playact2/blob/main/docs/design/scripting.zh-CN.md) · [前后置条件](https://github.com/hushink/playact2/blob/main/docs/design/conditions.zh-CN.md) · [TestNode](https://github.com/hushink/playact2/blob/main/docs/design/test-node.zh-CN.md)
 
 ## 安装与快速开始
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前通过路径依赖引用：
+前置条件：Rust 1.95 或更新版本（edition 2024）。
 
-```toml
-[dependencies]
-playact2 = { path = "path/to/playact2/crates/playact2" }
-playact2-script = { path = "path/to/playact2/crates/playact2-script" }
+从 crates.io 引入：
+
+```bash
+cargo add playact2 playact2-script
 ```
 
 在 `seq()` 中使用 `ScriptNode` 写入黑板、用 `ScriptConditionNode` 读取枚举常量与黑板变量：

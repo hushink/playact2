@@ -1,10 +1,23 @@
 # playact2-runtime-xml
 
-[English](README.md) | 简体中文
-
 `playact2` 运行时树实时 XML 观察者：把静态结构（注册名、原始端口值、层级）与运行态节点状态映射成 XML 节点，并可基于捕获的元数据构建可加载的 `TreeDefinition` XML。
 
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-runtime-xml.svg)](https://crates.io/crates/playact2-runtime-xml)
+[![docs.rs](https://docs.rs/playact2-runtime-xml/badge.svg)](https://docs.rs/playact2-runtime-xml)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-runtime-xml/README.md) | 简体中文
+
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [XML crate](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.zh-CN.md)
+
+## 安装
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。
+
+```bash
+cargo add playact2 playact2-runtime-xml
+```
 
 ## 快速开始
 
@@ -56,4 +69,4 @@ let definition_xml = handle.render_definition_xml()?; // 可被 playact2-xml 加
 
 参见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)第 5.2/9 节与 [XML 设计文档](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.zh-CN.md)。
 
-Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

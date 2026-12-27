@@ -1,10 +1,31 @@
 # playact2-lint
 
-[English](README.md) | 简体中文
-
 `playact2` 行为树 XML 的 lint 工具。`playact2-xml` 负责硬性加载与 `verify_xml` 校验；`playact2-lint` 提供带规则 ID、严重级别、源码位置与修复提示的语义/结构/风格诊断，并附带可选 CLI。
 
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-lint.svg)](https://crates.io/crates/playact2-lint)
+[![docs.rs](https://docs.rs/playact2-lint/badge.svg)](https://docs.rs/playact2-lint)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-lint/README.md) | 简体中文
+
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [XML crate](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.zh-CN.md)
+
+## 安装
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。
+
+安装 CLI：
+
+```bash
+cargo install playact2-lint
+```
+
+或作为库引入：
+
+```bash
+cargo add playact2-lint
+```
 
 ## CLI
 
@@ -79,4 +100,4 @@ let report = linter.lint_xml("<root PLAYACT_format=\"1\"/>");
 
 参见[使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)第 9 节与 [XML 设计文档](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.zh-CN.md)。
 
-Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。
