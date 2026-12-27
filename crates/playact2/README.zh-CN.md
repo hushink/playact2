@@ -1,18 +1,24 @@
 # playact2
 
-[English](README.md) | 简体中文
-
 类型安全的行为树引擎核心 crate，借鉴 BehaviorTree.CPP v4 的运行语义，提供抽象契约、运行时、内置节点与 `BTNode` 宏重导出。
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md) · [核心抽象契约](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.zh-CN.md)
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2.svg)](https://crates.io/crates/playact2)
+[![docs.rs](https://docs.rs/playact2/badge.svg)](https://docs.rs/playact2)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) | 简体中文
+
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md) · [核心抽象契约](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.zh-CN.md)
 
 ## 安装与快速开始
 
-前置条件：Rust 1.95 或更新版本（edition 2024）。当前尚未发布到 crates.io，通过路径依赖引用（在仓库根目录内可写 `path = "crates/playact2"`）：
+前置条件：Rust 1.95 或更新版本（edition 2024）。
 
-```toml
-[dependencies]
-playact2 = { path = "path/to/playact2/crates/playact2" }
+从 crates.io 引入：
+
+```bash
+cargo add playact2
 ```
 
 最小可运行程序：
@@ -53,24 +59,25 @@ fn main() -> Result<(), Error> {
             .child(always_success().named("done")),
     )?;
     tree.blackboard_mut().set(&Key::<u32>::new("target"), 5)?;
-    assert_eq!(tree.tick_once()?, NodeState::Success);
-    assert_eq!(tree.blackboard().get(&Key::<bool>::new("done"))?, Some(true));
+
+    let state = tree.tick_once()?;
+    println!("tick result: {state:?}");
+    println!(
+        "done = {:?}",
+        tree.blackboard().get(&Key::<bool>::new("done"))?
+    );
     Ok(())
 }
 ```
 
-在仓库根目录运行现成示例并查看输出：
-
-```bash
-cargo run -p playact2 --example quick_start
-```
-
-预期输出：
+运行 `cargo run`，预期输出：
 
 ```text
 tick result: Success
 done = Some(true)
 ```
+
+同一程序也以 `quick_start` 示例随仓库提供；在仓库根目录可直接运行 `cargo run -p playact2 --example quick_start`。
 
 ## 能力概览
 
@@ -108,4 +115,4 @@ done = Some(true)
 
 ## 兼容性与许可
 
-支持 Rust 1.95 及以上（edition 2024），核心无第三方依赖。Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。
+需要 Rust 1.95 或更新版本（edition 2024）。核心运行时默认无第三方依赖（除 `playact2-macros` 的 proc-macro 构建依赖外）。Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。

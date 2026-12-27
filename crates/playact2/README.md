@@ -1,18 +1,24 @@
 # playact2
 
-English | [简体中文](README.zh-CN.md)
-
 A type-safe behavior tree engine core crate that draws on the runtime semantics of BehaviorTree.CPP v4 and provides abstraction contracts, a runtime, built-in nodes, and a `BTNode` macro re-export.
+
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io version](https://img.shields.io/crates/v/playact2.svg)](https://crates.io/crates/playact2)
+[![docs.rs](https://docs.rs/playact2/badge.svg)](https://docs.rs/playact2)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+English | [简体中文](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md)
 
 [Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md) · [Core Abstraction Contracts](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.md)
 
-## Installation and Quick Start
+## Installation and quick start
 
-Prerequisites: Rust 1.95 or newer (edition 2024). It is not yet published to crates.io, so reference it via a path dependency (inside the repository root you can write `path = "crates/playact2"`):
+Prerequisites: Rust 1.95 or newer (edition 2024).
 
-```toml
-[dependencies]
-playact2 = { path = "path/to/playact2/crates/playact2" }
+Add the crate from crates.io:
+
+```bash
+cargo add playact2
 ```
 
 Minimal runnable program:
@@ -53,26 +59,27 @@ fn main() -> Result<(), Error> {
             .child(always_success().named("done")),
     )?;
     tree.blackboard_mut().set(&Key::<u32>::new("target"), 5)?;
-    assert_eq!(tree.tick_once()?, NodeState::Success);
-    assert_eq!(tree.blackboard().get(&Key::<bool>::new("done"))?, Some(true));
+
+    let state = tree.tick_once()?;
+    println!("tick result: {state:?}");
+    println!(
+        "done = {:?}",
+        tree.blackboard().get(&Key::<bool>::new("done"))?
+    );
     Ok(())
 }
 ```
 
-Run a ready-made example from the repository root and view its output:
-
-```bash
-cargo run -p playact2 --example quick_start
-```
-
-Expected output:
+Run `cargo run`. Expected output:
 
 ```text
 tick result: Success
 done = Some(true)
 ```
 
-## Capabilities Overview
+The same program ships as the `quick_start` example; from a repository checkout run `cargo run -p playact2 --example quick_start`.
+
+## Capabilities overview
 
 - **Core contracts `playact2::api`**: `Node`, `NodeContext`, `Observer`, `Guard`/`Hook`, `Clock`, `Executor`, `Blackboard` (mutations go through the `BlackboardMut` guard returned by `blackboard_mut()`: reads via `Deref`, no `DerefMut`, and every successful mutation emits exactly one `BlackboardChanged`), `Factory`, `TreeLoader`; typed blackboard keys `Key<T>` and strongly typed ports `Input<T>` / `Output<T>` / `InOut<T>`; `PortValue` (with `from_port_json`) and `parse_port_text` (upstream `json:` literal prefix); root/global `@key` equivalence in port pointers, `Blackboard` APIs and built-in blackboard nodes; entry-bound subscriptions (`subscribe_key`/`Input::subscribe` end when the entry is unset/removed); `Status` is separate from the engine-level `NodeState`; optional `serde` feature derives serialization for `Status`/`NodeState`/`TickOutcome`/`NodeKind`/`PortDirection`/`GuardOutcome`/`GuardScope` and ID types.
 - **Runtime**: arena + `NodeId`; `TreeBuilder`/`Tree` support `tick_once`, `tick_until_complete`, `halt`, `halt_node`, `tick_seq`; injectable `Clock` (`ManualClock`), `Executor` (`ThreadExecutor`/`ManualExecutor`), and `Observer`; event metadata (timestamps, tick duration), adding and removing observers at runtime, runtime Guard/Hook injection, per-node status subscriptions, tick monitor, snapshots and accessors, `Tree::nodes_by_path`/`nodes_by_kind`/`nodes_where`, `BlackboardSnapshot::get_as`, blackboard backup and restore, interruptible `sleep`/`WakeUpSignal`; closure observers `observer_fn`/`observer_fn_with_meta`/`ObserverFn`.
@@ -106,6 +113,6 @@ done = Some(true)
 - [Built-in Node Reference](https://github.com/hushink/playact2/blob/main/docs/builtin-nodes.md): meaning/semantics, ports, combinators, and usage examples for every built-in node.
 - Design documents: [Core Abstractions](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.md), [Advanced Built-in Nodes](https://github.com/hushink/playact2/blob/main/docs/design/advanced-nodes.md), [Extra Control Nodes](https://github.com/hushink/playact2/blob/main/docs/design/extra-control-nodes.md), [Finally](https://github.com/hushink/playact2/blob/main/docs/design/finally.md), [Loop Nodes](https://github.com/hushink/playact2/blob/main/docs/design/loop-nodes.md), [Queue Nodes](https://github.com/hushink/playact2/blob/main/docs/design/queue-nodes.md), [Blackboard Actions](https://github.com/hushink/playact2/blob/main/docs/design/blackboard-actions.md), [Pre/Post Conditions](https://github.com/hushink/playact2/blob/main/docs/design/conditions.md), [Async Adapter](https://github.com/hushink/playact2/blob/main/docs/design/async-adapter.md), [Runtime Injection](https://github.com/hushink/playact2/blob/main/docs/design/runtime-injection.md), [SubTreeRef](https://github.com/hushink/playact2/blob/main/docs/design/subtree-runtime.md), [TestNode](https://github.com/hushink/playact2/blob/main/docs/design/test-node.md).
 
-## Compatibility and License
+## Compatibility and license
 
-Supports Rust 1.95 and above (edition 2024); the core has no third-party dependencies. Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).
+Requires Rust 1.95 or newer (edition 2024). The core runtime has no third-party dependencies by default (apart from the `playact2-macros` proc-macro build dependency). Licensed under Apache-2.0; see [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) and [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE).

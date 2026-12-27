@@ -1,20 +1,27 @@
 # playact2-macros
 
-[English](README.md) | 简体中文
-
 `playact2` 的过程宏 crate，提供 `#[derive(BTNode)]`，根据结构体字段生成节点清单（`NodeManifest`）、`Default` 与 `FromPortValues` 实现。
 
-[仓库总览](https://github.com/hushink/playact2/blob/main/README.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-macros.svg)](https://crates.io/crates/playact2-macros)
+[![docs.rs](https://docs.rs/playact2-macros/badge.svg)](https://docs.rs/playact2-macros)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-macros/README.md) | 简体中文
+
+[仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [核心 crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.zh-CN.md) · [使用指南](https://github.com/hushink/playact2/blob/main/docs/usage.zh-CN.md)
+
+## 安装
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。
+
+通常无需直接依赖本 crate：`playact2` 已重导出 `BTNode`，引入 `playact2` 后直接 `use playact2::BTNode;` 或 `use playact2::*;` 即可。只有单独使用过程宏 crate 时才需要直接引入：
+
+```bash
+cargo add playact2 playact2-macros
+```
 
 ## 使用方式
-
-通常无需直接依赖本 crate：`playact2` 已重导出 `BTNode`，引入 `playact2` 后直接 `use playact2::BTNode;` 或 `use playact2::*;` 即可。只有直接引用过程宏 crate 时才需要：
-
-```toml
-[dependencies]
-playact2 = { path = "../playact2" }
-playact2-macros = { path = "../playact2-macros" }
-```
 
 ```rust
 use playact2::*;

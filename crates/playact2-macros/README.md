@@ -1,20 +1,27 @@
 # playact2-macros
 
-English | [简体中文](README.zh-CN.md)
-
 Procedural macro crate for `playact2`, providing `#[derive(BTNode)]`, which generates a node manifest (`NodeManifest`), `Default`, and `FromPortValues` implementations from struct fields.
+
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io version](https://img.shields.io/crates/v/playact2-macros.svg)](https://crates.io/crates/playact2-macros)
+[![docs.rs](https://docs.rs/playact2-macros/badge.svg)](https://docs.rs/playact2-macros)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+English | [简体中文](https://github.com/hushink/playact2/blob/main/crates/playact2-macros/README.zh-CN.md)
 
 [Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md)
 
-## Usage
+## Installation
 
-Normally you do not need to depend on this crate directly: `playact2` already re-exports `BTNode`, so after importing `playact2` you can simply write `use playact2::BTNode;` or `use playact2::*;`. You only need it when referencing the procedural macro crate directly:
+Prerequisites: Rust 1.95 or newer (edition 2024).
 
-```toml
-[dependencies]
-playact2 = { path = "../playact2" }
-playact2-macros = { path = "../playact2-macros" }
+Normally you do not need to depend on this crate directly: `playact2` already re-exports `BTNode`, so after importing `playact2` you can write `use playact2::BTNode;` or `use playact2::*;`. Add the crate directly only when you need the procedural macro crate on its own:
+
+```bash
+cargo add playact2 playact2-macros
 ```
+
+## Usage
 
 ```rust
 use playact2::*;
@@ -73,7 +80,7 @@ Port field attribute `#[port(...)]`:
 
 > `#[derive(BTNode)]` generates the manifest `kind` but does not implement `Node`; your manual `impl Node::kind()` must return the matching `NodeKind`. See Section 4.1 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md#41-choosing-nodekind-for-custom-nodes) for the `Action` / `Condition` / `Decorator` / `Control` decision guide.
 
-## Documentation and License
+## Documentation and license
 
 See Section 4 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md) for usage examples, and the [Core Abstraction Layer Document](https://github.com/hushink/playact2/blob/main/docs/design/milestone-1-abstractions.md) for the abstraction contracts.
 

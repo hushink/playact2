@@ -1,6 +1,11 @@
 # playact2
 
-playact2 is a type-safe behavior tree engine for Rust developers, inspired by the runtime semantics of BehaviorTree.CPP v4, with optional XML, configuration, scripting, monitoring, and logging crates.
+playact2 is a type-safe behavior tree engine for Rust developers, inspired by the runtime semantics of BehaviorTree.CPP v4, with optional crates for XML, configuration, scripting, monitoring, logging, metrics, visualization, and testing.
+
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io version](https://img.shields.io/crates/v/playact2.svg)](https://crates.io/crates/playact2)
+[![docs.rs](https://docs.rs/playact2/badge.svg)](https://docs.rs/playact2)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 English | [简体中文](README.zh-CN.md)
 
@@ -8,25 +13,13 @@ English | [简体中文](README.zh-CN.md)
 
 Prerequisites: Rust 1.95 or newer (edition 2024).
 
-Run the minimal example from the repository root:
+Add the core crate from crates.io:
 
 ```bash
-cargo run -p playact2 --example quick_start
+cargo add playact2
 ```
 
-Expected output:
-
-```text
-tick result: Success
-done = Some(true)
-```
-
-The crates are not published to crates.io yet; depend on the core library by path (adjust the path to your checkout):
-
-```toml
-[dependencies]
-playact2 = { path = "crates/playact2" }
-```
+Save this program as `src/main.rs`:
 
 ```rust
 use playact2::*;
@@ -64,45 +57,58 @@ fn main() -> Result<(), Error> {
             .child(always_success().named("done")),
     )?;
     tree.blackboard_mut().set(&Key::<u32>::new("target"), 5)?;
-    assert_eq!(tree.tick_once()?, NodeState::Success);
-    assert_eq!(tree.blackboard().get(&Key::<bool>::new("done"))?, Some(true));
+
+    let state = tree.tick_once()?;
+    println!("tick result: {state:?}");
+    println!(
+        "done = {:?}",
+        tree.blackboard().get(&Key::<bool>::new("done"))?
+    );
     Ok(())
 }
 ```
 
-See the [usage guide](docs/usage.md) for the full walkthrough.
+Run `cargo run`. Expected output:
+
+```text
+tick result: Success
+done = Some(true)
+```
+
+The same program ships as the `quick_start` example. From a repository checkout you can run it directly with `cargo run -p playact2 --example quick_start`. See the [usage guide](docs/usage.md) for the full walkthrough.
 
 ## Features
 
-- **Type-safe behavior tree modeling**: typed blackboard keys (`Key<T>`), strongly typed ports (`Input<T>` / `Output<T>` / `InOut<T>`), `#[derive(BTNode)]` for node manifests and defaults, separated `Status` / `NodeState`, and a core runtime with no third-party dependencies by default (aside from build-time proc-macro dependencies of `playact2-macros`; optional `serde` feature derives serialization for status/metadata enums).
-- **Complete runtime and node library**: built-in control, decorator, loop, queue, blackboard, async, and subtree nodes; injectable `Clock` (`ManualClock`), `Executor` (`ManualExecutor`), and `Observer`; `blackboard_mut()` returns a `BlackboardMut` guard whose mutations emit exactly one `BlackboardChanged` observer event per successful write (no silent write path); runtime guards/hooks, per-node status subscriptions, input port subscriptions (`Input::subscribe`), blackboard write timestamps (`Blackboard::get_stamped`), path/predicate queries (`Tree::nodes_by_path`/`nodes_by_kind`/`nodes_where`), `BlackboardSnapshot::get_as`, tick monitor, snapshot/backup recovery, and interruptible sleep/wakeup; typed ports convert string blackboard entries via `PortValue` (built-in numeric/bool types convert automatically); closure nodes and callback adapters (`action_fn`/`condition_fn`/`decorator_fn`, `FnNode`, `guard_fn`/`hook_fn`/`before_tick_fn`, `observer_fn`/`ObserverFn`, `async_action_fn`/`AsyncNodeAdapter::from_fns`) let `FnMut` closures capture per-instance state; `future_action`/`AsyncNodeAdapter::from_future` adapt `Future`s directly (waker wakes `WakeUpSignal`); control-node helpers `RunningChild`/`ChildStatusCounts`/`halt_children`/`reset_children`.
-- **BehaviorTree.CPP v4 interop and multi-format definitions**: `playact2-xml` reads and writes BT.CPP v4 compatible XML (namespaces, `<include>`, explicit node syntax `<Action ID="...">`, subtree port remapping and script bare-key rewriting, legacy `@key` root/global blackboard prefixes in ports, scripts and blackboard APIs, models/metadata, opt-in name validation, `verify_xml` with line numbers plus XSD/Schematron generation, `write_tree_xml` runtime export); `playact2-config` supports JSON, YAML, TOML, and RON plus typed-envelope blackboard/tree JSON export/import (`BlackboardJsonCodec`) and upstream wire-format helpers (`export_blackboard_json_compat` etc.); `playact2-script` provides script expressions, conditions, and action nodes.
-- **Decision/execution separation**: `AsyncNodeAdapter` wraps async or long-running actions as regular nodes, working with `ThreadExecutor`, cancellation tokens, and delayed tasks for cooperative cancellation and preemption; the optional `playact2-tokio` crate packages a safe tokio bridge node (explicit runtime `Handle`, generation-guarded progress channel, cancellation and abort on halt/drop).
-- **Own monitoring protocol**: WebSocket + JSON (`protocol_version = 1`, not Groot2-compatible) with a single protocol for tree/blackboard observation, node models, client-subscribed resolved port values with filtering/throttling and recording/replay, XML/tree-definition providers, pause/step/node/port/script breakpoints, live editing, online tree replacement and halt, event recording and replay, and audit recording/replay, plus heartbeat, unified handshake timeout, cross-origin `Origin` validation, custom authenticators or static token, connection/message/queue limits, and optional TLS / mTLS.
-- **Optional logging, statistics, and replay**: `playact2-logger` offers JSON Lines logging and offline replay, `StatisticsObserver`, `StdCoutLogger`, `MinitraceLogger`, `FileLogger2` (`.btlog`), and `SqliteLogger` behind the `sqlite` feature; file logging supports rotation and cross-process locking; `playact2-tracing` provides a `tracing`-based `TracingObserver` (tick span, node states, blackboard, and error events); `playact2-metrics` exports Prometheus-style counters and a tick-duration histogram.
-- **Testing and tooling helpers**: `playact2-testkit` provides deterministic `TestTree` harnesses with manual clock/executor, scripted status nodes, event history, and state/blackboard assertions; `playact2-watch` provides a standard-library polling watcher for XML/config hot reload (optionally feeding monitor online tree replacement); `playact2-config`'s `schema` feature exports Draft 2020-12 JSON Schemas for tree configs and typed blackboard JSON.
+- **Type-safe modeling** — typed blackboard keys (`Key<T>`), strongly typed ports (`Input<T>` / `Output<T>` / `InOut<T>`), `#[derive(BTNode)]` with compile-time port validation, and `Status` separated from runtime `NodeState`. The core runtime has no third-party dependencies by default (apart from the `playact2-macros` proc-macro build dependency); the optional `serde` feature derives serialization for status and metadata enums.
+- **Complete runtime and node library** — built-in control, decorator, loop, queue, blackboard, async, and subtree nodes; injectable `Clock` (`ManualClock`), `Executor` (`ManualExecutor`), and `Observer`; a `BlackboardMut` guard that emits one `BlackboardChanged` event per successful write; runtime guards/hooks, subscriptions, snapshots and backup/restore, interruptible sleep/wakeup, closure nodes, and async/`Future` adapters. `AsyncNodeAdapter` separates decision from execution for long-running tasks with cooperative cancellation and preemption, and [`playact2-tokio`](crates/playact2-tokio/README.md) provides a safe tokio bridge node.
+- **BehaviorTree.CPP v4 interop** — [`playact2-xml`](crates/playact2-xml/README.md) reads and writes BT.CPP v4 compatible XML (namespaces, `<include>`, subtree port remapping, `verify_xml`, XSD/Schematron generation); [`playact2-config`](crates/playact2-config/README.md) loads JSON, YAML, TOML, and RON tree definitions; [`playact2-script`](crates/playact2-script/README.md) evaluates Rhai script expressions, conditions, and action nodes.
+- **Live monitoring and visualization** — [`playact2-monitor`](crates/playact2-monitor/README.md) implements a WebSocket + JSON protocol (`protocol_version = 1`, not Groot2-compatible) for tree/blackboard observation, breakpoints, live editing, online tree replacement, and event/audit recording and replay, with optional TLS/mTLS and authentication. [`playact2-visualizer`](crates/playact2-visualizer/README.md) renders a live tree in the terminal, an interactive HTML file, or a browser over WebSocket; [`playact2-visualizer-multi`](crates/playact2-visualizer-multi/README.md) serves multiple tree instances to one browser page with an instance selector.
+- **Logging, metrics, and tracing** — [`playact2-logger`](crates/playact2-logger/README.md) provides JSON Lines logs and offline replay, `StatisticsObserver`, `StdCoutLogger`, `MinitraceLogger`, `FileLogger2` (`.btlog`), and optional `SqliteLogger` behind the `sqlite` feature; [`playact2-metrics`](crates/playact2-metrics/README.md) exports Prometheus-style counters and tick-duration histograms; [`playact2-tracing`](crates/playact2-tracing/README.md) emits `tracing` spans and events; [`playact2-graphviz`](crates/playact2-graphviz/README.md) exports DOT graphs.
+- **Tooling and testing** — [`playact2-lint`](crates/playact2-lint/README.md) checks XML with rule IDs, severities, source positions, and a CLI; [`playact2-testkit`](crates/playact2-testkit/README.md) provides deterministic `TestTree` harnesses with manual clock/executor, scripted status nodes, and assertions; [`playact2-watch`](crates/playact2-watch/README.md) polls XML/config files for hot reload; `playact2-config`'s `schema` feature exports Draft 2020-12 JSON Schemas for tree configs and typed blackboard JSON.
 
-## Workspace layout
+## Workspace crates
 
-| Crate | Purpose | README |
-|---|---|---|
-| `playact2` | Core `api` contracts, runtime, built-in nodes, re-exported `BTNode` macro | [crates/playact2/README.md](crates/playact2/README.md) |
-| `playact2-macros` | `#[derive(BTNode)]` proc macro | [crates/playact2-macros/README.md](crates/playact2-macros/README.md) |
-| `playact2-xml` | BT.CPP v4 compatible XML loader and writer | [crates/playact2-xml/README.md](crates/playact2-xml/README.md) |
-| `playact2-config` | JSON / YAML / TOML / RON tree definition loader and writer | [crates/playact2-config/README.md](crates/playact2-config/README.md) |
-| `playact2-script` | Script expression engine, script nodes, and pre/postcondition compiler | [crates/playact2-script/README.md](crates/playact2-script/README.md) |
-| `playact2-monitor` | WebSocket + JSON monitoring protocol (observation, interactive control, audit replay) | [crates/playact2-monitor/README.md](crates/playact2-monitor/README.md) |
-| `playact2-tokio` | Optional tokio bridge node (explicit `Handle`, generation-guarded progress, cancellation) | [crates/playact2-tokio/README.md](crates/playact2-tokio/README.md) |
-| `playact2-runtime-xml` | Live runtime tree XML observer (`render_xml`) and loadable definition export | [crates/playact2-runtime-xml/README.md](crates/playact2-runtime-xml/README.md) |
-| `playact2-lint` | XML linter with rule ids, severities, positions, and CLI | [crates/playact2-lint/README.md](crates/playact2-lint/README.md) |
-| `playact2-logger` | Event loggers, audit, statistics, and offline replay | [crates/playact2-logger/README.md](crates/playact2-logger/README.md) |
-| `playact2-tracing` | `tracing`-based Observer (tick span and structured events) | [crates/playact2-tracing/README.md](crates/playact2-tracing/README.md) |
-| `playact2-graphviz` | Graphviz (DOT) export Observer | [crates/playact2-graphviz/README.md](crates/playact2-graphviz/README.md) |
-| `playact2-visualizer` | Live tree visualizer Observer (terminal, interactive HTML file, browser WebSocket; feature-gated) | [crates/playact2-visualizer/README.md](crates/playact2-visualizer/README.md) |
-| `playact2-visualizer-multi` | Multi-tree/multi-instance browser visualizer Observer (single WebSocket server with instance selector) | [crates/playact2-visualizer-multi/README.md](crates/playact2-visualizer-multi/README.md) |
-| `playact2-testkit` | Deterministic test harness (`TestTree`, manual clock/executor, scripted nodes, assertions) | [crates/playact2-testkit/README.md](crates/playact2-testkit/README.md) |
-| `playact2-metrics` | Prometheus-style metrics observer (tick counts, durations, state transitions, errors) | [crates/playact2-metrics/README.md](crates/playact2-metrics/README.md) |
-| `playact2-watch` | Polling file watcher and hot-reload helper for XML/config definitions | [crates/playact2-watch/README.md](crates/playact2-watch/README.md) |
+All workspace crates are published on crates.io. Each crate README covers its installation, usage, configuration, and API.
+
+| Crate | Purpose |
+|---|---|
+| [`playact2`](crates/playact2/README.md) | Core `api` contracts, runtime, built-in nodes, and the re-exported `BTNode` macro |
+| [`playact2-macros`](crates/playact2-macros/README.md) | `#[derive(BTNode)]` procedural macro |
+| [`playact2-xml`](crates/playact2-xml/README.md) | BehaviorTree.CPP v4 compatible XML loader and writer |
+| [`playact2-config`](crates/playact2-config/README.md) | JSON / YAML / TOML / RON tree definition loader and writer (optional `schema` JSON Schema export) |
+| [`playact2-script`](crates/playact2-script/README.md) | Rhai-based script expression engine, script nodes, and pre/postcondition compiler |
+| [`playact2-monitor`](crates/playact2-monitor/README.md) | WebSocket + JSON monitoring protocol (observation, interactive control, audit replay) |
+| [`playact2-tokio`](crates/playact2-tokio/README.md) | Optional tokio bridge node (explicit `Handle`, generation-guarded progress, cancellation) |
+| [`playact2-runtime-xml`](crates/playact2-runtime-xml/README.md) | Live runtime tree XML observer (`render_xml`) and loadable definition export |
+| [`playact2-logger`](crates/playact2-logger/README.md) | Event loggers, audit, statistics, and offline replay |
+| [`playact2-tracing`](crates/playact2-tracing/README.md) | `tracing`-based observer (tick span and structured events) |
+| [`playact2-metrics`](crates/playact2-metrics/README.md) | Prometheus-style metrics observer (tick counts, durations, state transitions, errors) |
+| [`playact2-graphviz`](crates/playact2-graphviz/README.md) | Graphviz (DOT) export observer |
+| [`playact2-visualizer`](crates/playact2-visualizer/README.md) | Live tree visualizer observer (terminal, interactive HTML file, browser WebSocket; feature-gated) |
+| [`playact2-visualizer-multi`](crates/playact2-visualizer-multi/README.md) | Multi-tree/multi-instance browser visualizer observer (single WebSocket server with instance selector) |
+| [`playact2-lint`](crates/playact2-lint/README.md) | XML linter with rule IDs, severities, positions, and CLI |
+| [`playact2-testkit`](crates/playact2-testkit/README.md) | Deterministic test harness (`TestTree`, manual clock/executor, scripted nodes, assertions) |
+| [`playact2-watch`](crates/playact2-watch/README.md) | Polling file watcher and hot-reload helper for XML/config definitions |
 
 ## Documentation and examples
 
@@ -115,32 +121,34 @@ Common examples (run from the repository root):
 
 | Example | Command | What it shows |
 |---|---|---|
-| Getting started | `cargo run -p playact2 --example quick_start` | Derived node, blackboard ports, `seq()` |
-| Game battle commander | `cargo run -p playact2 --example battle_commander` | `ReactiveFallback` priority AI, typed ports, turn-based battle |
-| Decision/execution split | `cargo run -p playact2 --example decision_execution_split` | `AsyncNodeAdapter` + `ThreadExecutor` long-running/delayed tasks, preemption, cooperative cancellation |
-| Simple async decision | `cargo run -p playact2 --example simple_async_decision` | Minimal non-blocking tick loop with background executor task and decision/execution separation |
-| Safe tokio decision/execution | `cargo run -p playact2 --example tokio_decision_execution` | Tokio runtime `Handle` injection, generation-guarded channels, cancellation, and paused-time test |
-| Composite nodes | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
-| Decorator nodes | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
-| Subtrees | `cargo run -p playact2-xml --example subtree_usage` | Multi-tree XML, port remapping, subtree boundaries and reports |
-| Nested subtrees (XML) | `cargo run -p playact2-xml --example nested_subtree_usage` | Three-level `<SubTree>` nesting, model default ports, layer-by-layer remapping |
-| Nested subtrees (code) | `cargo run -p playact2 --example nested_subtree` | Pure-Rust three-level `SubTreeRef` nesting, model default ports, layer-by-layer remapping |
-| Graphviz export preview | `cargo run -p playact2-graphviz --example preview` | Writes and prints a DOT graph of the 27-node tactical showcase with unified ellipse nodes and live state fill colors |
-| Visualizer preview | `cargo run -p playact2-visualizer --features browser --example preview` | Interactive dark graph over WebSocket (and terminal/file backends) ticking the same 27-node showcase; swap `browser` for `terminal` or `file` |
-| Multi-tree visualizer preview | `cargo run -p playact2-visualizer-multi --example multi_agents` | Three live instances (27-node commander plus two same-definition scouts with phase offsets), interactive instance selector and mid-run instance removal |
+| [Getting started](crates/playact2/examples/quick_start.rs) | `cargo run -p playact2 --example quick_start` | Derived node, blackboard ports, `seq()` |
+| [Game battle commander](crates/playact2/examples/battle_commander.rs) | `cargo run -p playact2 --example battle_commander` | `ReactiveFallback` priority AI, typed ports, turn-based battle |
+| [Decision/execution split](crates/playact2/examples/decision_execution_split.rs) | `cargo run -p playact2 --example decision_execution_split` | `AsyncNodeAdapter` + `ThreadExecutor` long-running/delayed tasks, preemption, cooperative cancellation |
+| [Simple async decision](crates/playact2/examples/simple_async_decision.rs) | `cargo run -p playact2 --example simple_async_decision` | Minimal non-blocking tick loop with background executor task and decision/execution separation |
+| [Safe tokio decision/execution](crates/playact2/examples/tokio_decision_execution.rs) | `cargo run -p playact2 --example tokio_decision_execution` | Tokio runtime `Handle` injection, generation-guarded channels, cancellation, and paused-time test |
+| [Composite nodes](crates/playact2/examples/composite_nodes.rs) | `cargo run -p playact2 --example composite_nodes` | Sequence/Fallback/ReactiveSequence/Parallel/ParallelAll/Switch2/IfThenElse/WhileDoElse |
+| [Decorator nodes](crates/playact2/examples/decorator_nodes.rs) | `cargo run -p playact2 --example decorator_nodes` | Inverter/ForceSuccess/ForceFailure/Repeat/RetryUntilSuccessful/RunOnce/Timeout/Delay/Finally/ManualSelector |
+| [Subtrees](crates/playact2-xml/examples/subtree_usage.rs) | `cargo run -p playact2-xml --example subtree_usage` | Multi-tree XML, port remapping, subtree boundaries and reports |
+| [Nested subtrees (XML)](crates/playact2-xml/examples/nested_subtree_usage.rs) | `cargo run -p playact2-xml --example nested_subtree_usage` | Three-level `<SubTree>` nesting, model default ports, layer-by-layer remapping |
+| [Nested subtrees (code)](crates/playact2/examples/nested_subtree.rs) | `cargo run -p playact2 --example nested_subtree` | Pure-Rust three-level `SubTreeRef` nesting, model default ports, layer-by-layer remapping |
+| [Graphviz export preview](crates/playact2-graphviz/examples/preview.rs) | `cargo run -p playact2-graphviz --example preview` | Writes and prints a DOT graph of the 27-node tactical showcase with unified ellipse nodes and live state fill colors |
+| [Visualizer preview](crates/playact2-visualizer/examples/preview.rs) | `cargo run -p playact2-visualizer --features browser --example preview` | Interactive dark graph over WebSocket (and terminal/file backends) ticking the same 27-node showcase; swap `browser` for `terminal` or `file` |
+| [Multi-tree visualizer preview](crates/playact2-visualizer-multi/examples/multi_agents.rs) | `cargo run -p playact2-visualizer-multi --example multi_agents` | Three live instances (27-node commander plus two same-definition scouts with phase offsets), interactive instance selector and mid-run instance removal |
 
 ## Intentional differences from upstream
 
-- `Status { Success, Failure, Running, Skipped }` is separated from runtime `NodeState { Idle, Running, Success, Failure, Skipped }`: nodes never return `Idle`, and control nodes may propagate `Skipped`.
-- Pre/postconditions can be native Rust `Guard`/`Hook` or XML script attributes compiled by `playact2-script::ScriptConditionCompiler`; `XmlLoader` rejects script attributes by default unless `with_script_conditions()` is enabled.
-- Subtrees use a shared blackboard with load-time port remapping, and `_autoremap` is treated as identity; bare keys in subtree scripts (condition attributes and `Script`/`ScriptCondition`/`Precondition`) are rewritten to `{port}` pointer targets at expansion/instantiation time (literal port remappings are not rewritten); see the cross-validation report for differences from upstream's per-subtree blackboards.
-- Scripts use native Rhai syntax (`let` declares variables; blackboard variables are preloaded and written back); this replaces the upstream BehaviorTree.CPP script dialect. The upstream `@key` root/global identifier prefix is accepted and resolves to `key` on the shared blackboard; `{@key}` port pointers, `Key::new("@key")` and blackboard APIs behave the same way.
-- JSON export/import offers two formats: the typed envelope (`BlackboardJsonCodec`: `{"__type","value"}` per entry, custom converters) and BehaviorTree.CPP-compatible plain JSON (`export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`). Because playact2 uses one shared blackboard, tree JSON has a single entry keyed by tree ID instead of upstream's per-subtree map.
-- Port text parsing supports upstream's `json:` literal prefix (`parse_port_text` routes it to `PortValue::from_port_json`, defaulting to `from_port_str`). Upstream polymorphic ports (`registerPolymorphicCast`), generic `AnyTypeAllowed` ports and locked port content (`getLockedPortContent`) have no Rust equivalent (use strongly typed ports, `PortValue`, `SimplePorts`, or `InOut::modify`).
-- `ManualSelector` uses a `selection` port instead of upstream's ncurses UI; `StdCoutLogger` keeps playact2's own line format (API/role compatible, not byte-identical).
-- The Groot2 wire protocol is intentionally not implemented; playact2 provides its own WebSocket + JSON monitoring protocol. Errors use unified `Error` / `NodeError` results.
+- **Separate `Status` and `NodeState`** — `Status { Success, Failure, Running, Skipped }` is separated from runtime `NodeState { Idle, Running, Success, Failure, Skipped }`: nodes never return `Idle`, and control nodes may propagate `Skipped`.
+- **Pre/postconditions** — Use native Rust `Guard`/`Hook` or XML script attributes compiled by `playact2-script::ScriptConditionCompiler`; `XmlLoader` rejects script attributes by default unless `with_script_conditions()` is enabled.
+- **Subtrees** — Subtrees use a shared blackboard with load-time port remapping, and `_autoremap` is treated as identity; bare keys in subtree scripts (condition attributes and `Script`/`ScriptCondition`/`Precondition`) are rewritten to `{port}` pointer targets at expansion/instantiation time (literal port remappings are not rewritten); see the cross-validation report for differences from upstream's per-subtree blackboards.
+- **Scripts** — Scripts use native Rhai syntax (`let` declares variables; blackboard variables are preloaded and written back); this replaces the upstream BehaviorTree.CPP script dialect. The upstream `@key` root/global identifier prefix is accepted and resolves to `key` on the shared blackboard; `{@key}` port pointers, `Key::new("@key")` and blackboard APIs behave the same way.
+- **JSON export/import** — Two formats are available: the typed envelope (`BlackboardJsonCodec`: `{"__type","value"}` per entry, custom converters) and BehaviorTree.CPP-compatible plain JSON (`export_blackboard_json_compat` / `import_blackboard_json_compat` / `export_tree_json_compat` / `import_tree_json_compat`). Because playact2 uses one shared blackboard, tree JSON has a single entry keyed by tree ID instead of upstream's per-subtree map.
+- **Port text parsing** — Supports upstream's `json:` literal prefix (`parse_port_text` routes it to `PortValue::from_port_json`, defaulting to `from_port_str`). Upstream polymorphic ports (`registerPolymorphicCast`), generic `AnyTypeAllowed` ports, and locked port content (`getLockedPortContent`) have no Rust equivalent (use strongly typed ports, `PortValue`, `SimplePorts`, or `InOut::modify`).
+- **`ManualSelector` and `StdCoutLogger`** — `ManualSelector` uses a `selection` port instead of upstream's ncurses UI; `StdCoutLogger` keeps playact2's own line format (API/role compatible, not byte-identical).
+- **Monitoring protocol** — The Groot2 wire protocol is intentionally not implemented; playact2 provides its own WebSocket + JSON monitoring protocol. Errors use unified `Error` / `NodeError` results.
 
 ## Development
+
+CI runs the workspace tests with all features on Ubuntu, Windows, and macOS (stable and Rust 1.95.0 MSRV) and runs Clippy with warnings denied.
 
 ```bash
 cargo check --workspace --examples
@@ -175,8 +183,7 @@ Releases are driven by `.github/workflows/release-plz.yml` (release-plz 0.4.3) a
 
 ## Security
 
-Do not report security vulnerabilities in public issues. Use the private GitHub Security
-Advisories channel described in [SECURITY.md](SECURITY.md).
+Do not report security vulnerabilities in public issues. Use the private GitHub Security Advisories channel described in [SECURITY.md](SECURITY.md).
 
 ## License and attribution
 

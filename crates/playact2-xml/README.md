@@ -1,19 +1,24 @@
 # playact2-xml
 
-English | [简体中文](README.zh-CN.md)
-
 BT.CPP v4-compatible XML loader and writer for reading, validating, and generating `playact2` behavior tree definitions.
+
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io version](https://img.shields.io/crates/v/playact2-xml.svg)](https://crates.io/crates/playact2-xml)
+[![docs.rs](https://docs.rs/playact2-xml/badge.svg)](https://docs.rs/playact2-xml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+English | [简体中文](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.zh-CN.md)
 
 [Repository Overview](https://github.com/hushink/playact2/blob/main/README.md) · [Core Crate](https://github.com/hushink/playact2/blob/main/crates/playact2/README.md) · [XML Design Document](https://github.com/hushink/playact2/blob/main/docs/design/xml-loader.md) · [Upstream Example Cross-Validation](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.md)
 
-## Installation and Quick Start
+## Installation and quick start
 
-Prerequisites: Rust 1.95 or newer (edition 2024). Currently referenced via path dependencies:
+Prerequisites: Rust 1.95 or newer (edition 2024).
 
-```toml
-[dependencies]
-playact2 = { path = "path/to/playact2/crates/playact2" }
-playact2-xml = { path = "path/to/playact2/crates/playact2-xml" }
+Add the crates from crates.io:
+
+```bash
+cargo add playact2 playact2-xml
 ```
 
 Load a multi-tree XML document, register subtrees, instantiate and tick, then write it out with a default namespace:
@@ -63,7 +68,7 @@ cargo run -p playact2-xml --example subtree_usage
 cargo run -p playact2-xml --example nested_subtree_usage
 ```
 
-## Capabilities Overview
+## Capabilities overview
 
 - **`XmlLoader`**: Reads `PLAYACT_format="1"` XML, supporting default and prefixed namespaces, `<include>` with a custom `IncludeResolver`, explicit node syntax (`<Action ID="...">`, etc.), legacy `@key` root/global blackboard pointers (`{@key}` resolves to `key` on the shared blackboard), pluggable document validation via `XmlValidator`, opt-in upstream name validation (`with_name_validation()`), and ignoring metadata attributes such as `_description`/`_fullpath`/`_uid`.
 - **Subtrees**: `<SubTree>` port remapping, recursive expansion and compound remapping of nested subtrees, cycle detection, strict required-port validation, subtree default port remapping, and bare-key rewriting in subtree scripts according to `{port}` pointer remapping; each `SubTree` level counts as two levels toward the 256 nesting depth limit (matching upstream 4.11.2).
@@ -73,7 +78,7 @@ cargo run -p playact2-xml --example nested_subtree_usage
 - **Validation and schemas**: `verify_xml(xml, &factory)` validates structure/nodes/ports/names and reports `Error at line N:` messages; `write_tree_xsd(&factory, generic)` (aligned with upstream `include/@ros_pkg` and `BehaviorTree` shape) and `write_tree_schematron(&factory)` generate XSD/Schematron.
 - **`XmlWriter`**: `write_xml`, `XmlWriter`, `write_nodes_model_xml`, and `write_tree_xml(&tree, &factory, add_metadata, add_builtin_models)`; supports subtree boundary extraction/deduplication/renaming, writing `TreeNodesModel` and `MetadataFields`, optional default `xmlns`, `PLAYACT_version`, port sorting, name validation, and `_uid`/`_fullpath` metadata.
 
-## Related Documentation and License
+## Related documentation and license
 
 See Sections 9 and 11 of the [Usage Guide](https://github.com/hushink/playact2/blob/main/docs/usage.md) for usage, and the [Cross-Validation Report](https://github.com/hushink/playact2/blob/main/docs/design/upstream-examples-cross-validation.md) for behavioral differences from the upstream v4.11.2 official examples.
 

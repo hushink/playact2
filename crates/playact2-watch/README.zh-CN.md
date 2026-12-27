@@ -1,10 +1,25 @@
 # playact2-watch
 
-[English](README.md) | 简体中文
-
 面向 `playact2` XML/配置树定义的轮询式文件监听与热重载辅助。仅依赖标准库，支持首次内容推送、重复变更抑制、错误去重，以及释放时自动停止并 join 的后台线程句柄。
 
+[![CI](https://github.com/hushink/playact2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hushink/playact2/actions/workflows/ci.yml)
+[![crates.io 版本](https://img.shields.io/crates/v/playact2-watch.svg)](https://crates.io/crates/playact2-watch)
+[![docs.rs](https://docs.rs/playact2-watch/badge.svg)](https://docs.rs/playact2-watch)
+[![许可证：Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/hushink/playact2/blob/main/LICENSE)
+
+[English](https://github.com/hushink/playact2/blob/main/crates/playact2-watch/README.md) | 简体中文
+
 [仓库总览](https://github.com/hushink/playact2/blob/main/README.zh-CN.md) · [Monitor crate](https://github.com/hushink/playact2/blob/main/crates/playact2-monitor/README.zh-CN.md) · [XML crate](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.zh-CN.md)
+
+## 安装
+
+前置条件：Rust 1.95 或更新版本（edition 2024）。
+
+```bash
+cargo add playact2-watch
+```
+
+监控热重载示例还需引入 [`playact2-monitor`](https://crates.io/crates/playact2-monitor)。
 
 ## 快速开始
 
@@ -59,4 +74,4 @@ fn start_hot_reload(monitor: Monitor) -> std::io::Result<playact2_watch::WatchHa
 
 见 [Monitor crate](https://github.com/hushink/playact2/blob/main/crates/playact2-monitor/README.zh-CN.md)、[XML crate](https://github.com/hushink/playact2/blob/main/crates/playact2-xml/README.zh-CN.md) 与[配置 crate](https://github.com/hushink/playact2/blob/main/crates/playact2-config/README.zh-CN.md)。
 
-Apache-2.0 许可，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+Apache-2.0 许可，详见 [LICENSE](https://github.com/hushink/playact2/blob/main/LICENSE) 与 [NOTICE](https://github.com/hushink/playact2/blob/main/NOTICE)。
